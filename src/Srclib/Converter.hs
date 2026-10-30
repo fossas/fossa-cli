@@ -157,6 +157,7 @@ depTypeToFetcher :: DepType -> Text
 depTypeToFetcher = \case
   ArchiveType -> "archive"
   BowerType -> "bower"
+  BuildrootType -> "buildroot"
   CarthageType -> "cart"
   CargoType -> "cargo"
   ComposerType -> "comp"
@@ -192,6 +193,7 @@ depTypeToFetcher = \case
 fetcherToDepType :: Text -> Maybe DepType
 fetcherToDepType fetcher | depTypeToFetcher ArchiveType == fetcher = Just ArchiveType
 fetcherToDepType fetcher | depTypeToFetcher BowerType == fetcher = Just BowerType
+fetcherToDepType fetcher | depTypeToFetcher BuildrootType == fetcher = Just BuildrootType
 fetcherToDepType fetcher | depTypeToFetcher CarthageType == fetcher = Just CarthageType
 fetcherToDepType fetcher | depTypeToFetcher CargoType == fetcher = Just CargoType
 fetcherToDepType fetcher | depTypeToFetcher ComposerType == fetcher = Just ComposerType

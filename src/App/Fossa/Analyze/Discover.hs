@@ -12,6 +12,7 @@ import Discovery.Filters (AllFilters)
 import Discovery.Simple (cachedDiscover, cachedDiscoverWith)
 import Discovery.Walk (WalkStep)
 import Path (Abs, Dir, File, Path)
+import Strategy.Buildroot qualified as Buildroot
 import Strategy.Bundler qualified as Bundler
 import Strategy.Cargo qualified as Cargo
 import Strategy.Carthage qualified as Carthage
@@ -63,7 +64,8 @@ discoverFuncs = discoverFuncsFor Any
 -- modules; under 'StaticOnly' they do not.
 discoverFuncsFor :: DiscoverTaskEffs sig m => AnalysisTacticTypes -> [DiscoverFunc m]
 discoverFuncsFor tactics =
-  [ WalkedFunc
+  [ DiscoverFunc Buildroot.discover
+  , WalkedFunc
       BundlerProjectType
       Bundler.discoverVisitor
       (cachedDiscover BundlerProjectType Bundler.mkProject)
