@@ -1,5 +1,9 @@
 # FOSSA CLI Changelog
 
+## Unreleased
+
+- Analysis: With `--x-workflow` set, `fossa analyze` now renders the unfiltered dependency graphs (with per-dependency scope environments) as a `projectFindings` document. It is included in the stdout JSON output and merged into the uploaded workflow result.
+
 ## 3.21.2
 
 - Report: `fossa report attribution --format spdx3-json` outputs an SPDX 3.0 document. ([#1866](https://github.com/fossas/fossa-cli/pull/1866))
