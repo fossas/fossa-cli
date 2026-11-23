@@ -25,11 +25,11 @@ FOSSA CLI runs `make -s show-info` in the project directory and reads the JSON i
 
 The graph is built the same way Buildroot's own `utils/generate-cyclonedx` builds its SBOM:
 
-- Every non-virtual `target` and `host` package becomes a dependency `buildroot+<name>$<version>`, named as Buildroot names it (`libopenssl`, not the `openssl` virtual it provides).
+- Every non-virtual `target` and `host` package becomes a dependency `buildroot+<name>$<release>#<version>`, for example `buildroot+busybox$2025.02.18#1.37.0`. `<name>` is the package as Buildroot names it (`libopenssl`, not the `openssl` virtual it provides) and `<release>` is the Buildroot release from the `.config` header.
 - `rootfs` entries are filesystem image generators with no name or version and are never reported.
 - Virtual packages (`openssl`, `zlib`, `skeleton`, `toolchain`) are selection points with no source of their own and are never reported. A dependency on a virtual package is rewired to the packages that provide it, so `libcurl -> openssl` is reported as `libcurl -> libopenssl`. A virtual package that nothing provides, such as `toolchain`, is dropped along with its edges.
 - A package that no other package depends on is a direct dependency.
-- Packages with no version of their own (`skeleton-init-sysv`, `initscripts`, `urandom-scripts`, ...) are defined by the Buildroot tree itself, so they are reported with the Buildroot release from the `.config` header as their version, for example `buildroot+initscripts$2025.02.18`.
+- Packages with no version of their own (`skeleton-init-sysv`, `initscripts`, `urandom-scripts`, ...) are defined by the Buildroot tree itself, so their revision is just the Buildroot release from the `.config` header, with no `#<version>` part, for example `buildroot+initscripts$2025.02.18`.
 
 ### Target and host packages
 

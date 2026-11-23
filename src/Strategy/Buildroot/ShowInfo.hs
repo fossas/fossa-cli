@@ -104,8 +104,12 @@ analyze release dir = buildGraph release <$> execJson dir showInfoCmd
 --   (@toolchain@) is dropped together with its edges.
 -- * Packages nothing depends on are direct.
 --
+-- A package's makefile, patches and license metadata come from the Buildroot tree, so the same
+-- package version differs between Buildroot releases. Revisions are therefore
+-- @<release>#<version>@, giving locators of the form @buildroot+busybox$2025.02.18#1.37.0@.
+--
 -- Packages whose version is empty are defined by the Buildroot tree itself (skeleton,
--- initscripts, ...), so they take the Buildroot release as their version.
+-- initscripts, ...), so their revision is the bare Buildroot release: @buildroot+initscripts$2025.02.18@.
 buildGraph :: BuildrootRelease -> ShowInfo -> Graphing Dependency
 buildGraph release (ShowInfo entries) = run . evalGrapher $
   for_ (Map.toList packages) $ \(name, entry) -> do
@@ -150,13 +154,16 @@ buildGraph release (ShowInfo entries) = run . evalGrapher $
       Dependency
         { dependencyType = BuildrootType
         , dependencyName = name
-        , dependencyVersion = Just . CEq $ case entryVersion of
-            Just version | not (Text.null version) -> version
-            _ -> unBuildrootRelease release
+        , dependencyVersion = Just . CEq $ revision entryVersion
         , dependencyLocations = []
         , dependencyEnvironments = Set.singleton (packageEnvironment entryType)
         , dependencyTags = Map.empty
         }
+
+    revision :: Maybe Text -> Text
+    revision = \case
+      Just version | not (Text.null version) -> unBuildrootRelease release <> "#" <> version
+      _ -> unBuildrootRelease release
 
 -- | Host packages never ship on the device, so they are only reported with @--include-unused-deps@.
 packageEnvironment :: PackageType -> DepEnvironment

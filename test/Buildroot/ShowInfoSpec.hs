@@ -16,6 +16,8 @@ import DepTypes (
 import GraphUtil (expectDirect, expectEdge)
 import Graphing (Graphing)
 import Graphing qualified
+import Srclib.Converter (toLocator)
+import Srclib.Types (Locator (Locator))
 import Strategy.Buildroot.ShowInfo (
   BuildrootRelease (BuildrootRelease),
   PackageType (HostPackage, RootfsPackage, TargetPackage),
@@ -122,35 +124,35 @@ spec = do
 
     it "marks packages nothing depends on as direct" $
       expectDirect
-        [ target "acme-hello" "1.4.2"
-        , target "busybox" "1.37.0"
-        , target "dropbear" "2026.93"
-        , target "gcc-final" "13.4.0"
+        [ target "acme-hello" "2025.02.18#1.4.2"
+        , target "busybox" "2025.02.18#1.37.0"
+        , target "dropbear" "2025.02.18#2026.93"
+        , target "gcc-final" "2025.02.18#13.4.0"
         , target "ifupdown-scripts" "2025.02.18"
         , target "initscripts" "2025.02.18"
-        , target "libcurl" "8.22.0"
-        , target "linux" "6.12.27"
+        , target "libcurl" "2025.02.18#8.22.0"
+        , target "linux" "2025.02.18#6.12.27"
         , target "urandom-scripts" "2025.02.18"
-        , host "host-e2fsprogs" "1.47.2"
-        , host "host-fakeroot" "1.36"
-        , host "host-libzlib" "1.3.2"
+        , host "host-e2fsprogs" "2025.02.18#1.47.2"
+        , host "host-fakeroot" "2025.02.18#1.36"
+        , host "host-libzlib" "2025.02.18#1.3.2"
         , host "host-makedevs" "2025.02.18"
-        , host "host-patchelf" "0.13"
+        , host "host-patchelf" "2025.02.18#0.13"
         ]
         graph
 
     it "rewires dependencies on virtual packages to their providers" $
       traverse_
         (uncurry (expectEdge graph))
-        [ (target "libcurl" "8.22.0", target "libopenssl" "3.5.8")
-        , (target "libcurl" "8.22.0", target "libzlib" "1.3.2")
-        , (target "libcurl" "8.22.0", target "skeleton-init-sysv" "2025.02.18")
-        , (target "libcurl" "8.22.0", host "host-pkgconf" "2.3.0")
-        , (target "libcurl" "8.22.0", host "host-skeleton" "2025.02.18")
-        , (target "acme-hello" "1.4.2", target "libzlib" "1.3.2")
-        , (target "gcc-final" "13.4.0", host "host-gcc-final" "13.4.0")
-        , (host "host-gcc-final" "13.4.0", target "glibc" "2.41-161-g5dd252cf1d113644b3679f5a158e9ef20217865e")
-        , (target "glibc" "2.41-161-g5dd252cf1d113644b3679f5a158e9ef20217865e", target "linux-headers" "6.12.27")
+        [ (target "libcurl" "2025.02.18#8.22.0", target "libopenssl" "2025.02.18#3.5.8")
+        , (target "libcurl" "2025.02.18#8.22.0", target "libzlib" "2025.02.18#1.3.2")
+        , (target "libcurl" "2025.02.18#8.22.0", target "skeleton-init-sysv" "2025.02.18")
+        , (target "libcurl" "2025.02.18#8.22.0", host "host-pkgconf" "2025.02.18#2.3.0")
+        , (target "libcurl" "2025.02.18#8.22.0", host "host-skeleton" "2025.02.18")
+        , (target "acme-hello" "2025.02.18#1.4.2", target "libzlib" "2025.02.18#1.3.2")
+        , (target "gcc-final" "2025.02.18#13.4.0", host "host-gcc-final" "2025.02.18#13.4.0")
+        , (host "host-gcc-final" "2025.02.18#13.4.0", target "glibc" "2025.02.18#2.41-161-g5dd252cf1d113644b3679f5a158e9ef20217865e")
+        , (target "glibc" "2025.02.18#2.41-161-g5dd252cf1d113644b3679f5a158e9ef20217865e", target "linux-headers" "2025.02.18#6.12.27")
         , (target "skeleton-init-sysv" "2025.02.18", target "skeleton-init-common" "2025.02.18")
         ]
 
@@ -159,11 +161,15 @@ spec = do
       childrenOf "libcurl" `shouldMatchList` ["host-pkgconf", "host-skeleton", "libopenssl", "libzlib", "skeleton-init-sysv"]
       childrenOf "host-elfutils" `shouldMatchList` ["host-autoconf", "host-automake", "host-bzip2", "host-libtool", "host-pkgconf", "host-skeleton", "host-xz", "host-zstd"]
 
-    it "uses the Buildroot release as the version of packages without one" $ do
+    it "uses the bare Buildroot release as the revision of packages without a version" $ do
       let versionOf name = [dependencyVersion dep | dep <- Graphing.vertexList graph, dependencyName dep == name]
       versionOf "initscripts" `shouldBe` [Just (CEq "2025.02.18")]
       versionOf "host-skeleton" `shouldBe` [Just (CEq "2025.02.18")]
-      versionOf "linux" `shouldBe` [Just (CEq "6.12.27")]
+      versionOf "linux" `shouldBe` [Just (CEq "2025.02.18#6.12.27")]
+
+    it "puts the Buildroot release in the locator revision" $
+      map toLocator (Graphing.vertexList graph)
+        `shouldSatisfy` (Locator "buildroot" "busybox" (Just "2025.02.18#1.37.0") `elem`)
 
     it "builds an empty graph from empty show-info" $
       Graphing.vertexList (buildGraph release (ShowInfo Map.empty) :: Graphing Dependency) `shouldBe` []
