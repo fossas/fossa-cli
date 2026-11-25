@@ -1,0 +1,111 @@
+name:               codec-rpm
+version:            0.2.3
+synopsis:           A library for manipulating RPM files
+description:        This module provides a library for reading RPM files and converting them
+                    into useful data structures.  There is currently no way to operate in
+                    reverse - that is, for building an RPM file out of a data structure.
+homepage:           https://github.com/weldr/codec-rpm
+category:           Distribution
+author:             Chris Lumens
+maintainer:         clumens@redhat.com
+license:            LGPL-2.1
+license-file:       LICENSE
+cabal-version:      1.18
+build-type:         Simple
+
+extra-source-files: ChangeLog.md,
+                    Makefile,
+                    README.md,
+                    scripts/hpc-coveralls,
+                    tests/Codec/RPM/*.hs
+
+extra-doc-files:    examples/inspect.hs,
+                    examples/rpm2json.hs,
+                    examples/unrpm.hs
+
+source-repository   head
+    type:           git
+    location:       https://github.com/weldr/codec-rpm
+
+library
+    exposed-modules:    Codec.RPM.Conduit,
+                        Codec.RPM.Parse,
+                        Codec.RPM.Tags,
+                        Codec.RPM.Types,
+                        Codec.RPM.Version
+
+    other-modules:      Codec.RPM.Internal.Numbers
+
+    build-depends:      attoparsec >= 0.12.1.4 && < 0.15,
+                        attoparsec-binary >= 0.2 && < 0.3,
+                        base >= 4.7 && < 5.0,
+                        bytestring >= 0.10 && < 0.13,
+                        conduit >= 1.2.8 && < 1.4,
+                        conduit-extra >= 1.1.15 && < 1.4,
+                        cpio-conduit >= 0.7.0 && < 0.8.0,
+                        exceptions >= 0.8.3 && < 0.11.0,
+                        lzma-conduit >= 1.1.3.3 && < 1.3,
+                        mtl >= 2.2.1 && < 2.4,
+                        parsec >= 3.1.11 && < 3.2,
+                        pretty >= 1.1.2.0,
+                        resourcet >= 1.1.9 && < 1.3,
+                        text >= 1.2.2.0 && < 2.2
+
+    default-language:   Haskell2010
+
+    default-extensions: LambdaCase,
+                        MultiWayIf,
+                        OverloadedStrings,
+                        RecordWildCards
+
+    ghc-options:        -Wall
+                        -Wincomplete-uni-patterns
+                        -Wincomplete-record-updates
+                        -Wredundant-constraints
+                        -Wcompat
+
+test-suite tests
+    type:               exitcode-stdio-1.0
+    hs-source-dirs:     ., tests
+    main-is:            Spec.hs
+
+    other-modules:      Codec.RPM.Internal.Numbers,
+                        Codec.RPM.Parse,
+                        Codec.RPM.ParseSpec,
+                        Codec.RPM.Parse_parseRPMSpec,
+                        Codec.RPM.Tags,
+                        Codec.RPM.Tags_TagSpec,
+                        Codec.RPM.Tags_findSpec,
+                        Codec.RPM.Tags_mkTagSpec,
+                        Codec.RPM.Types,
+                        Codec.RPM.TypesSpec,
+                        Codec.RPM.Version,
+                        Codec.RPM.VersionSpec
+
+    build-tool-depends: hspec-discover:hspec-discover >=2.10.0.0 && < 2.11
+
+    build-depends:      HUnit >= 1.5.0.0 && < 1.7,
+                        hspec >= 2.4.4 && < 2.12,
+                        hspec-attoparsec >= 0.1.0.2 && < 0.2,
+                        base >= 4.7 && < 5.0,
+                        bytestring >= 0.10 && < 0.13,
+                        attoparsec >= 0.12.1.4 && < 0.15,
+                        attoparsec-binary >= 0.2 && < 0.3,
+                        parsec >= 3.1.11 && < 3.2,
+                        pretty >= 1.1.2.0,
+                        text >= 1.2.2.0 && < 2.2
+
+    default-language:   Haskell2010
+
+    default-extensions: LambdaCase,
+                        MultiWayIf,
+                        OverloadedStrings,
+                        RecordWildCards
+
+    ghc-options:        -Wall
+                        -Wincomplete-uni-patterns
+                        -Wincomplete-record-updates
+                        -Wredundant-constraints
+                        -Wcompat
+
+    cpp-options:        -DTEST

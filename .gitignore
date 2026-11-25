@@ -9,7 +9,10 @@ dist-newstyle/
 *.hp
 
 # Development files/directories
-vendor/
+vendor/*
+!vendor/README.md
+!vendor/codec-rpm
+!vendor/lzma-conduit
 vendor-bins/
 .vscode/
 sandbox/
