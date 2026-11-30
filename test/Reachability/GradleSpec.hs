@@ -53,7 +53,7 @@ jarPathTargets includeRoot = PIO.withSystemTempDir "fossa-gradle-spec" $ \dir ->
   (cmds, _) <-
     runStack
       . ignoreLogger
-      . interpretState [] recordGradle
+      . interpretState [] fakeGradle
       . runDiagnostics
       . runReadFSIO
       . runReader (strategyConfig includeRoot)
@@ -70,8 +70,8 @@ strategyConfig includeRoot =
     , gradleIncludeRootProject = includeRoot
     }
 
-recordGradle :: Algebra sig m => ExecF a -> StateC [Command] m a
-recordGradle (Exec _ cmd _) = do
+fakeGradle :: Algebra sig m => ExecF a -> StateC [Command] m a
+fakeGradle (Exec _ cmd _) = do
   modify (cmd :)
   let out =
         if cmdArgs cmd == ["projects"]

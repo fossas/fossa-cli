@@ -212,18 +212,17 @@ gradleProjectsCmd baseCmd =
 -- file in a parent directory.
 parseProjects :: Bool -> BL.ByteString -> Set Text
 parseProjects includeOwnProject outBL =
-  if Set.null subprojects
-    then Set.singleton ""
-    else
-      if includeOwnProject
-        then Set.insert (fromMaybe "" nonRootProject) subprojects
-        else subprojects
+  case (Set.null subprojects, includeOwnProject) of
+    (True, _) -> Set.singleton ""
+    (False, True) -> Set.insert (fromMaybe "" ownProjectPath) subprojects
+    (False, False) -> subprojects
   where
     subprojects = Set.fromList $ mapMaybe parseSubproject outLines
 
-    -- Gradle heads the report with "Root project 'name'" for the build's root,
-    -- and with "Project ':path'" for any other project.
-    nonRootProject = listToMaybe $ mapMaybe parseProjectHeader outLines
+    -- Gradle starts the report with "Root project 'name'" for the build's root,
+    -- and with "Project ':path'" for any other project. 'Nothing' means the
+    -- directory's project is the build's root.
+    ownProjectPath = listToMaybe $ mapMaybe parseProjectHeader outLines
 
     outText = decodeUtf8 $ BL.toStrict outBL
     outLines = Text.lines outText
@@ -247,6 +246,12 @@ parseProjects includeOwnProject outBL =
 --
 -- >>> parseSubproject "anything else"
 -- Nothing
+parseSubproject :: Text -> Maybe Text
+parseSubproject line =
+  case Text.breakOnEnd "--- Project '" (Text.strip line) of
+    ("", _) -> Nothing -- no match
+    (_, rest) -> Just $ Text.takeWhile (/= '\'') rest
+
 -- | Parse the header line @gradle projects@ prints for a project that is not
 -- the build's root, e.g.,
 --
@@ -260,12 +265,6 @@ parseProjects includeOwnProject outBL =
 -- Nothing
 parseProjectHeader :: Text -> Maybe Text
 parseProjectHeader line = Text.takeWhile (/= '\'') <$> Text.stripPrefix "Project '" (Text.strip line)
-
-parseSubproject :: Text -> Maybe Text
-parseSubproject line =
-  case Text.breakOnEnd "--- Project '" (Text.strip line) of
-    ("", _) -> Nothing -- no match
-    (_, rest) -> Just $ Text.takeWhile (/= '\'') rest
 
 mkProject :: GradleProject -> DiscoveredProject GradleProject
 mkProject project =
