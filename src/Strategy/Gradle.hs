@@ -19,10 +19,13 @@ module Strategy.Gradle (
   runGradle,
   discoverVisitor,
   mkProject,
+
+  -- * for testing
+  parseProjects,
 ) where
 
 import App.Fossa.Analyze.Types (AnalyzeProject (analyzeProjectStaticOnly), analyzeProject)
-import App.Fossa.Config.Analyze (StrategyConfig (allowedGradleConfigs))
+import App.Fossa.Config.Analyze (StrategyConfig (allowedGradleConfigs, gradleIncludeRootProject))
 import App.Support (reportDefectWithDebugBundle)
 import Control.Algebra (Has)
 import Control.Effect.Diagnostics (
@@ -103,6 +106,7 @@ discover ::
   , Has Diagnostics sig m
   , Has Exec sig m
   , Has (Reader AllFilters) sig m
+  , Has (Reader StrategyConfig) sig m
   ) =>
   Path Abs Dir ->
   m [DiscoveredProject GradleProject]
@@ -128,10 +132,10 @@ runGradle dir cmd = gradleWrapper <||> gradleBinary
 -- This is to avoid invoking Gradle again for each subproject, which would be
 -- slow (because of Gradle's startup time) and possibly wrong (because
 -- subprojects need to resolve dependency constraints together).
-findProjects :: (Has Exec sig m, Has ReadFS sig m, Has Diagnostics sig m, Has (Reader AllFilters) sig m) => Path Abs Dir -> m [GradleProject]
+findProjects :: (Has Exec sig m, Has ReadFS sig m, Has Diagnostics sig m, Has (Reader AllFilters) sig m, Has (Reader StrategyConfig) sig m) => Path Abs Dir -> m [GradleProject]
 findProjects = walkWithFilters' discoverVisitor
 
-discoverVisitor :: (Has Exec sig m, Has ReadFS sig m, Has Diagnostics sig m) => Path Abs Dir -> [Path Abs Dir] -> [Path Abs File] -> m ([GradleProject], WalkStep)
+discoverVisitor :: (Has Exec sig m, Has ReadFS sig m, Has Diagnostics sig m, Has (Reader StrategyConfig) sig m) => Path Abs Dir -> [Path Abs Dir] -> [Path Abs File] -> m ([GradleProject], WalkStep)
 discoverVisitor dir _ files = do
   let isProjectFile f =
         any
@@ -160,7 +164,8 @@ discoverVisitor dir _ files = do
         -- in looking for subprojects in this subtree.
         Nothing -> pure ([], WalkSkipAll)
         Just result -> do
-          let subprojects = parseProjects result
+          includeRoot <- asks gradleIncludeRootProject
+          let subprojects = parseProjects includeRoot result
 
           let project =
                 GradleProject
@@ -193,11 +198,19 @@ gradleProjectsCmd baseCmd =
     , cmdEnvVars = Map.empty
     }
 
--- We use a single empty-string target when no subprojects exist. Gradle uses an
--- empty string to denote the root project when invoking tasks, e.g., ":task"
--- instead of ":subproject:task".
-parseProjects :: BL.ByteString -> Set Text
-parseProjects outBL = if Set.null subprojects then Set.singleton "" else subprojects
+-- | The analysis targets for a Gradle build: one per subproject, plus the root
+-- project. The root's target is the empty string, because Gradle runs a task
+-- in the root project as ":task" instead of ":subproject:task".
+--
+-- The root is always a target when the build has no subprojects. When it has
+-- subprojects, the root is a target only if the first argument is 'True'
+-- (@include-root-project@ in @.fossa.yml@). Without it, dependencies declared
+-- in the root's own build file are not analyzed.
+parseProjects :: Bool -> BL.ByteString -> Set Text
+parseProjects includeRoot outBL =
+  if includeRoot || Set.null subprojects
+    then Set.insert "" subprojects
+    else subprojects
   where
     subprojects = Set.fromList $ mapMaybe parseSubproject outLines
 

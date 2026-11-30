@@ -54,6 +54,7 @@ experimental:
     configurations-only:
       - onlyProdConfigs
       - onlyProdConfigs2
+    include-root-project: true
 
 maven:
   scope-only:

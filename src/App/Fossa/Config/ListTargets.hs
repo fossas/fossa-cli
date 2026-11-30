@@ -10,6 +10,8 @@ module App.Fossa.Config.ListTargets (
 import App.Fossa.Config.Analyze (
   StrategyConfig (StrategyConfig),
   UseGitBackedCargoLocators (UseGitBackedCargoLocators),
+  gradleConfigsOnlyFromConfig,
+  gradleIncludeRootProjectFromConfig,
  )
 import App.Fossa.Config.Common (
   CommonOpts (..),
@@ -18,9 +20,7 @@ import App.Fossa.Config.Common (
   commonOpts,
  )
 import App.Fossa.Config.ConfigFile (
-  ConfigFile (configExperimental),
-  ExperimentalConfigs (gradle),
-  ExperimentalGradleConfigs (gradleConfigsOnly),
+  ConfigFile,
   resolveLocalConfigFile,
  )
 import App.Fossa.Config.EnvironmentVars (EnvVars)
@@ -118,13 +118,11 @@ mergeOpts _ cfgfile _envvars ListTargetsCliOpts{..} = do
 collectStrategyConfig :: Maybe ConfigFile -> StrategyConfig
 collectStrategyConfig maybeCfg =
   StrategyConfig
-    ( fmap
-        gradleConfigsOnly
-        (maybeCfg >>= configExperimental >>= gradle)
-    )
+    (gradleConfigsOnlyFromConfig maybeCfg)
     False -- This should be ok because discovery has no impact on whether, analysis includes path dependency or not!
     (UseGitBackedCargoLocators True) -- Default to git-backed cargo locators when no org info is available
     False -- Go binary analysis is opt-in; listing its targets would imply it runs by default
+    (gradleIncludeRootProjectFromConfig maybeCfg) -- Discovery decides whether the Gradle root is a target, so list-targets must follow it
 
 data ListTargetsCliOpts = ListTargetsCliOpts
   { commons :: CommonOpts

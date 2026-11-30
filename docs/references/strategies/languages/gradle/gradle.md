@@ -65,7 +65,7 @@ This strategy discovers analysis targets by looking for files in the folder bein
 
 It then executes `gradle projects` in the directory where the build file is found to get a list of subprojects for this Gradle build. These subprojects are used to create the analysis targets for this Gradle build.
 
-If there are no subprojects, an analysis target is created that analyzes the root project. Otherwise, a set of analysis targets is created: one for each Gradle subproject.
+If there are no subprojects, an analysis target is created that analyzes the root project. Otherwise, a set of analysis targets is created: one for each Gradle subproject. In that case the root project is not an analysis target, unless you set `include-root-project` ([see below](#experimental-analyzing-the-root-project-of-a-multi-project-build)).
 
 ## Tactics
 
@@ -216,6 +216,40 @@ experimental:
     configurations-only:
       - example-1-config-to-include
       - example-2-config-to-include
+```
+
+### (Experimental) Analyzing the Root Project of a Multi-Project Build
+
+In a multi-project build, FOSSA CLI creates one analysis target per subproject and none for the root project.
+Dependencies declared in the root project's own `build.gradle` are not analyzed.
+Set `include-root-project` to analyze the root project alongside the subprojects.
+
+> [!IMPORTANT]
+> This feature is experimental and may be changed or removed at any time, without warning.
+> For more information on experimental features see the [experimental features reference](../../../experimental/README.md).
+
+```yaml
+version: 3
+
+experimental:
+  gradle:
+    include-root-project: true
+```
+
+The default is `false`. The root project appears in `fossa list-targets` as `gradle@./:`. In [target filters](../../../files/fossa-yml.md) in `.fossa.yml`, select it with `target: ''`.
+
+Root projects often apply build-tool plugins, such as ktlint or asciidoctor, whose configurations are reported as production dependencies.
+To limit analysis to what ships, combine the option with `configurations-only`:
+
+```yaml
+version: 3
+
+experimental:
+  gradle:
+    include-root-project: true
+    configurations-only:
+      - runtimeClasspath
+      - compileClasspath
 ```
 
 

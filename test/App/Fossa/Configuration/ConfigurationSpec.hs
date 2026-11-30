@@ -25,6 +25,7 @@ import App.Types (Policy (PolicyName), ReleaseGroupMetadata (..))
 import Control.Carrier.Diagnostics qualified as Diag
 import Control.Carrier.Stack (runStack)
 import Data.Set qualified as Set
+import Data.Yaml qualified as Yaml
 import Diag.Result (Result)
 import Effect.Logger (ignoreLogger)
 import Effect.ReadFS (runReadFSIO)
@@ -120,7 +121,7 @@ expectedConfigTargets =
 expectedExperimentalConfig :: ExperimentalConfigs
 expectedExperimentalConfig =
   ExperimentalConfigs
-    { gradle = Just $ ExperimentalGradleConfigs (Set.fromList ["onlyProdConfigs", "onlyProdConfigs2"])
+    { gradle = Just $ ExperimentalGradleConfigs (Set.fromList ["onlyProdConfigs", "onlyProdConfigs2"]) True
     }
 
 expectedMavenScopeConfig :: MavenScopeConfig
@@ -255,3 +256,12 @@ spec = do
 
     T.it "fails for incompatible specified file" $
       expectFailure ver2Specified
+
+  T.describe "experimental gradle config" $ do
+    T.it "accepts include-root-project without configurations-only" $
+      Yaml.decodeThrow "include-root-project: true"
+        `T.shouldBe` Just (ExperimentalGradleConfigs Set.empty True)
+
+    T.it "accepts configurations-only without include-root-project" $
+      Yaml.decodeThrow "configurations-only: [runtimeClasspath]"
+        `T.shouldBe` Just (ExperimentalGradleConfigs (Set.fromList ["runtimeClasspath"]) False)

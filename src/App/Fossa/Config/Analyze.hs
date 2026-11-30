@@ -32,6 +32,8 @@ module App.Fossa.Config.Analyze (
   mergeOpts,
   branchHelp,
   withoutDefaultFilterParser,
+  gradleConfigsOnlyFromConfig,
+  gradleIncludeRootProjectFromConfig,
 ) where
 
 import App.Docs (fossaAnalyzeDefaultFilterDocUrl)
@@ -318,6 +320,9 @@ data StrategyConfig = StrategyConfig
   -- ^ Read Go module lists from the buildinfo embedded in compiled Go
   -- binaries. Opt-in: @fossa analyze@ otherwise reports only what package
   -- managers declare.
+  , gradleIncludeRootProject :: Bool
+  -- ^ Make the root project of a multi-project Gradle build an analysis
+  -- target alongside its subprojects. Opt-in from @.fossa.yml@.
   }
   deriving (Eq, Ord, Show, Generic)
 
@@ -714,13 +719,21 @@ collectCLIFilters AnalyzeCliOpts{..} =
 collectStrategyConfig :: Maybe ConfigFile -> AnalyzeCliOpts -> StrategyConfig
 collectStrategyConfig maybeCfg AnalyzeCliOpts{analyzePathDependencies = shouldAnalyzePathDependencies, analyzeGoBinaryAnalysis} =
   StrategyConfig
-    ( fmap
-        gradleConfigsOnly
-        (maybeCfg >>= configExperimental >>= gradle)
-    )
+    (gradleConfigsOnlyFromConfig maybeCfg)
     shouldAnalyzePathDependencies
     (UseGitBackedCargoLocators True)
     analyzeGoBinaryAnalysis
+    (gradleIncludeRootProjectFromConfig maybeCfg)
+
+-- | The Gradle configurations to restrict analysis to, or 'Nothing' to analyze
+-- all of them. An empty or missing @configurations-only@ list means all.
+gradleConfigsOnlyFromConfig :: Maybe ConfigFile -> Maybe (Set Text)
+gradleConfigsOnlyFromConfig maybeCfg = do
+  configs <- gradleConfigsOnly <$> (maybeCfg >>= configExperimental >>= gradle)
+  if Set.null configs then Nothing else Just configs
+
+gradleIncludeRootProjectFromConfig :: Maybe ConfigFile -> Bool
+gradleIncludeRootProjectFromConfig maybeCfg = maybe False includeRootProject (maybeCfg >>= configExperimental >>= gradle)
 
 collectVendoredDeps ::
   (Has Diagnostics sig m) =>

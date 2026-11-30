@@ -656,6 +656,7 @@ fixtureStrategyConfig =
     , resolvePathDependencies = False
     , useGitBackedCargoLocators = ANZ.UseGitBackedCargoLocators True
     , enableGoBinaryAnalysis = False
+    , gradleIncludeRootProject = False
     }
 
 vendoredDepsOptions :: VendoredDependencyOptions

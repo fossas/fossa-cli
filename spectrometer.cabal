@@ -704,6 +704,7 @@ test-suite unit-tests
     Go.TransitiveSpec
     Googlesource.RepoManifestSpec
     Gradle.CommonSpec
+    Gradle.GradleSpec
     Gradle.ResolutionApiSpec
     Graphing.HydrateSpec
     GraphingSpec

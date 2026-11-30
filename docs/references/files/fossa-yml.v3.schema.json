@@ -314,6 +314,11 @@
                             },
                             "minItems": 1,
                             "uniqueItems": true
+                        },
+                        "include-root-project": {
+                            "type": "boolean",
+                            "description": "Analyze the root project of a multi-project Gradle build alongside its subprojects. By default the root project is not analyzed when there are subprojects.",
+                            "default": false
                         }
                     }
                 }

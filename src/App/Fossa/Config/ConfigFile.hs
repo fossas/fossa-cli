@@ -284,8 +284,13 @@ newtype ExperimentalConfigs = ExperimentalConfigs
   {gradle :: Maybe ExperimentalGradleConfigs}
   deriving (Eq, Ord, Show)
 
-newtype ExperimentalGradleConfigs = ExperimentalGradleConfigs
-  {gradleConfigsOnly :: Set Text}
+data ExperimentalGradleConfigs = ExperimentalGradleConfigs
+  { gradleConfigsOnly :: Set Text
+  , includeRootProject :: Bool
+  -- ^ Analyze the root project of a multi-project build in addition to its
+  -- subprojects. Without this, the root is analyzed only when there are no
+  -- subprojects.
+  }
   deriving (Eq, Ord, Show)
 
 data MavenScopeConfig = MavenScopeOnlyConfig (Set Text) | MavenScopeExcludeConfig (Set Text)
@@ -363,7 +368,9 @@ instance FromJSON ExperimentalConfigs where
 
 instance FromJSON ExperimentalGradleConfigs where
   parseJSON = withObject "ExperimentalGradleConfigs" $ \obj ->
-    ExperimentalGradleConfigs <$> (obj .: "configurations-only" .!= Set.fromList [])
+    ExperimentalGradleConfigs
+      <$> (obj .:? "configurations-only" .!= Set.empty)
+      <*> (obj .:? "include-root-project" .!= False)
 
 instance FromJSON MavenScopeConfig where
   parseJSON = withObject "MavenScopeConfig" $ \obj ->
