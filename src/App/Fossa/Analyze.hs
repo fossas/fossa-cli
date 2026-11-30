@@ -292,11 +292,12 @@ applyFiltersToProject basedir pathPrefix filters DiscoveredProject{..} =
     -- 'applyFilters' only matches globs against the project's own path.
     excludedByGlobAbove path = any (\g -> any (globMatchesDir g) (properAncestors path)) (combinedPathGlobs (excludeFilters filters))
 
--- | Accumulates a discovery-only wall-clock span: (earliest start, latest end)
--- across every strategy's discovery finalization. 'Nothing' until discovery
--- begins. Written by 'runAnalyzers', drained by 'analyze' after the task pool
--- has drained.
-type DiscoverySpanRef = IORef (Maybe (UTCTime, UTCTime))
+-- | Accumulates a discovery-only wall-clock span across every strategy's
+-- discovery finalization: the earliest start (when 'runAnalyzers' begins) and
+-- the latest successful finalization. Start is 'Nothing' until discovery
+-- begins; end is 'Nothing' until a discovery succeeds. Written by
+-- 'runAnalyzers', drained by 'analyze' after the task pool has drained.
+type DiscoverySpanRef = IORef (Maybe UTCTime, Maybe UTCTime)
 
 runAnalyzers ::
   ( AnalyzeTaskEffs sig m
@@ -355,9 +356,8 @@ runAnalyzers allowedTactics filters withoutDefaultFilters basedir pathPrefix spa
       -- fold into the same ref: keep the earliest start.
       sendIO $ do
         now <- getCurrentTime
-        atomicModifyIORef' spanRef $ \case
-          Nothing -> (Just (now, now), ())
-          Just (start, end) -> (Just (min start now, end), ())
+        atomicModifyIORef' spanRef $ \(start, end) ->
+          ((Just (maybe now (min now) start), end), ())
       entriesResult <-
         runDiscovery $ do
           entries <- traverse prepare discoverFuncs
@@ -411,9 +411,8 @@ runAnalyzers allowedTactics filters withoutDefaultFilters basedir pathPrefix spa
 recordDiscoveryEnd :: (Has (Lift IO) sig m) => DiscoverySpanRef -> m ()
 recordDiscoveryEnd spanRef = sendIO $ do
   now <- getCurrentTime
-  atomicModifyIORef' spanRef $ \case
-    Nothing -> (Just (now, now), ())
-    Just (start, end) -> (Just (start, max end now), ())
+  atomicModifyIORef' spanRef $ \(start, end) ->
+    ((start, Just (maybe now (max now) end)), ())
 
 -- | Walk the tree once at startup and surface every directory the path
 -- filters will prune. Each prune is logged once at info level here, instead
@@ -600,8 +599,8 @@ analyze cfg = Diag.context "fossa-analyze" $ do
         (Config.strategyConfig cfg)
           { Config.useGitBackedCargoLocators = Config.UseGitBackedCargoLocators $ maybe True orgSupportsGitBackedCargoLocators orgInfo
           }
-  topLevelDiscoverySpan <- sendIO (newIORef (Nothing :: Maybe (UTCTime, UTCTime)))
-  archiveDiscoverySpan <- sendIO (newIORef (Nothing :: Maybe (UTCTime, UTCTime)))
+  topLevelDiscoverySpan <- sendIO (newIORef (Nothing, Nothing) :: IO (IORef (Maybe UTCTime, Maybe UTCTime)))
+  archiveDiscoverySpan <- sendIO (newIORef (Nothing, Nothing) :: IO (IORef (Maybe UTCTime, Maybe UTCTime)))
   (projectScans, ()) <-
     timedPhase "discovery/analysis tasks"
       . runOutput @DiscoveredProjectScan
@@ -724,13 +723,14 @@ timedPhase :: (Has Diag.Diagnostics sig m, Has Telemetry sig m) => Text -> m a -
 timedPhase name = trackTimeSpent ("phase/" <> name) . Diag.context name
 
 -- | Emit the accumulated discovery-only span as a telemetry duration. Skips
--- the emit when discovery never ran (e.g. VSI-only mode, or no archives were
--- unpacked).
+-- the emit unless both a start and a successful end were recorded (e.g.
+-- VSI-only mode, no archives were unpacked, or every discovery failed — a
+-- start-only span would understate a discovery round that ran and failed).
 emitDiscoverySpan :: (Has (Lift IO) sig m, Has Telemetry sig m) => Text -> DiscoverySpanRef -> m ()
 emitDiscoverySpan name spanRef =
   sendIO (readIORef spanRef) >>= \case
-    Nothing -> pure ()
-    Just (start, end) -> trackDuration name (realToFrac (diffUTCTime end start))
+    (Just start, Just end) -> trackDuration name (realToFrac (diffUTCTime end start))
+    _ -> pure ()
 
 -- | 'OutputStdout' has no API session and no server-issued locator, so nothing
 -- reaches the server from that branch, the workflow result included.

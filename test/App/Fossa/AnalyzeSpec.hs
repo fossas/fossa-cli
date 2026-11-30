@@ -26,7 +26,7 @@ import Data.Aeson qualified as Aeson
 import Data.Flag (toFlag')
 import Data.Foldable (for_)
 import Data.Glob qualified as Glob
-import Data.IORef (newIORef)
+import Data.IORef (IORef, newIORef)
 import Data.List (sort)
 import Data.Text (Text)
 import Data.Time.Clock (UTCTime)
@@ -283,7 +283,7 @@ scanArchiveWith manifest manifestContents folder filters = withTempDir "test-App
   mkZip contents archive
   -- The discovery span ref is unused by this test; it only exists so 'runAnalyzers'
   -- can fold discovery-only wall-clock time into telemetry.
-  spanRef <- sendIO (newIORef (Nothing :: Maybe (UTCTime, UTCTime)))
+  spanRef <- sendIO (newIORef (Nothing, Nothing) :: IO (IORef (Maybe UTCTime, Maybe UTCTime)))
   (scans, ()) <-
     runOutput @DiscoveredProjectScan
       . withTaskPool 1 (const (pure ()))
