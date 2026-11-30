@@ -236,12 +236,16 @@ experimental:
     include-root-project: true
 ```
 
-The default is `false`. The root project appears in `fossa list-targets` as `gradle@./:`. In [target filters](../../../files/fossa-yml.md) in `.fossa.yml`, select it with `target: ''`.
+The default is `false`. The root project's target is the empty string.
+For a build at the top of the scanned directory, `fossa list-targets` shows it as `gradle@./:`.
+For a build in a subdirectory, the path is that directory, such as `gradle@services/:`.
+In [target filters](../../../files/fossa-yml.md) in `.fossa.yml`, select it with `target: ''` and the build's path.
 The quotes are needed: `target:` with no value selects every target in the project.
-On the command line, use `--only-target gradle@./:` or `--exclude-target gradle@./:`.
+On the command line, use `--only-target gradle@./:` or `--exclude-target gradle@./:`, with the build's path in place of `./`.
 
 Root projects often apply build-tool plugins, such as ktlint or asciidoctor, whose configurations are reported as production dependencies.
-To limit analysis to what ships, combine the option with `configurations-only`:
+To limit analysis to the dependencies that ship in the application, combine the option with `configurations-only`.
+List only `runtimeClasspath`: every configuration in this list is reported as production, and `compileClasspath` also contains `compileOnly` dependencies, which don't ship.
 
 ```yaml
 version: 3
@@ -251,7 +255,6 @@ experimental:
     include-root-project: true
     configurations-only:
       - runtimeClasspath
-      - compileClasspath
 ```
 
 
