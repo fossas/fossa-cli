@@ -245,7 +245,7 @@ On the command line, use `--only-target gradle@./:` or `--exclude-target gradle@
 
 Root projects often apply build-tool plugins, such as ktlint or asciidoctor, whose configurations are reported as production dependencies.
 To limit analysis to the dependencies that ship in the application, combine the option with `configurations-only`.
-List only `runtimeClasspath`: every configuration in this list is reported as production, and `compileClasspath` also contains `compileOnly` dependencies, which don't ship.
+For a Java or Kotlin JVM build, list only `runtimeClasspath`: every configuration in this list is reported as production, and `compileClasspath` also contains `compileOnly` dependencies, which don't ship.
 
 ```yaml
 version: 3

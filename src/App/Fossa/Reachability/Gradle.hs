@@ -22,7 +22,7 @@ import Data.String.Conversion (ToString (..), ToText (toText), decodeUtf8)
 import Data.Text qualified as Text
 import Effect.Exec (AllowErr (..), Command (..), Exec)
 import Effect.Logger (Logger, logDebug, pretty, renderIt)
-import Effect.ReadFS (Has, ReadFS)
+import Effect.ReadFS (Has, ReadFS, doesDirExist)
 import Errata (Errata)
 import Path (Abs, Dir, File, Path, fromAbsDir, parseAbsFile)
 import Prettyprinter (indent, vsep)
@@ -44,7 +44,13 @@ gradleJarCallGraph ::
   FoundTargets ->
   m CallGraphAnalysis
 gradleJarCallGraph dir foundTargets = do
-  jars <- getJarsByBuild dir foundTargets
+  -- A project unpacked from an archive lives in a temporary directory that
+  -- may be deleted by the time reachability runs. There are no jars to find.
+  dirExists <- doesDirExist dir
+  jars <-
+    if dirExists
+      then getJarsByBuild dir foundTargets
+      else pure []
   callGraphFromJars jars
 
 getJarsByBuild ::

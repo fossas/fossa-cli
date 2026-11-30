@@ -14,7 +14,6 @@ import Control.Carrier.Diagnostics (runDiagnostics)
 import Control.Carrier.Simple (interpretState)
 import Control.Carrier.Stack (runStack)
 import Control.Carrier.State.Strict (StateC, modify)
-import Data.ByteString.Lazy.Char8 qualified as BLC
 import Data.Set qualified as Set
 import Data.Set.NonEmpty qualified as NonEmptySet
 import Data.String.Conversion (ConvertUtf8 (..), toText)
