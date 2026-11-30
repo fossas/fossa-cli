@@ -9,6 +9,7 @@ import App.Fossa.Analyze.Types (
   DiscoveredProjectScan (..),
   SourceUnitReachabilityAttempt (..),
  )
+import App.Fossa.Config.Analyze (StrategyConfig (..), UseGitBackedCargoLocators (UseGitBackedCargoLocators))
 import App.Fossa.Reachability.Types (
   CallGraphAnalysis (JarAnalysis),
   ContentRef (ContentRaw, ContentStoreKey),
@@ -80,8 +81,18 @@ dependenciesOfSpec = describe "dependenciesOf" $
             ]
     expected `shouldBe` seen
 
-run :: ReaderC ReachabilityConfig m a -> m a
-run = runReader (mempty :: ReachabilityConfig)
+run :: ReaderC ReachabilityConfig (ReaderC StrategyConfig m) a -> m a
+run = runReader strategyConfig . runReader (mempty :: ReachabilityConfig)
+
+strategyConfig :: StrategyConfig
+strategyConfig =
+  StrategyConfig
+    { allowedGradleConfigs = Nothing
+    , resolvePathDependencies = False
+    , useGitBackedCargoLocators = UseGitBackedCargoLocators True
+    , enableGoBinaryAnalysis = False
+    , gradleIncludeRootProject = False
+    }
 
 callGraphOfSpec :: Spec
 callGraphOfSpec = describe "callGraphOf" $ do

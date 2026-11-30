@@ -13,6 +13,7 @@ import App.Fossa.Analyze.Types (
   SourceUnitReachabilityAttempt (..),
   dpiProjectType,
  )
+import App.Fossa.Config.Analyze (StrategyConfig)
 import App.Fossa.Reachability.Gradle (gradleJarCallGraph)
 import App.Fossa.Reachability.Jar (callGraphFromJars)
 import App.Fossa.Reachability.Maven (mavenJarCallGraph)
@@ -59,6 +60,7 @@ analyzeForReachability ::
   , Has Debug sig m
   , Has (Reader ReachabilityConfig) sig m
   , Has (Reader AllFilters) sig m
+  , Has (Reader StrategyConfig) sig m
   ) =>
   [DiscoveredProjectScan] ->
   m [SourceUnitReachabilityAttempt]
@@ -110,6 +112,7 @@ callGraphOf ::
   , Has Debug sig m
   , Has (Reader ReachabilityConfig) sig m
   , Has (Reader AllFilters) sig m
+  , Has (Reader StrategyConfig) sig m
   ) =>
   DiscoveredProjectScan ->
   m SourceUnitReachabilityAttempt

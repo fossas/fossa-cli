@@ -2,7 +2,7 @@
 
 module App.Fossa.Reachability.Gradle (gradleJarCallGraph, jarFileSignifier, jarPathsFromScriptOutput) where
 
-import App.Fossa.Config.Analyze (StrategyConfig (..), UseGitBackedCargoLocators (UseGitBackedCargoLocators))
+import App.Fossa.Config.Analyze (StrategyConfig)
 import App.Fossa.Reachability.Jar (callGraphFromJars, isValidJar)
 import App.Fossa.Reachability.Types (CallGraphAnalysis (..))
 import App.Support (reportDefectWithDebugBundle)
@@ -40,24 +40,13 @@ gradleJarCallGraph ::
   , Has Diagnostics sig m
   , Has Exec sig m
   , Has (Lift IO) sig m
+  , Has (Reader StrategyConfig) sig m
   ) =>
   Path Abs Dir ->
   m CallGraphAnalysis
 gradleJarCallGraph dir = do
-  jars <- runReader (mempty :: AllFilters) . runReader reachabilityStrategyConfig $ getJarsByBuild dir
+  jars <- runReader (mempty :: AllFilters) $ getJarsByBuild dir
   callGraphFromJars jars
-  where
-    -- Reachability finds jars with its own Gradle discovery, which does not
-    -- read .fossa.yml, so the root project stays out of a multi-project build.
-    reachabilityStrategyConfig :: StrategyConfig
-    reachabilityStrategyConfig =
-      StrategyConfig
-        { allowedGradleConfigs = Nothing
-        , resolvePathDependencies = False
-        , useGitBackedCargoLocators = UseGitBackedCargoLocators True
-        , enableGoBinaryAnalysis = False
-        , gradleIncludeRootProject = False
-        }
 
 getJarsByBuild ::
   ( Has (Lift IO) sig m

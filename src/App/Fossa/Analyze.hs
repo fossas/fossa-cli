@@ -616,6 +616,7 @@ analyze cfg = Diag.context "fossa-analyze" $ do
         timedPhase "reachability analysis"
           . runReader (Config.reachabilityConfig cfg)
           . runReader filters
+          . runReader (Config.strategyConfig cfg)
           $ analyzeForReachability projectScans
   let reachabilityUnits = onlyFoundUnits reachabilityUnitsResult
 
