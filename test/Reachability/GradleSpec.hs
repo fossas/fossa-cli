@@ -4,7 +4,6 @@
 
 module Reachability.GradleSpec (spec) where
 
-import App.Fossa.Config.Analyze (StrategyConfig (..), UseGitBackedCargoLocators (UseGitBackedCargoLocators))
 import App.Fossa.Reachability.Gradle (
   gradleJarCallGraph,
   jarFileSignifier,
@@ -12,23 +11,24 @@ import App.Fossa.Reachability.Gradle (
  )
 import Control.Algebra (Algebra)
 import Control.Carrier.Diagnostics (runDiagnostics)
-import Control.Carrier.Reader (runReader)
 import Control.Carrier.Simple (interpretState)
 import Control.Carrier.Stack (runStack)
 import Control.Carrier.State.Strict (StateC, modify)
 import Data.ByteString.Lazy.Char8 qualified as BLC
 import Data.Set qualified as Set
+import Data.Set.NonEmpty qualified as NonEmptySet
 import Data.String.Conversion (ConvertUtf8 (..), toText)
 import Data.Text (Text)
 import Data.Text qualified as Text
 import Effect.Exec (CmdSuccess (..), Command (..), ExecF (..))
 import Effect.Logger (ignoreLogger)
 import Effect.ReadFS (runReadFSIO)
-import Path (Abs, File, Path, mkRelFile, toFilePath, (</>))
+import Path (Abs, File, Path, mkRelFile, (</>))
 import Path.IO qualified as PIO
 import Test.Effect (it', shouldBe')
 import Test.Hspec (Spec, describe, it, runIO, shouldBe)
 import Text.RawString.QQ (r)
+import Types (BuildTarget (..), FoundTargets (..))
 
 spec :: Spec
 spec = describe "Gradle" $ do
@@ -37,47 +37,35 @@ spec = describe "Gradle" $ do
 
 gradleJarCallGraphSpec :: Spec
 gradleJarCallGraphSpec = describe "gradleJarCallGraph" $ do
-  it "requests :jarPaths for the root project when gradleIncludeRootProject is set" $ do
-    targets <- jarPathTargets True
+  it "requests :jarPaths for each analyzed target, including the root project" $ do
+    (cmds, targets) <- jarPathTargets (analyzed ["", ":api", ":lib"])
     targets `shouldBe` [":api:jarPaths", ":jarPaths", ":lib:jarPaths"]
+    any ((== ["projects"]) . cmdArgs) cmds `shouldBe` False
 
-  it "does not request :jarPaths for the root project by default" $ do
-    targets <- jarPathTargets False
+  it "does not request :jarPaths for the root project when a filter excluded it" $ do
+    (_, targets) <- jarPathTargets (analyzed [":api", ":lib"])
     targets `shouldBe` [":api:jarPaths", ":lib:jarPaths"]
 
--- | Run Gradle reachability discovery against a fake two-subproject build and
--- return the sorted @:jarPaths@ targets it asked Gradle to run.
-jarPathTargets :: Bool -> IO [Text]
-jarPathTargets includeRoot = PIO.withSystemTempDir "fossa-gradle-spec" $ \dir -> do
-  writeFile (toFilePath (dir </> $(mkRelFile "build.gradle"))) ""
+analyzed :: [Text] -> FoundTargets
+analyzed = maybe ProjectWithoutTargets FoundTargets . NonEmptySet.nonEmpty . Set.fromList . map BuildTarget
+
+-- | Run Gradle reachability against a fake Gradle for the given analyzed
+-- targets. Returns every command run and the sorted @:jarPaths@ targets requested.
+jarPathTargets :: FoundTargets -> IO ([Command], [Text])
+jarPathTargets foundTargets = PIO.withSystemTempDir "fossa-gradle-spec" $ \dir -> do
   (cmds, _) <-
     runStack
       . ignoreLogger
       . interpretState [] fakeGradle
       . runDiagnostics
       . runReadFSIO
-      . runReader (strategyConfig includeRoot)
-      $ gradleJarCallGraph dir
-  pure . Set.toAscList . Set.fromList $ [t | c <- cmds, "-I" `elem` cmdArgs c, t <- cmdArgs c, ":jarPaths" `Text.isSuffixOf` t]
-
-strategyConfig :: Bool -> StrategyConfig
-strategyConfig includeRoot =
-  StrategyConfig
-    { allowedGradleConfigs = Nothing
-    , resolvePathDependencies = False
-    , useGitBackedCargoLocators = UseGitBackedCargoLocators True
-    , enableGoBinaryAnalysis = False
-    , gradleIncludeRootProject = includeRoot
-    }
+      $ gradleJarCallGraph dir foundTargets
+  pure (cmds, Set.toAscList . Set.fromList $ [t | c <- cmds, "-I" `elem` cmdArgs c, t <- cmdArgs c, ":jarPaths" `Text.isSuffixOf` t])
 
 fakeGradle :: Algebra sig m => ExecF a -> StateC [Command] m a
 fakeGradle (Exec _ cmd _) = do
   modify (cmd :)
-  let out =
-        if cmdArgs cmd == ["projects"]
-          then BLC.unlines ["Root project 'app'", "+--- Project ':api'", "\\--- Project ':lib'"]
-          else ""
-  pure (Right (CmdSuccess out ""))
+  pure (Right (CmdSuccess "" ""))
 
 jarPathsFromScriptOutputSpec :: Spec
 jarPathsFromScriptOutputSpec = describe "jarPathsFromScriptOutput" $ do

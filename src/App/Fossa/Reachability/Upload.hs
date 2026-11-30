@@ -13,7 +13,6 @@ import App.Fossa.Analyze.Types (
   SourceUnitReachabilityAttempt (..),
   dpiProjectType,
  )
-import App.Fossa.Config.Analyze (StrategyConfig)
 import App.Fossa.Reachability.Gradle (gradleJarCallGraph)
 import App.Fossa.Reachability.Jar (callGraphFromJars)
 import App.Fossa.Reachability.Maven (mavenJarCallGraph)
@@ -60,7 +59,6 @@ analyzeForReachability ::
   , Has Debug sig m
   , Has (Reader ReachabilityConfig) sig m
   , Has (Reader AllFilters) sig m
-  , Has (Reader StrategyConfig) sig m
   ) =>
   [DiscoveredProjectScan] ->
   m [SourceUnitReachabilityAttempt]
@@ -112,7 +110,6 @@ callGraphOf ::
   , Has Debug sig m
   , Has (Reader ReachabilityConfig) sig m
   , Has (Reader AllFilters) sig m
-  , Has (Reader StrategyConfig) sig m
   ) =>
   DiscoveredProjectScan ->
   m SourceUnitReachabilityAttempt
@@ -159,7 +156,7 @@ callGraphOf (Scanned dpi (Success _ projectResult)) = do
           callGraphFromJars jars
         Nothing -> do
           logDebug . pretty $ "Trying to infer build jars from gradle project: " <> show (projectResultPath projectResult)
-          gradleJarCallGraph (projectResultPath projectResult)
+          gradleJarCallGraph (projectResultPath projectResult) (projectResultAnalyzedTargets projectResult)
       case analysis of
         Success wg r -> pure $ SourceUnitReachabilityFound dpi (Success wg $ unit{callGraphAnalysis = r})
         Failure wg eg -> pure $ SourceUnitReachabilityFound dpi (Failure wg eg)

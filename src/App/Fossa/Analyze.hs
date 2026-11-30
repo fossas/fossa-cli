@@ -270,7 +270,7 @@ runDependencyAnalysis basedir filters withoutDefaultFilters pathPrefix allowedTa
         trackTimeSpent (showT projectType) $ analyzeFn targets projectData
       Diag.flushLogs SevError SevDebug graphResult
       trackResult graphResult
-      output $ Scanned dpi (mkResult basedir project pathPrefix <$> graphResult)
+      output $ Scanned dpi (mkResult basedir project pathPrefix targets <$> graphResult)
 
 -- | Apply the user's path filters to a project's build targets.
 -- @pathPrefix@ is the path of the archive the project was unpacked from, if any.
@@ -616,7 +616,6 @@ analyze cfg = Diag.context "fossa-analyze" $ do
         timedPhase "reachability analysis"
           . runReader (Config.reachabilityConfig cfg)
           . runReader filters
-          . runReader (Config.strategyConfig cfg)
           $ analyzeForReachability projectScans
   let reachabilityUnits = onlyFoundUnits reachabilityUnitsResult
 

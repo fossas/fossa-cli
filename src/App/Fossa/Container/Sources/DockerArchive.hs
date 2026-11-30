@@ -308,7 +308,7 @@ runDependencyAnalysis basedir filters withoutDefaultFilters project@DiscoveredPr
         Diag.context ctxMessage $ do
           analyzeProjectStaticOnly targets projectData
       Diag.flushLogs SevError SevDebug graphResult
-      output $ Scanned dpi (mkResult basedir project Nothing <$> graphResult)
+      output $ Scanned dpi (mkResult basedir project Nothing targets <$> graphResult)
 
 -- | Extracts Repository Name.
 --

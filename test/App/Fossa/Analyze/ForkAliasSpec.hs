@@ -33,7 +33,7 @@ import Srclib.Types (
   unProvidedPackageLabels,
  )
 import Test.Hspec (Spec, describe, expectationFailure, it, shouldBe, shouldMatchList)
-import Types (DiscoveredProjectType (CargoProjectType), GraphBreadth (Complete))
+import Types (DiscoveredProjectType (CargoProjectType), FoundTargets (ProjectWithoutTargets), GraphBreadth (Complete))
 
 #ifdef mingw32_HOST_OS
 testPath :: Path Abs Dir
@@ -262,6 +262,7 @@ spec = do
               , projectResultGraph = graph
               , projectResultGraphBreadth = Complete
               , projectResultManifestFiles = []
+              , projectResultAnalyzedTargets = ProjectWithoutTargets
               }
 
       -- Verify it's a JSON object with expected fields

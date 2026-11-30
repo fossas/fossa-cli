@@ -48,6 +48,7 @@ import Text.RawString.QQ (r)
 import Type.Operator (type ($))
 import Types (
   DiscoveredProjectType (MavenProjectType),
+  FoundTargets (ProjectWithoutTargets),
   GraphBreadth (..),
  )
 
@@ -154,7 +155,7 @@ mkDiscoveredProjectScan projectType dir breadth =
       dpi
       ( Success
           []
-          (ProjectResult projectType dir empty breadth mempty)
+          (ProjectResult projectType dir empty breadth mempty ProjectWithoutTargets)
       )
   )
   where

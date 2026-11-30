@@ -34,7 +34,7 @@ import Srclib.Types (AdditionalDepData (..), SourceUnit (..), SourceUserDefDep, 
 import Text.Megaparsec (Parsec, empty, eof, many, takeWhile1P)
 import Text.Megaparsec.Char (char, space1)
 import Text.Megaparsec.Char.Lexer qualified as L
-import Types (DiscoveredProjectType (VsiProjectType), GraphBreadth (Complete))
+import Types (DiscoveredProjectType (VsiProjectType), FoundTargets (ProjectWithoutTargets), GraphBreadth (Complete))
 
 -- | Resolves a set of dynamic dependencies into a @SourceUnit@.
 -- Any @DynamicDependency@ that isn't resolved to a Linux package dependency is converted to an unknown binary dependency.
@@ -62,7 +62,7 @@ toSourceUnit root distro dependencies = do
     updatedDesc :: SourceUserDefDep -> SourceUserDefDep
     updatedDesc d = d{srcUserDepDescription = Just "Unmanaged dynamically linked dependency"}
     toProject :: Path Abs Dir -> Graphing Dependency -> ProjectResult
-    toProject dir graph = ProjectResult VsiProjectType dir graph Complete []
+    toProject dir graph = ProjectResult VsiProjectType dir graph Complete [] ProjectWithoutTargets
 
 toDependency :: LinuxDistro -> ResolvedLinuxPackage -> Dependency
 toDependency distro ResolvedLinuxPackage{..} = case resolvedLinuxPackageManager of
