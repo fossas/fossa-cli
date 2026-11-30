@@ -3,6 +3,7 @@
 ## Unreleased
 
 - Gradle: the new `experimental.gradle.include-root-project` option in `.fossa.yml` analyzes the root project of a multi-project build alongside its subprojects. `configurations-only` is now optional in `experimental.gradle`. ([#TBD](https://github.com/fossas/fossa-cli/pull/TBD))
+- list-targets: `fossa list-targets <dir>` now reads `.fossa.yml` from `<dir>`, as `fossa analyze <dir>` does, instead of from the current directory. A relative `--config` path is also resolved against `<dir>`. ([#TBD](https://github.com/fossas/fossa-cli/pull/TBD))
 
 ## 3.21.2
 

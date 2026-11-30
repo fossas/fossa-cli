@@ -5,6 +5,8 @@ module App.Fossa.Config.ListTargets (
   ListTargetsCliOpts,
   ListTargetsConfig (..),
   ListTargetOutputFormat (..),
+  loadConfig,
+  parser,
 ) where
 
 import App.Fossa.Config.Analyze (
@@ -21,7 +23,7 @@ import App.Fossa.Config.Common (
  )
 import App.Fossa.Config.ConfigFile (
   ConfigFile,
-  resolveLocalConfigFile,
+  resolveConfigFile,
  )
 import App.Fossa.Config.EnvironmentVars (EnvVars)
 import App.Fossa.Subcommand (EffStack, GetCommonOpts (getCommonOpts), GetSeverity (getSeverity), SubCommand (SubCommand))
@@ -33,7 +35,7 @@ import Data.Maybe (fromMaybe)
 import Data.String.Conversion (toText)
 import Data.Text (strip, toLower)
 import Effect.Logger (Has, Logger, Severity (SevDebug, SevInfo), vsep)
-import Effect.ReadFS (ReadFS)
+import Effect.ReadFS (ReadFS, getCurrentDir, resolveDir)
 import GHC.Generics (Generic)
 import Options.Applicative (InfoMod, Parser, ReadM, eitherReader, helpDoc, long, option, optional, progDescDoc)
 import Prettyprinter (Doc)
@@ -68,7 +70,10 @@ loadConfig ::
   ) =>
   ListTargetsCliOpts ->
   m (Maybe ConfigFile)
-loadConfig = resolveLocalConfigFile . optConfig . commons
+loadConfig ListTargetsCliOpts{cliBaseDir, commons = CommonOpts{optConfig}} = do
+  cwd <- getCurrentDir
+  configBaseDir <- resolveDir cwd (toText cliBaseDir)
+  resolveConfigFile configBaseDir optConfig
 
 listTargetsInfo :: InfoMod a
 listTargetsInfo = progDescDoc $ formatStringToDoc "List available analysis-targets in a directory (projects and sub-projects)"
