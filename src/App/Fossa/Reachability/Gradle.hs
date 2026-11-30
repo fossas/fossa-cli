@@ -49,11 +49,11 @@ gradleJarCallGraph dir foundTargets = do
   dirExists <- doesDirExist dir
   jars <-
     if dirExists
-      then getJarsByBuild dir foundTargets
+      then jarsForTargets dir foundTargets
       else pure []
   callGraphFromJars jars
 
-getJarsByBuild ::
+jarsForTargets ::
   ( Has (Lift IO) sig m
   , Has ReadFS sig m
   , Has Diagnostics sig m
@@ -63,7 +63,7 @@ getJarsByBuild ::
   Path Abs Dir ->
   FoundTargets ->
   m [Path Abs File]
-getJarsByBuild path foundTargets = withSystemTempDir "fossa-gradle-reachability" $ \tmpDir -> do
+jarsForTargets path foundTargets = withSystemTempDir "fossa-gradle-reachability" $ \tmpDir -> do
   let jarScriptFilepath = fromAbsDir tmpDir FilePath.</> "jarpath.gradle"
   context "Writing gradle script" $ sendIO (BS.writeFile jarScriptFilepath initScript)
 
