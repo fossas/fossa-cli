@@ -15,6 +15,7 @@ module Control.Carrier.FossaApiClient.Internal.FossaAPIV1 (
   getIssues,
   getOrganization,
   getAttribution,
+  attributionEndpoint,
   getAnalyzedRevisions,
   getRevisionDependencyCacheStatus,
   getSignedFirstPartyScanURL,
@@ -777,6 +778,8 @@ uploadAnalysis apiOpts ProjectRevision{..} metadata sourceUnits ficusResults = f
           <> mkMetadataOpts metadata projectName
           -- Don't include branch if it doesn't exist, core may not handle empty string properly.
           <> maybe mempty ("branch" =:) projectBranch
+          -- Core stores the repository the remote names when the project has none.
+          <> maybe mempty ("gitRemote" =:) projectGitRemote
           -- Don't include snippetAnalysisId if it doesn't exist, core may not handle empty string properly.
           <> maybe mempty (("snippetAnalysisId" =:) . ficusSnippetScanResultsAnalysisId) ficusResults
   resp <- req POST (uploadUrl baseUrl) (ReqBodyJson sourceUnits) jsonResponse (baseOpts <> opts)
@@ -829,6 +832,8 @@ uploadAnalysisWithFirstPartyLicenses apiOpts ProjectRevision{..} metadata upload
             =: toText uploadKind
           <> mkMetadataOpts metadata projectName
           <> maybe mempty ("branch" =:) projectBranch
+          -- Core stores the repository the remote names when the project has none.
+          <> maybe mempty ("gitRemote" =:) projectGitRemote
           -- Don't include snippetAnalysisId if it doesn't exist, core may not handle empty string properly.
           <> maybe mempty (("snippetAnalysisId" =:) . ficusSnippetScanResultsAnalysisId) ficusResults
   resp <- req POST (uploadWithFirstPartyUrl baseUrl) (NoReqBody) jsonResponse (baseOpts <> opts)
@@ -1311,6 +1316,7 @@ attributionEndpoint baseurl orgId locator format = appendSegment format $ baseur
         ReportMarkdown -> input /: "full" /: "MD"
         ReportSpdx -> input /: "full" /: "spdx"
         ReportSpdxJSON -> input /: "full" /: "SPDX_JSON"
+        ReportSpdx3JSON -> input /: "full" /: "SPDX3_JSON"
         ReportCycloneDXJSON -> input /: "full" /: "CYCLONEDX_JSON"
         ReportCycloneDXXML -> input /: "full" /: "CYCLONEDX_XML"
         ReportPlainText -> input /: "full" /: "TXT"

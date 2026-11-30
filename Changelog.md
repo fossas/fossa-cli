@@ -1,5 +1,10 @@
 # FOSSA CLI Changelog
 
+## 3.21.2
+
+- Report: `fossa report attribution --format spdx3-json` outputs an SPDX 3.0 document. ([#1866](https://github.com/fossas/fossa-cli/pull/1866))
+- npm: dependencies installed under an npm alias in a version 1 or 2 `package-lock.json` are now reported as the package they install instead of the alias name. ([#1863](https://github.com/fossas/fossa-cli/pull/1863))
+
 ## 3.21.1
 
 - Discovery: the shared discovery walk no longer traverses directories that the default filters skip (`node_modules/`, `vendor/`, `test/`, ...), fixing a large `fossa analyze` slowdown on repositories with large dependency trees when a target filter is set (e.g. 3.5 s -> 65 s on a yarn-only monorepo). ([#1861](https://github.com/fossas/fossa-cli/pull/1861))
