@@ -27,11 +27,13 @@ import Discovery.Filters (
   isDefaultNonProductionPath,
   partitionPathFilters,
   pathAllowed,
+  targetFilterParser,
   toolAllowed,
   withToolFilter,
  )
 import Path (Dir, Path, Rel, mkRelDir, (</>))
 import Path.IO (getCurrentDir)
+import Text.Megaparsec (parseMaybe)
 import Test.Fixtures (excludePath)
 import Test.Hspec (
   Expectation,
@@ -427,6 +429,15 @@ spec = do
           result = run . runReader filters $ withToolFilter CargoProjectType $ pure [True]
       when (null result) $
         expectationFailure "withToolFilter returned non-empty"
+
+  describe "targetFilterParser" $ do
+    it "parses the Gradle root target in the form list-targets prints it" $
+      parseMaybe targetFilterParser "gradle@./:"
+        `shouldBe` Just (TypeDirTargetTarget "gradle" $(mkRelDir "./") (BuildTarget ""))
+
+    it "still parses a project filter with no target" $
+      parseMaybe targetFilterParser "gradle@./"
+        `shouldBe` Just (TypeDirTarget "gradle" $(mkRelDir "./"))
 
   describe "isDefaultNonProductionPath" $
     it "skips the environments pixi installs under .pixi/, like .venv/" $ do

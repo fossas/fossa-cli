@@ -50,7 +50,7 @@ import Data.FileEmbed.Extra (embedFile')
 import Data.Foldable (find, traverse_)
 import Data.List (isPrefixOf)
 import Data.Map.Strict qualified as Map
-import Data.Maybe (mapMaybe)
+import Data.Maybe (fromMaybe, listToMaybe, mapMaybe)
 import Data.Set (Set)
 import Data.Set qualified as Set
 import Data.Set.NonEmpty (nonEmpty, toSet)
@@ -198,21 +198,32 @@ gradleProjectsCmd baseCmd =
     , cmdEnvVars = Map.empty
     }
 
--- | The analysis targets for a Gradle build: one per subproject, plus the root
--- project. The root's target is the empty string, because Gradle runs a task
--- in the root project as ":task" instead of ":subproject:task".
+-- | The analysis targets for the Gradle project in a directory: one per
+-- subproject, plus the directory's own project.
 --
--- The root is always a target when the build has no subprojects. When it has
--- subprojects, the root is a target only if the first argument is 'True'
--- (@include-root-project@ in @.fossa.yml@). Without it, dependencies declared
--- in the root's own build file are not analyzed.
+-- When there are no subprojects, the only target is the empty string. Gradle
+-- runs that as ":task", which is a task in the build's root project.
+--
+-- When there are subprojects, the directory's own project is a target only if
+-- the first argument is 'True' (@include-root-project@ in @.fossa.yml@).
+-- Without it, dependencies declared in that project's own build file are not
+-- analyzed. Its target is the empty string when it is the build's root, and
+-- its project path (e.g. ":services") when Gradle found the build's settings
+-- file in a parent directory.
 parseProjects :: Bool -> BL.ByteString -> Set Text
-parseProjects includeRoot outBL =
-  if includeRoot || Set.null subprojects
-    then Set.insert "" subprojects
-    else subprojects
+parseProjects includeOwnProject outBL =
+  if Set.null subprojects
+    then Set.singleton ""
+    else
+      if includeOwnProject
+        then Set.insert (fromMaybe "" nonRootProject) subprojects
+        else subprojects
   where
     subprojects = Set.fromList $ mapMaybe parseSubproject outLines
+
+    -- Gradle heads the report with "Root project 'name'" for the build's root,
+    -- and with "Project ':path'" for any other project.
+    nonRootProject = listToMaybe $ mapMaybe parseProjectHeader outLines
 
     outText = decodeUtf8 $ BL.toStrict outBL
     outLines = Text.lines outText
@@ -236,6 +247,20 @@ parseProjects includeRoot outBL =
 --
 -- >>> parseSubproject "anything else"
 -- Nothing
+-- | Parse the header line @gradle projects@ prints for a project that is not
+-- the build's root, e.g.,
+--
+-- >>> parseProjectHeader "Project ':services'"
+-- Just ":services"
+--
+-- >>> parseProjectHeader "Root project 'app'"
+-- Nothing
+--
+-- >>> parseProjectHeader "\\--- Project ':services:api'"
+-- Nothing
+parseProjectHeader :: Text -> Maybe Text
+parseProjectHeader line = Text.takeWhile (/= '\'') <$> Text.stripPrefix "Project '" (Text.strip line)
+
 parseSubproject :: Text -> Maybe Text
 parseSubproject line =
   case Text.breakOnEnd "--- Project '" (Text.strip line) of

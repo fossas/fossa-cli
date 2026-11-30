@@ -237,6 +237,8 @@ experimental:
 ```
 
 The default is `false`. The root project appears in `fossa list-targets` as `gradle@./:`. In [target filters](../../../files/fossa-yml.md) in `.fossa.yml`, select it with `target: ''`.
+The quotes are needed: `target:` with no value selects every target in the project.
+On the command line, use `--only-target gradle@./:` or `--exclude-target gradle@./:`.
 
 Root projects often apply build-tool plugins, such as ktlint or asciidoctor, whose configurations are reported as production dependencies.
 To limit analysis to what ships, combine the option with `configurations-only`:

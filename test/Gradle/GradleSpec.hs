@@ -24,6 +24,20 @@ singleProjectOutput =
     , "No sub-projects"
     ]
 
+-- | Output of @gradle projects@ run in the directory of ':services', a project
+-- that is not the build's root: Gradle found the settings file in a parent.
+nonRootProjectOutput :: String
+nonRootProjectOutput =
+  unlines
+    [ "Project ':services'"
+    , "Project hierarchy:"
+    , "Project ':services'"
+    , "\\--- Project ':services:api'"
+    , "Project locations:"
+    , "project ':services' - /services"
+    , "project ':services:api' - /services/api"
+    ]
+
 spec :: Spec
 spec = describe "parseProjects" $ do
   it "makes the root the only target when there are no subprojects" $ do
@@ -35,3 +49,9 @@ spec = describe "parseProjects" $ do
 
   it "adds the root to a multi-project build when include-root-project is set" $
     parseProjects True (fromString multiProjectOutput) `shouldBe` Set.fromList ["", ":api", ":lib"]
+
+  it "adds the scanned project, not the build's root, when the scanned project is not the root" $
+    parseProjects True (fromString nonRootProjectOutput) `shouldBe` Set.fromList [":services", ":services:api"]
+
+  it "leaves a non-root scanned project out by default" $
+    parseProjects False (fromString nonRootProjectOutput) `shouldBe` Set.fromList [":services:api"]
