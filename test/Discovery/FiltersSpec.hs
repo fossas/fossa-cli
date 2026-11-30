@@ -33,7 +33,6 @@ import Discovery.Filters (
  )
 import Path (Dir, Path, Rel, mkRelDir, (</>))
 import Path.IO (getCurrentDir)
-import Text.Megaparsec (parseMaybe)
 import Test.Fixtures (excludePath)
 import Test.Hspec (
   Expectation,
@@ -43,6 +42,7 @@ import Test.Hspec (
   it,
   shouldBe,
  )
+import Text.Megaparsec (parseMaybe)
 import Types (
   BuildTarget (..),
   DiscoveredProjectType (..),
