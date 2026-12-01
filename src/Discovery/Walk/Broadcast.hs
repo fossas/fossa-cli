@@ -74,14 +74,18 @@ import Types (DiscoveredProjectType)
 -- much of the listing set stays retained.  A consumer stalled beyond it also
 -- stalls its siblings until it catches up, which is what costs wall clock:
 -- measured on this repository (22,435 directories, 35 consumers) 2048 ran
--- 25.4s, 16384 21.9s and 65536 22.4s, so the curve flattens here.
+-- 25.4s, 16384 21.9s and 65536 22.4s, so the curve flattens here.  2048 is
+
+-- `fossa list-targets` at ~2x the memory of the pre-shared-walk CLI under a
+-- 512 MiB CI limit, and the retained listings' path payloads are what the
+-- bound multiplies (per enabled consumer, up to the bound each).
 --
 -- Peak RSS tracks the bound only while the bound binds: 2048 held ~1.74 GB on
 -- every run, whereas 16384 ranged 2.2-2.6 GB, set by the tree and by scheduling
 -- rather than by the constant.  What is retained is the pinned listings' path
 -- lists, not the queue cells, so shortening those paths would buy headroom.
 listingCapacity :: Int
-listingCapacity = 16384
+listingCapacity = 2048
 
 -- | One broadcast consumer: the strategy tool it serves ('wcProjectType',
 -- gated against the filters) and its per-directory 'Visitor'.
