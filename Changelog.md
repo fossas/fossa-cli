@@ -2,7 +2,13 @@
 
 ## 3.21.3
 
+- list-targets: new `--with-default-filters` flag excludes the default non-production directories (`node_modules/`, `vendor/`, `test/`, ...) from the listing, matching what `fossa analyze` analyzes by default. The default output remains unfiltered.
 - Discovery: the shared walk's per-strategy queue bound dropped from 16384 to 2048 listings, reducing `fossa list-targets` peak memory on large repositories where a slow strategy gates the walk. Repositories whose discovery is gated by a slow strategy saw `fossa list-targets` peak memory roughly double after the shared walk shipped; this bound caps that retained window.
+
+## 3.22.0
+
+- uv: Every dependency group is reported as development unless `.fossa.yml` makes it production or excludes it. ([#1830](https://github.com/fossas/fossa-cli/pull/1830))
+- Analysis: With `--x-workflow` set, `fossa analyze` now renders the unfiltered dependency graphs (with per-dependency scope environments) as a `projectFindings` document. It is included in the stdout JSON output and merged into the uploaded workflow result.
 
 ## 3.21.2
 

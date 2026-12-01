@@ -10,6 +10,7 @@ module App.Fossa.Config.ListTargets (
 import App.Fossa.Config.Analyze (
   StrategyConfig (StrategyConfig),
   UseGitBackedCargoLocators (UseGitBackedCargoLocators),
+  WithoutDefaultFilters,
  )
 import App.Fossa.Config.Common (
   CommonOpts (..),
@@ -29,13 +30,14 @@ import App.Types (BaseDir)
 import Control.Effect.Diagnostics (Diagnostics)
 import Control.Effect.Lift (Lift)
 import Data.Aeson (ToJSON (toEncoding), defaultOptions, genericToEncoding)
+import Data.Flag (Flag, toFlag')
 import Data.Maybe (fromMaybe)
 import Data.String.Conversion (toText)
 import Data.Text (strip, toLower)
 import Effect.Logger (Has, Logger, Severity (SevDebug, SevInfo), vsep)
 import Effect.ReadFS (ReadFS)
 import GHC.Generics (Generic)
-import Options.Applicative (InfoMod, Parser, ReadM, eitherReader, helpDoc, long, option, optional, progDescDoc)
+import Options.Applicative (InfoMod, Parser, ReadM, eitherReader, helpDoc, long, option, optional, progDescDoc, switch)
 import Prettyprinter (Doc)
 import Prettyprinter.Render.Terminal (AnsiStyle, Color (Green))
 import Style (applyFossaStyle, boldItalicized, coloredBoldItalicized, formatDoc, formatStringToDoc)
@@ -86,7 +88,18 @@ parser =
               <> helpDoc listTargetsFormatHelp
           )
       )
+    <*> switch
+      ( long "with-default-filters"
+          <> helpDoc withDefaultFiltersHelp
+      )
   where
+    withDefaultFiltersHelp :: Maybe (Doc AnsiStyle)
+    withDefaultFiltersHelp =
+      Just . formatDoc $
+        vsep
+          [ boldItalicized "Exclude directories like " <> coloredBoldItalicized Green "node_modules/" <> boldItalicized ", " <> coloredBoldItalicized Green "vendor/" <> boldItalicized " and " <> coloredBoldItalicized Green "test/" <> boldItalicized " from the listing, matching what"
+          , boldItalicized "fossa analyze" <> boldItalicized " would analyze by default. Default: " <> coloredBoldItalicized Green "false"
+          ]
     listTargetsFormatHelp :: Maybe (Doc AnsiStyle)
     listTargetsFormatHelp =
       Just . formatDoc $
@@ -114,6 +127,7 @@ mergeOpts _ cfgfile _envvars ListTargetsCliOpts{..} = do
     <$> basedir
     <*> pure strategyPrefs
     <*> pure outputFmt
+    <*> pure (toFlag' (not cliWithDefaultFilters))
 
 collectStrategyConfig :: Maybe ConfigFile -> StrategyConfig
 collectStrategyConfig maybeCfg =
@@ -130,6 +144,7 @@ data ListTargetsCliOpts = ListTargetsCliOpts
   { commons :: CommonOpts
   , cliBaseDir :: FilePath
   , cliListTargetOutputFormat :: Maybe ListTargetOutputFormat
+  , cliWithDefaultFilters :: Bool
   }
 
 instance GetSeverity ListTargetsCliOpts where
@@ -142,6 +157,7 @@ data ListTargetsConfig = ListTargetsConfig
   { baseDir :: BaseDir
   , strategyConfig :: StrategyConfig
   , listTargetOutputFormat :: ListTargetOutputFormat
+  , withoutDefaultFilters :: Flag WithoutDefaultFilters
   }
   deriving (Show, Generic)
 
