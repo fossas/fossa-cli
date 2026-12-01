@@ -2,7 +2,7 @@
 
 ## Unreleased
 
-- npm: `package-lock.json` files with comment entries in their `dependencies` no longer fail analysis.
+- npm: `package-lock.json` files with comment entries in their `dependencies` no longer fail analysis. ([#1869](https://github.com/fossas/fossa-cli/pull/1869))
 
 ## 3.21.2
 
