@@ -564,6 +564,16 @@ packageLockParseSpec testDir =
       PkgLockJson{lockDependencies = packageDependencies} <- readContentsJson packageLock
       packageDependencies `shouldBe'` Map.empty
 
+    -- Lockfiles annotated with string entries such as `"_comment": "..."`, which npm reads
+    -- fine, used to fail with `parsing PkgLockDependency failed, expected Object, but
+    -- encountered String`.
+    it' "Should skip non-object entries in \"dependencies\" of a package-lock.json" $ do
+      let packageLock = testDir </> $(mkRelFile "comment-entry-package-lock.json")
+      PkgLockJson{lockDependencies = packageDependencies} <- readContentsJson packageLock
+      let bar = lockEntry "2.0.0" False (Just "https://bar.npmjs.org/bar/-/bar-2.0.0.tgz") Map.empty
+          foo = (lockEntry "1.0.0" False (Just "https://bar.npmjs.org/foo/-/foo-1.0.0.tgz") (Map.fromList [("bar", "^2.0.0")])){depDependencies = Map.fromList [("bar", bar)]}
+      packageDependencies `shouldBe'` Map.fromList [("foo", foo)]
+
 -- A lockfile entry with no nested `dependencies`.
 lockEntry :: Text -> Bool -> Maybe Text -> Map Text Text -> PkgLockDependency
 lockEntry version dev resolved requires = PkgLockDependency version dev (NpmResolved resolved) requires Map.empty

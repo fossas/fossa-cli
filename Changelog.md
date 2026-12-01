@@ -1,5 +1,9 @@
 # FOSSA CLI Changelog
 
+## Unreleased
+
+- npm: `package-lock.json` files with comment entries in their `dependencies` no longer fail analysis.
+
 ## 3.21.2
 
 - Report: `fossa report attribution --format spdx3-json` outputs an SPDX 3.0 document. ([#1866](https://github.com/fossas/fossa-cli/pull/1866))
