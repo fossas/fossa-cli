@@ -49,6 +49,26 @@ printingBuildOutput =
     , "\\--- Project ':lib'"
     ]
 
+-- | Output of @gradle projects@ for a non-root project with a description,
+-- which Gradle prints after the project path.
+describedNonRootProjectOutput :: String
+describedNonRootProjectOutput =
+  unlines
+    [ "Project ':services' - The services"
+    , "\\--- Project ':services:api'"
+    ]
+
+-- | Output of @gradle projects@ for a root build whose build script prints a
+-- line with no closing quote before Gradle's report.
+unterminatedLineOutput :: String
+unterminatedLineOutput =
+  unlines
+    [ "Project ':lib"
+    , "Root project 'app'"
+    , "+--- Project ':api'"
+    , "\\--- Project ':lib'"
+    ]
+
 spec :: Spec
 spec = describe "parseProjects" $ do
   it "makes the root the only target when there are no subprojects" $
@@ -62,3 +82,9 @@ spec = describe "parseProjects" $ do
 
   it "adds the root when the build script prints a line starting with \"Project '\" before the report" $
     parseProjects (fromString printingBuildOutput) `shouldBe` Set.fromList ["", ":api", ":lib"]
+
+  it "reads the scanned project from a header that has a description" $
+    parseProjects (fromString describedNonRootProjectOutput) `shouldBe` Set.fromList [":services", ":services:api"]
+
+  it "ignores a line with no closing quote before the report" $
+    parseProjects (fromString unterminatedLineOutput) `shouldBe` Set.fromList ["", ":api", ":lib"]
