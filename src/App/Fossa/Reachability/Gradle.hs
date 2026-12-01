@@ -2,10 +2,12 @@
 
 module App.Fossa.Reachability.Gradle (gradleJarCallGraph, jarFileSignifier, jarPathsFromScriptOutput) where
 
+import App.Fossa.Config.Analyze (StrategyConfig (..), UseGitBackedCargoLocators (UseGitBackedCargoLocators))
 import App.Fossa.Reachability.Jar (callGraphFromJars, isValidJar)
 import App.Fossa.Reachability.Types (CallGraphAnalysis (..))
 import App.Support (reportDefectWithDebugBundle)
 import Control.Carrier.Lift (Lift)
+import Control.Carrier.Reader (Reader, runReader)
 import Control.Effect.Diagnostics (Diagnostics, ToDiagnostic, context, errCtx, errHelp, errSupport, renderDiagnostic)
 import Control.Effect.Lift (sendIO)
 import Control.Effect.Path (withSystemTempDir)
@@ -20,19 +22,18 @@ import Data.Set (Set, toList)
 import Data.Set.NonEmpty (toSet)
 import Data.String.Conversion (ToString (..), ToText (toText), decodeUtf8)
 import Data.Text qualified as Text
+import Discovery.Filters (AllFilters)
 import Effect.Exec (AllowErr (..), Command (..), Exec)
 import Effect.Logger (Logger, logDebug, pretty, renderIt)
-import Effect.ReadFS (Has, ReadFS, doesDirExist)
+import Effect.ReadFS (Has, ReadFS)
 import Errata (Errata)
 import Path (Abs, Dir, File, Path, fromAbsDir, parseAbsFile)
 import Prettyprinter (indent, vsep)
-import Strategy.Gradle (runGradle)
+import Strategy.Gradle (GradleProject, discover, runGradle)
 import System.FilePath qualified as FilePath
 import Text.Pretty.Simple (pShow)
-import Types (BuildTarget (..), FoundTargets (..))
+import Types (BuildTarget (..), DiscoveredProject (DiscoveredProject), FoundTargets (..))
 
--- | Collect the jars for the Gradle targets that analysis actually ran,
--- so reachability never covers a target the user filtered out.
 gradleJarCallGraph ::
   ( Has Logger sig m
   , Has ReadFS sig m
@@ -41,29 +42,52 @@ gradleJarCallGraph ::
   , Has (Lift IO) sig m
   ) =>
   Path Abs Dir ->
-  FoundTargets ->
   m CallGraphAnalysis
-gradleJarCallGraph dir foundTargets = do
-  -- A project unpacked from an archive lives in a temporary directory that
-  -- may be deleted by the time reachability runs. There are no jars to find.
-  dirExists <- doesDirExist dir
-  jars <-
-    if dirExists
-      then jarsForTargets dir foundTargets
-      else pure []
+gradleJarCallGraph dir = do
+  jars <- runReader (mempty :: AllFilters) . runReader reachabilityStrategyConfig $ getJarsByBuild dir
   callGraphFromJars jars
+  where
+    -- Reachability finds jars with its own Gradle discovery, which does not
+    -- read .fossa.yml, so the root project stays out of a multi-project build.
+    reachabilityStrategyConfig :: StrategyConfig
+    reachabilityStrategyConfig =
+      StrategyConfig
+        { allowedGradleConfigs = Nothing
+        , resolvePathDependencies = False
+        , useGitBackedCargoLocators = UseGitBackedCargoLocators True
+        , enableGoBinaryAnalysis = False
+        , gradleIncludeRootProject = False
+        }
 
-jarsForTargets ::
+getJarsByBuild ::
+  ( Has (Lift IO) sig m
+  , Has ReadFS sig m
+  , Has Diagnostics sig m
+  , Has Exec sig m
+  , Has Logger sig m
+  , Has (Reader AllFilters) sig m
+  , Has (Reader StrategyConfig) sig m
+  ) =>
+  Path Abs Dir ->
+  m [Path Abs File]
+getJarsByBuild path = do
+  discoveredProjects <- discover path
+  jars <- traverse getJarsByBuildOfaProject discoveredProjects
+  let candidateJars = concat jars
+
+  logDebug . pretty $ ("Found jars: ") <> toText (pShow candidateJars)
+  pure candidateJars
+
+getJarsByBuildOfaProject ::
   ( Has (Lift IO) sig m
   , Has ReadFS sig m
   , Has Diagnostics sig m
   , Has Exec sig m
   , Has Logger sig m
   ) =>
-  Path Abs Dir ->
-  FoundTargets ->
+  (DiscoveredProject GradleProject) ->
   m [Path Abs File]
-jarsForTargets path foundTargets = withSystemTempDir "fossa-gradle-reachability" $ \tmpDir -> do
+getJarsByBuildOfaProject (DiscoveredProject _ path foundTargets _) = withSystemTempDir "fossa-gradle-reachability" $ \tmpDir -> do
   let jarScriptFilepath = fromAbsDir tmpDir FilePath.</> "jarpath.gradle"
   context "Writing gradle script" $ sendIO (BS.writeFile jarScriptFilepath initScript)
 
@@ -78,10 +102,7 @@ jarsForTargets path foundTargets = withSystemTempDir "fossa-gradle-reachability"
       . errHelp FailedToRunGradleReachabilityAnalysisHelp
       . errSupport (renderIt reportDefectWithDebugBundle)
       $ runGradle path cmd
-  candidateJars <- jarPathsFromScriptOutput stdout
-
-  logDebug . pretty $ ("Found jars: ") <> toText (pShow candidateJars)
-  pure candidateJars
+  jarPathsFromScriptOutput stdout
 
 jarPathsFromScriptOutput :: (Has Logger sig m, Has ReadFS sig m) => BL.ByteString -> m [Path Abs File]
 jarPathsFromScriptOutput stdout = do

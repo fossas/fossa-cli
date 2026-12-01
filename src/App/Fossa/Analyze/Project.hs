@@ -12,8 +12,8 @@ import Path
 import Path.Extra (SomePath (SomeFile), tryMakeRelative)
 import Types
 
-mkResult :: Path Abs Dir -> DiscoveredProject n -> Maybe FileAncestry -> FoundTargets -> DependencyResults -> ProjectResult
-mkResult basedir project pathPrefix analyzedTargets dependencyResults =
+mkResult :: Path Abs Dir -> DiscoveredProject n -> Maybe FileAncestry -> (DependencyResults) -> ProjectResult
+mkResult basedir project pathPrefix dependencyResults =
   ProjectResult
     { projectResultType = projectType project
     , projectResultPath = projectPath project
@@ -30,7 +30,6 @@ mkResult basedir project pathPrefix analyzedTargets dependencyResults =
           else Graphing.pruneUnreachable graph
     , projectResultGraphBreadth = dependencyGraphBreadth dependencyResults
     , projectResultManifestFiles = prefixedManifestFiles
-    , projectResultAnalyzedTargets = analyzedTargets
     }
   where
     graph = dependencyGraph dependencyResults
@@ -49,8 +48,6 @@ data ProjectResult = ProjectResult
   , projectResultGraph :: Graphing Dependency
   , projectResultGraphBreadth :: GraphBreadth
   , projectResultManifestFiles :: [SomePath]
-  , projectResultAnalyzedTargets :: FoundTargets
-  -- ^ The targets that were passed to analysis, after target filters were applied.
   }
   deriving (Show, Eq)
 

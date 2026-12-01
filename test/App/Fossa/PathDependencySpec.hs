@@ -28,7 +28,7 @@ import Test.Effect (it', shouldBe', shouldSatisfy')
 import Test.Fixtures qualified as Fixtures
 import Test.Hspec
 import Test.MockApi (MockApi, alwaysReturns, returnsOnce, returnsOnceForAnyRequest)
-import Types (DiscoveredProjectType (..), FoundTargets (..), GraphBreadth (..), VerConstraint (..))
+import Types (DiscoveredProjectType (..), GraphBreadth (..), VerConstraint (..))
 
 spec :: Spec
 spec = do
@@ -258,7 +258,6 @@ mkProjectResult path deps =
     , projectResultGraph = deps
     , projectResultGraphBreadth = Partial
     , projectResultManifestFiles = mempty
-    , projectResultAnalyzedTargets = ProjectWithoutTargets
     }
 
 expectGetApiOpts :: Has MockApi sig m => m ()

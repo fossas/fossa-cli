@@ -59,7 +59,7 @@ import Test.Fixtures qualified as Fixture
 import Test.Fixtures qualified as Fixtures
 import Test.Hspec (Spec, describe, it, shouldBe)
 import Test.MockApi (MockApi, alwaysReturns, returnsOnce)
-import Types (DiscoveredProjectType (..), FoundTargets (..), GraphBreadth (..))
+import Types (DiscoveredProjectType (..), GraphBreadth (..))
 
 spec :: Spec
 spec = do
@@ -180,7 +180,7 @@ mkDiscoveredProjectScan projectType dir breadth =
       dpi
       ( Success
           []
-          (ProjectResult projectType dir empty breadth mempty ProjectWithoutTargets)
+          (ProjectResult projectType dir empty breadth mempty)
       )
   , dpi
   )

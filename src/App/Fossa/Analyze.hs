@@ -270,7 +270,7 @@ runDependencyAnalysis basedir filters withoutDefaultFilters pathPrefix allowedTa
         trackTimeSpent (showT projectType) $ analyzeFn targets projectData
       Diag.flushLogs SevError SevDebug graphResult
       trackResult graphResult
-      output $ Scanned dpi (mkResult basedir project pathPrefix targets <$> graphResult)
+      output $ Scanned dpi (mkResult basedir project pathPrefix <$> graphResult)
 
 -- | Apply the user's path filters to a project's build targets.
 -- @pathPrefix@ is the path of the archive the project was unpacked from, if any.

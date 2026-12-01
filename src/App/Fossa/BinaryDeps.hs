@@ -28,7 +28,7 @@ import Path.Extra (tryMakeRelative)
 import Srclib.Converter (depTypeToFetcher)
 import Srclib.Converter qualified as Srclib
 import Srclib.Types (AdditionalDepData (..), BinaryDiscoveredDep (..), Locator (..), SourceUnit (..), SourceUnitBuild (SourceUnitBuild, buildArtifact, buildDependencies, buildImports, buildSucceeded), SourceUnitDependency (SourceUnitDependency, sourceDepData, sourceDepImports, sourceDepLocator), SourceUserDefDep (..))
-import Types (DiscoveredProjectType (BinaryDepsProjectType), FoundTargets (ProjectWithoutTargets), GraphBreadth (Complete))
+import Types (DiscoveredProjectType (BinaryDepsProjectType), GraphBreadth (Complete))
 
 -- | Binary detection is sufficiently different from other analysis types that it cannot be just another strategy.
 -- Instead, binary detection is run separately over the entire scan directory, outputting its own source unit.
@@ -84,7 +84,7 @@ shouldFingerprintDir dir filters = not shouldExclude && shouldInclude
     isPrefixedOrEqual a b = a == b || isProperPrefixOf b a -- swap order of isProperPrefixOf comparison because we want to know if dir is prefixed by any filter
 
 toProject :: Path Abs Dir -> ProjectResult
-toProject dir = ProjectResult BinaryDepsProjectType dir mempty Complete [] ProjectWithoutTargets
+toProject dir = ProjectResult BinaryDepsProjectType dir mempty Complete []
 
 toSourceUnit :: ProjectResult -> [BinaryDiscoveredDep] -> SourceUnit
 toSourceUnit project deps = do
