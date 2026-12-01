@@ -8,7 +8,7 @@ module App.Fossa.ListTargets (
 import App.Fossa.Analyze.Debug (DiagDebugC, diagToDebug)
 import App.Fossa.Analyze.Discover (DiscoverFunc (..), discoverFuncs)
 import App.Fossa.Analyze.Types (AnalyzeProject)
-import App.Fossa.Config.Analyze (StrategyConfig)
+import App.Fossa.Config.Analyze (StrategyConfig, WithoutDefaultFilters (..))
 import App.Fossa.Config.ListTargets (
   ListTargetOutputFormat (..),
   ListTargetsCliOpts,
@@ -42,6 +42,7 @@ import Control.Effect.Stack (Stack, withEmptyStack)
 import Control.Effect.Telemetry (Telemetry)
 import Data.Aeson (ToJSON, encode, object, (.=))
 import Data.Aeson.Extra (encodeJSONToText)
+import Data.Flag (Flag, fromFlag)
 import Data.Foldable (for_, traverse_)
 import Data.IORef (newIORef, readIORef)
 import Data.Set.NonEmpty (toSet)
@@ -83,7 +84,9 @@ listTargetsMain ::
   m ()
 listTargetsMain ListTargetsConfig{..} = do
   capabilities <- sendIO getNumCapabilities
-  logWarn "fossa list-targets does not apply any filtering, you may see projects which are not present in the final analysis."
+  if fromFlag WithoutDefaultFilters withoutDefaultFilters
+    then logWarn "fossa list-targets does not apply any filtering, you may see projects which are not present in the final analysis. Pass --with-default-filters to exclude directories like node_modules/."
+    else logInfo "Applying default non-production filters: directories like node_modules/, vendor/ and test/ are excluded from the listing."
   ignoreDebug
     . runStickyLogger SevInfo
     . runFinally
@@ -92,10 +95,11 @@ listTargetsMain ListTargetsConfig{..} = do
     . runReader strategyConfig
     . runReader (MavenScopeIncludeFilters mempty)
     . runReader (NonStrict)
-    -- list-targets has no filter support yet (TODO: discovery and post-discovery
-    -- filtering).
+    -- Target-filter support (targets: in .fossa.yml) is still TODO; the
+    -- default non-production dirs (node_modules, vendor, ...) are applied at
+    -- the walk only when --with-default-filters is passed.
     . runReader (mempty :: AllFilters)
-    $ runAll listTargetOutputFormat (unBaseDir baseDir)
+    $ runAll listTargetOutputFormat withoutDefaultFilters (unBaseDir baseDir)
 
 runAll ::
   ( Has ReadFS sig m
@@ -113,6 +117,7 @@ runAll ::
   , Has Telemetry sig m
   ) =>
   ListTargetOutputFormat ->
+  Flag WithoutDefaultFilters ->
   Path Abs Dir ->
   m ()
 
@@ -142,14 +147,14 @@ data PreparedEntry d where
     (Path Abs Dir -> d [DiscoveredProject p]) ->
     PreparedEntry d
 
-runAll outputFmt basedir = do
+runAll outputFmt withoutDefaultFilters basedir = do
   filters <- ask @AllFilters
   entriesResult <- runDiscovery $ do
     entries <- traverse prepare discoverFuncs
-    -- 'False': list-targets runs without the default filters, and projects
-    -- under non-production paths (node_modules, vendor, ...) are part of its
-    -- output.
-    withWalkBroadcast filters Nothing False basedir (concatMap entryConsumers entries)
+    -- Without the filters, projects under non-production paths (node_modules,
+    -- vendor, ...) are listed too: the long-standing list-targets behavior,
+    -- kept as the default for backwards compatibility.
+    withWalkBroadcast filters Nothing (not (fromFlag WithoutDefaultFilters withoutDefaultFilters)) basedir (concatMap entryConsumers entries)
     pure entries
   Diag.withResult SevError SevWarn entriesResult (traverse_ single)
   where
