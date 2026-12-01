@@ -48,7 +48,7 @@ import Data.IORef (newIORef, readIORef)
 import Data.Set.NonEmpty (toSet)
 import Data.String.Conversion (decodeUtf8, toText)
 import Diag.Result (Result)
-import Discovery.Filters (AllFilters, MavenScopeFilters (..))
+import Discovery.Filters (AllFilters, MavenScopeFilters (..), isDefaultNonProductionPath)
 import Discovery.Projects (withDiscoveredProjects)
 import Discovery.Walk.Broadcast (WalkConsumer (..), accumulateConsumer, withWalkBroadcast)
 import Effect.Exec (Exec)
@@ -186,11 +186,22 @@ runAll outputFmt withoutDefaultFilters basedir = do
         pure (PreparedEntry [accumulateConsumer projectType msg sink visitor] $ \dir -> finalize dir collect)
 
     entryConsumers (PreparedEntry cs _) = cs
+    -- Same expression the broadcast prune uses, so the walk-level and
+    -- project-level filters cannot disagree.
+    applyDefaultFilters = not (fromFlag WithoutDefaultFilters withoutDefaultFilters)
+
     single (PreparedEntry _ discover) = withDiscoveredProjects discover basedir formatter
-    formatter proj = case outputFmt of
-      Legacy -> renderLegacyFmt basedir proj
-      Text -> renderTextFmt basedir proj
-      NdJSON -> renderNdJson basedir proj
+    -- The walk prune only filters sub-directories, so a project discovered at
+    -- the scan root itself (e.g. running in a directory named "test/") escapes
+    -- it.  With --with-default-filters, apply the same predicate the
+    -- post-discovery project filter uses, so the listing matches what
+    -- `fossa analyze` would analyze for the root project too.
+    formatter proj
+      | applyDefaultFilters, isDefaultNonProductionPath basedir (projectPath proj) = pure ()
+      | otherwise = case outputFmt of
+          Legacy -> renderLegacyFmt basedir proj
+          Text -> renderTextFmt basedir proj
+          NdJSON -> renderNdJson basedir proj
 
 -- | Render targets in ndjson format
 -- Reference: https://github.com/ndjson/ndjson-spec
