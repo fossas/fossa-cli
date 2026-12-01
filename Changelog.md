@@ -2,8 +2,8 @@
 
 ## Unreleased
 
-- Gradle: in a multi-project build, `fossa analyze` now also analyzes the root project, so dependencies declared in the root's own build file are reported. Before, only the subprojects were analyzed. To leave the root out, exclude the target `gradle@./:`. ([#TBD](https://github.com/fossas/fossa-cli/pull/TBD))
-- Target filters: `--only-target` and `--exclude-target` now accept an empty target, such as `gradle@./:` for a Gradle root project. ([#TBD](https://github.com/fossas/fossa-cli/pull/TBD))
+- Gradle: in a multi-project build, `fossa analyze` now also analyzes the root project, so dependencies declared in the root's own build file are reported. Before, only the subprojects were analyzed. To leave the root out, exclude the target `gradle@./:`. ([#1871](https://github.com/fossas/fossa-cli/pull/1871))
+- Target filters: `--only-target` and `--exclude-target` now accept an empty target, such as `gradle@./:` for a Gradle root project. ([#1871](https://github.com/fossas/fossa-cli/pull/1871))
 - Analysis: With `--x-workflow` set, `fossa analyze` now renders the unfiltered dependency graphs (with per-dependency scope environments) as a `projectFindings` document. It is included in the stdout JSON output and merged into the uploaded workflow result.
 
 ## 3.21.2
