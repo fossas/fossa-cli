@@ -205,7 +205,13 @@ gradleProjectsCmd baseCmd =
 -- runs that as ":task", which is a task in the build's root project.
 --
 -- When there are subprojects, the directory's own project is a target only if
--- the first argument is 'True' (@include-root-project@ in @.fossa.yml@).
+-- the first argument is 'True'. That argument comes from
+-- @experimental.gradle.include-root-project@ in @.fossa.yml@:
+--
+-- > experimental:
+-- >   gradle:
+-- >     include-root-project: true
+--
 -- Without it, dependencies declared in that project's own build file are not
 -- analyzed. Its target is the empty string when it is the build's root, and
 -- its project path (e.g. ":services") when Gradle found the build's settings
