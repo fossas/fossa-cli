@@ -1,3 +1,4 @@
+{-# LANGUAGE DerivingStrategies #-}
 {-# LANGUAGE RecordWildCards #-}
 
 module App.Fossa.Analyze (
@@ -11,6 +12,11 @@ module App.Fossa.Analyze (
   toProjectResult,
   applyFiltersToProject,
   sendToDestination,
+
+  -- * Upload payload merge (for testing)
+  WorkflowUploadPayload (..),
+  clobbersProjectFindings,
+  projectFindingsPayload,
 
   -- * Fork alias translation (for testing)
 
@@ -41,6 +47,7 @@ import App.Fossa.Analyze.ForkAlias (
   translateLocatorWithForkAliases,
  )
 import App.Fossa.Analyze.Project (ProjectResult (..), mkResult)
+import App.Fossa.Analyze.ProjectFindings (renderProjectFindings)
 import App.Fossa.Analyze.ScanSummary (renderScanSummary)
 import App.Fossa.Analyze.Types (
   AnalysisScanResult (AnalysisScanResult),
@@ -116,22 +123,25 @@ import Control.Effect.FossaApiClient (FossaApiClient, getEndpointVersion)
 import Control.Effect.Git (Git)
 import Control.Effect.Lift (sendIO)
 import Control.Effect.Stack (Stack, withEmptyStack)
-import Control.Effect.Telemetry (Telemetry, trackResult, trackTimeSpent)
+import Control.Effect.Telemetry (Telemetry, trackDuration, trackResult, trackTimeSpent)
 import Control.Monad (guard, join, unless, void, when)
 import Data.Aeson ((.=))
 import Data.Aeson qualified as Aeson
+import Data.Aeson.Key (fromText)
+import Data.Aeson.KeyMap qualified as KeyMap
 import Data.ByteString.Lazy qualified as BL
 import Data.Error (createBody)
 import Data.Flag (Flag, fromFlag)
 import Data.Foldable (for_, traverse_)
 import Data.Functor (($>))
-import Data.IORef (newIORef, readIORef)
+import Data.IORef (atomicModifyIORef', newIORef, readIORef, type IORef)
 import Data.List.NonEmpty qualified as NE
 import Data.Map qualified as Map
 import Data.Maybe (catMaybes, fromMaybe, isJust, mapMaybe, maybeToList)
 import Data.String.Conversion (decodeUtf8, toText)
 import Data.Text (Text)
 import Data.Text.Extra (showT)
+import Data.Time.Clock (UTCTime, diffUTCTime, getCurrentTime)
 import Data.Traversable (for)
 import Diag.Diagnostic as DI
 import Diag.Result (Result, resultToMaybe)
@@ -291,6 +301,13 @@ applyFiltersToProject basedir pathPrefix filters DiscoveredProject{..} =
     -- 'applyFilters' only matches globs against the project's own path.
     excludedByGlobAbove path = any (\g -> any (globMatchesDir g) (properAncestors path)) (combinedPathGlobs (excludeFilters filters))
 
+-- | Accumulates a discovery-only wall-clock span across every strategy's
+-- discovery finalization: the earliest start (when 'runAnalyzers' begins) and
+-- the latest successful finalization. Start is 'Nothing' until discovery
+-- begins; end is 'Nothing' until a discovery succeeds. Written by
+-- 'runAnalyzers', drained by 'analyze' after the task pool has drained.
+type DiscoverySpanRef = IORef (Maybe UTCTime, Maybe UTCTime)
+
 runAnalyzers ::
   ( AnalyzeTaskEffs sig m
   , Has (Output DiscoveredProjectScan) sig m
@@ -302,6 +319,7 @@ runAnalyzers ::
   Flag WithoutDefaultFilters ->
   Path Abs Dir ->
   Maybe FileAncestry ->
+  DiscoverySpanRef ->
   m ()
 
 -- | The monad strategy discovery runs in: the base effects wrapped in the
@@ -336,12 +354,19 @@ data PreparedEntry d where
     (Path Abs Dir -> d [DiscoveredProject p]) ->
     PreparedEntry d
 
-runAnalyzers allowedTactics filters withoutDefaultFilters basedir pathPrefix = do
+runAnalyzers allowedTactics filters withoutDefaultFilters basedir pathPrefix spanRef = do
   if filterIsVSIOnly filters
     then do
       logInfo "Running in VSI only mode, skipping other analyzers"
       pure ()
     else do
+      -- Discovery starts here; analysis forks happen later, inside
+      -- 'withDiscoveredProjects'. Multiple invocations (one per unpacked archive)
+      -- fold into the same ref: keep the earliest start.
+      sendIO $ do
+        now <- getCurrentTime
+        atomicModifyIORef' spanRef $ \(start, end) ->
+          ((Just (maybe now (min now) start), end), ())
       entriesResult <-
         runDiscovery $ do
           entries <- traverse prepare discoverFuncs
@@ -377,7 +402,26 @@ runAnalyzers allowedTactics filters withoutDefaultFilters basedir pathPrefix = d
 
     entryConsumers (PreparedEntry cs _) = cs
 
-    single (PreparedEntry _ discover) = withDiscoveredProjects discover basedir (runDependencyAnalysis basedir filters withoutDefaultFilters pathPrefix allowedTactics)
+    single (PreparedEntry _ discover) =
+      withDiscoveredProjects
+        ( \dir -> do
+            projects <- discover dir
+            recordDiscoveryEnd spanRef
+            pure projects
+        )
+        basedir
+        (runDependencyAnalysis basedir filters withoutDefaultFilters pathPrefix allowedTactics)
+
+-- | Record a discovery completion time, keeping the latest. Only successful
+-- discovery finalizations record an end: a strategy whose discovery fails (a
+-- Diag failure or an exception, either caught by 'Diag.runDiagnosticsIO' in
+-- "Discovery.Projects.withDiscoveredProjects") skips the record, so the span
+-- ends at the last successful finalization.
+recordDiscoveryEnd :: (Has (Lift IO) sig m) => DiscoverySpanRef -> m ()
+recordDiscoveryEnd spanRef = sendIO $ do
+  now <- getCurrentTime
+  atomicModifyIORef' spanRef $ \(start, end) ->
+    ((start, Just (maybe now (max now) end)), ())
 
 -- | Walk the tree once at startup and surface every directory the path
 -- filters will prune. Each prune is logged once at info level here, instead
@@ -564,6 +608,8 @@ analyze cfg = Diag.context "fossa-analyze" $ do
         (Config.strategyConfig cfg)
           { Config.useGitBackedCargoLocators = Config.UseGitBackedCargoLocators $ maybe True orgSupportsGitBackedCargoLocators orgInfo
           }
+  topLevelDiscoverySpan <- sendIO (newIORef (Nothing, Nothing) :: IO (IORef (Maybe UTCTime, Maybe UTCTime)))
+  archiveDiscoverySpan <- sendIO (newIORef (Nothing, Nothing) :: IO (IORef (Maybe UTCTime, Maybe UTCTime)))
   (projectScans, ()) <-
     timedPhase "discovery/analysis tasks"
       . runOutput @DiscoveredProjectScan
@@ -577,11 +623,27 @@ analyze cfg = Diag.context "fossa-analyze" $ do
       . runReader (Config.overrideDynamicAnalysis cfg)
       . runReader (Config.mode cfg)
       $ do
-        runAnalyzers allowedTactics filters withoutDefaultFilters basedir Nothing
+        runAnalyzers allowedTactics filters withoutDefaultFilters basedir Nothing topLevelDiscoverySpan
         when (fromFlag UnpackArchives $ Config.unpackArchives cfg) $
           forkTask $ do
-            res <- Diag.runDiagnosticsIO . diagToDebug . stickyLogStack . withEmptyStack $ Archive.discover (runAnalyzers allowedTactics filters withoutDefaultFilters) basedir ancestryDirect
+            res <-
+              Diag.runDiagnosticsIO . diagToDebug . stickyLogStack . withEmptyStack $
+                Archive.discover
+                  ( \dir pathPrefix ->
+                      runAnalyzers
+                        allowedTactics
+                        filters
+                        withoutDefaultFilters
+                        dir
+                        pathPrefix
+                        archiveDiscoverySpan
+                  )
+                  basedir
+                  ancestryDirect
             Diag.withResult SevError SevWarn res (const (pure ()))
+
+  emitDiscoverySpan "phase/discovery" topLevelDiscoverySpan
+  emitDiscoverySpan "phase/discovery-unpacked-archives" archiveDiscoverySpan
   logDebug $ "Unfiltered project scans: " <> pretty (show projectScans)
 
   let filteredProjects = mapMaybe toProjectResult projectScans
@@ -632,6 +694,10 @@ analyze cfg = Diag.context "fossa-analyze" $ do
           (Just firstParty, Nothing) -> Just firstParty
   let keywordSearchResultsFound = (maybe False (not . null . lernieResultsKeywordSearches) lernieResults)
   let forkAliasMap = mkForkAliasMap forkAliases
+
+  -- Findings ride the workflow upload; the server's own cap applies.
+  let projectFindings = if Config.xWorkflow cfg then Just (renderProjectFindings basedir forkAliasMap filteredProjects') else Nothing
+
   -- Collect labels from fork aliases to merge into source units
   let forkAliasLabels = collectForkAliasLabels forkAliases
 
@@ -641,7 +707,7 @@ analyze cfg = Diag.context "fossa-analyze" $ do
   let translatedScannedSourceUnits = map (translateSourceUnitLocators (translateLocatorWithForkAliases forkAliasMap)) scannedSourceUnits
   let allTranslatedSourceUnits = map (mergeForkAliasLabels forkAliasLabels) (translatedAdditionalSourceUnits ++ translatedScannedSourceUnits)
 
-  let outputResult = buildResult allTranslatedSourceUnits filteredProjects' licenseSourceUnits forkAliasMap
+  let outputResult = buildResult allTranslatedSourceUnits filteredProjects' licenseSourceUnits forkAliasMap projectFindings
 
   scanUnits <-
     case (keywordSearchResultsFound, checkForEmptyUpload projectScans filteredProjects' allTranslatedSourceUnits licenseSourceUnits) of
@@ -654,7 +720,9 @@ analyze cfg = Diag.context "fossa-analyze" $ do
         timedPhase "upload-results"
           . runFossaApiClient apiOpts
           $ do
-            locator <- uploadSuccessfulAnalysis (BaseDir basedir) metadata jsonOutput revision scanUnits reachabilityUnits ficusResults workflowData
+            when (clobbersProjectFindings projectFindings workflowData) $
+              logDebug "ficus workflow payload already contains \"projectFindings\"; overwriting it with the analysis findings"
+            locator <- uploadSuccessfulAnalysis (BaseDir basedir) metadata jsonOutput revision scanUnits reachabilityUnits ficusResults (unWorkflowUploadPayload <$> (fmap WorkflowUploadPayload workflowData <> fmap projectFindingsPayload projectFindings))
             doAssertRevisionBinaries iatAssertion locator
   sendToDestination doUpload destination outputResult
 
@@ -668,6 +736,16 @@ analyze cfg = Diag.context "fossa-analyze" $ do
 -- the phases run one after another, so their timings break down the command's duration.
 timedPhase :: (Has Diag.Diagnostics sig m, Has Telemetry sig m) => Text -> m a -> m a
 timedPhase name = trackTimeSpent ("phase/" <> name) . Diag.context name
+
+-- | Emit the accumulated discovery-only span as a telemetry duration. Skips
+-- the emit unless both a start and a successful end were recorded (e.g.
+-- VSI-only mode, no archives were unpacked, or every discovery failed — a
+-- start-only span would understate a discovery round that ran and failed).
+emitDiscoverySpan :: (Has (Lift IO) sig m, Has Telemetry sig m) => Text -> DiscoverySpanRef -> m ()
+emitDiscoverySpan name spanRef =
+  sendIO (readIORef spanRef) >>= \case
+    (Just start, Just end) -> trackDuration name (realToFrac (diffUTCTime end start))
+    _ -> pure ()
 
 -- | 'OutputStdout' has no API session and no server-issued locator, so nothing
 -- reaches the server from that branch, the workflow result included.
@@ -799,12 +877,40 @@ instance Diag.ToDiagnostic AnalyzeError where
               ]
     Errata (Just "Only keyword search results found") [] (Just body)
 
-buildResult :: [SourceUnit] -> [ProjectResult] -> Maybe LicenseSourceUnit -> Map.Map Locator ForkAlias -> Aeson.Value
-buildResult srcUnits projects licenseSourceUnits forkAliasMap =
-  Aeson.object
+-- | True when the workflow payload already carries a @projectFindings@ key.
+clobbersProjectFindings :: Maybe Aeson.Value -> Maybe Aeson.Value -> Bool
+clobbersProjectFindings (Just _) (Just (Aeson.Object obj)) = KeyMap.member (fromText "projectFindings") obj
+clobbersProjectFindings _ _ = False
+
+-- | The JSON payload uploaded to the analysis-workflows endpoint.
+newtype WorkflowUploadPayload = WorkflowUploadPayload {unWorkflowUploadPayload :: Aeson.Value}
+  deriving stock (Eq, Show)
+
+-- | Object key-union with the RIGHT operand winning, so the CLI-owned
+-- @projectFindings@ key (from 'projectFindingsPayload') replaces any key a
+-- workflow payload carries. The workflow payload is always a JSON object per
+-- the WorkflowResult contract; the non-object branch is defensive only.
+instance Semigroup WorkflowUploadPayload where
+  WorkflowUploadPayload left <> WorkflowUploadPayload right = case (left, right) of
+    (Aeson.Object ka, Aeson.Object kb) -> WorkflowUploadPayload (Aeson.Object (KeyMap.union kb ka))
+    (_, right') -> WorkflowUploadPayload right'
+
+instance Monoid WorkflowUploadPayload where
+  mempty = WorkflowUploadPayload (Aeson.Object KeyMap.empty)
+
+-- | The findings' contribution to the upload payload.
+projectFindingsPayload :: Aeson.Value -> WorkflowUploadPayload
+projectFindingsPayload doc = WorkflowUploadPayload (Aeson.object [fromText "projectFindings" .= doc])
+
+buildResult :: [SourceUnit] -> [ProjectResult] -> Maybe LicenseSourceUnit -> Map.Map Locator ForkAlias -> Maybe Aeson.Value -> Aeson.Value
+buildResult srcUnits projects licenseSourceUnits forkAliasMap projectFindings =
+  Aeson.object $
     [ "projects" .= map (buildProject forkAliasMap) projects
     , "sourceUnits" .= mergedUnits
     ]
+      <> case projectFindings of
+        Nothing -> []
+        Just findings -> [("projectFindings", findings)]
   where
     mergedUnits = case licenseSourceUnits of
       Nothing -> map sourceUnitToFullSourceUnit srcUnits

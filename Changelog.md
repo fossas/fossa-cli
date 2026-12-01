@@ -4,6 +4,7 @@
 
 - Gradle: the new `experimental.gradle.include-root-project` option in `.fossa.yml` analyzes the root project of a multi-project build alongside its subprojects. `configurations-only` is now optional in `experimental.gradle`. ([#1868](https://github.com/fossas/fossa-cli/pull/1868))
 - list-targets: `fossa list-targets <dir>` now reads `.fossa.yml` from `<dir>`, as `fossa analyze <dir>` does, instead of from the current directory. A relative `--config` path is also resolved against `<dir>`. ([#1868](https://github.com/fossas/fossa-cli/pull/1868))
+- Analysis: With `--x-workflow` set, `fossa analyze` now renders the unfiltered dependency graphs (with per-dependency scope environments) as a `projectFindings` document. It is included in the stdout JSON output and merged into the uploaded workflow result.
 
 ## 3.21.2
 
