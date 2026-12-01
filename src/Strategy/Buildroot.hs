@@ -1,5 +1,6 @@
 module Strategy.Buildroot (
   discover,
+  discoverVisitor,
   findProjects,
   mkProject,
   getDeps,
@@ -55,7 +56,10 @@ discover :: (Has ReadFS sig m, Has Diagnostics sig m, Has (Reader AllFilters) si
 discover = simpleDiscover findProjects mkProject BuildrootProjectType
 
 findProjects :: (Has ReadFS sig m, Has Diagnostics sig m, Has (Reader AllFilters) sig m) => Path Abs Dir -> m [BuildrootProject]
-findProjects = walkWithFilters' $ \dir _ files ->
+findProjects = walkWithFilters' discoverVisitor
+
+discoverVisitor :: Has ReadFS sig m => Path Abs Dir -> [Path Abs Dir] -> [Path Abs File] -> m ([BuildrootProject], WalkStep)
+discoverVisitor dir _ files =
   case (findFileNamed ".config" files, findFileNamed "Makefile" files) of
     (Just config, Just _) -> do
       release <- readRelease config

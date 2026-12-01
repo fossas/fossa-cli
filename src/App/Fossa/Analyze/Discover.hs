@@ -64,7 +64,10 @@ discoverFuncs = discoverFuncsFor Any
 -- modules; under 'StaticOnly' they do not.
 discoverFuncsFor :: DiscoverTaskEffs sig m => AnalysisTacticTypes -> [DiscoverFunc m]
 discoverFuncsFor tactics =
-  [ DiscoverFunc Buildroot.discover
+  [ WalkedFunc
+      BuildrootProjectType
+      Buildroot.discoverVisitor
+      (cachedDiscover BuildrootProjectType Buildroot.mkProject)
   , WalkedFunc
       BundlerProjectType
       Bundler.discoverVisitor
