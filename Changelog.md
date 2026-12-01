@@ -1,5 +1,9 @@
 # FOSSA CLI Changelog
 
+## 3.21.3
+
+- Discovery: the shared walk's per-strategy queue bound dropped from 16384 to 2048 listings, reducing `fossa list-targets` peak memory on large repositories where a slow strategy gates the walk. Repositories whose discovery is gated by a slow strategy saw `fossa list-targets` peak memory roughly double after the shared walk shipped; this bound caps that retained window.
+
 ## 3.21.2
 
 - Report: `fossa report attribution --format spdx3-json` outputs an SPDX 3.0 document. ([#1866](https://github.com/fossas/fossa-cli/pull/1866))
