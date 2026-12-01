@@ -128,7 +128,7 @@ instance FromJSON PkgLockDependency where
 dependencyEntries :: Object -> Parser (Map Text PkgLockDependency)
 dependencyEntries obj = do
   entries <- obj .:? "dependencies" .!= Map.empty
-  Map.traverseMaybeWithKey entry entries
+  Map.traverseMaybeWithKey entry entries <?> Key "dependencies"
   where
     entry :: Text -> Value -> Parser (Maybe PkgLockDependency)
     entry name value@(Object _) = Just <$> (parseJSON value <?> Key (Key.fromText name))
