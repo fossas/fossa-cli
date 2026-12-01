@@ -69,6 +69,16 @@ unterminatedLineOutput =
     , "\\--- Project ':lib'"
     ]
 
+-- | Output where a valid non-root header follows the root header. The root
+-- header comes first, so the scanned project is the build's root.
+rootThenNonRootHeaderOutput :: String
+rootThenNonRootHeaderOutput =
+  unlines
+    [ "Root project 'app'"
+    , "Project ':other'"
+    , "\\--- Project ':lib'"
+    ]
+
 spec :: Spec
 spec = describe "parseProjects" $ do
   it "makes the root the only target when there are no subprojects" $
@@ -88,3 +98,6 @@ spec = describe "parseProjects" $ do
 
   it "ignores a line with no closing quote before the report" $
     parseProjects (fromString unterminatedLineOutput) `shouldBe` Set.fromList ["", ":api", ":lib"]
+
+  it "uses the root header when a non-root header comes after it" $
+    parseProjects (fromString rootThenNonRootHeaderOutput) `shouldBe` Set.fromList ["", ":lib"]
