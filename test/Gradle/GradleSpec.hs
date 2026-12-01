@@ -38,6 +38,17 @@ nonRootProjectOutput =
     , "project ':services:api' - /services/api"
     ]
 
+-- | Output of @gradle projects@ for a multi-project build whose build script
+-- prints a line that starts like a project header before Gradle's report.
+printingBuildOutput :: String
+printingBuildOutput =
+  unlines
+    [ "Project ':lib' configured"
+    , "Root project 'app'"
+    , "+--- Project ':api'"
+    , "\\--- Project ':lib'"
+    ]
+
 spec :: Spec
 spec = describe "parseProjects" $ do
   it "makes the root the only target when there are no subprojects" $ do
@@ -52,6 +63,9 @@ spec = describe "parseProjects" $ do
 
   it "adds the scanned project, not the build's root, when the scanned project is not the root" $
     parseProjects True (fromString nonRootProjectOutput) `shouldBe` Set.fromList [":services", ":services:api"]
+
+  it "adds the root when the build script prints a line starting with \"Project '\" before the report" $
+    parseProjects True (fromString printingBuildOutput) `shouldBe` Set.fromList ["", ":api", ":lib"]
 
   it "leaves a non-root scanned project out by default" $
     parseProjects False (fromString nonRootProjectOutput) `shouldBe` Set.fromList [":services:api"]

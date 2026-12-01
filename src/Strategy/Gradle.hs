@@ -225,10 +225,11 @@ parseProjects includeOwnProject outBL =
   where
     subprojects = Set.fromList $ mapMaybe parseSubproject outLines
 
-    -- Gradle starts the report with "Root project 'name'" for the build's root,
-    -- and with "Project ':path'" for any other project. 'Nothing' means the
-    -- directory's project is the build's root.
-    ownProjectPath = listToMaybe $ mapMaybe parseProjectHeader outLines
+    -- The first report header says which project the directory holds.
+    -- 'Nothing' means it is the build's root.
+    ownProjectPath = case listToMaybe (mapMaybe parseReportHeader outLines) of
+      Just (NonRootProjectHeader path) -> Just path
+      _ -> Nothing
 
     outText = decodeUtf8 $ BL.toStrict outBL
     outLines = Text.lines outText
@@ -258,19 +259,41 @@ parseSubproject line =
     ("", _) -> Nothing -- no match
     (_, rest) -> Just $ Text.takeWhile (/= '\'') rest
 
--- | Parse the header line @gradle projects@ prints for a project that is not
--- the build's root, e.g.,
+-- | The header @gradle projects@ prints at the top of its report.
+data ReportHeader
+  = RootProjectHeader
+  | NonRootProjectHeader Text
+  deriving (Eq, Show)
+
+-- | Parse a report header line. Gradle writes "Root project 'name'" for the
+-- build's root and "Project ':path'" for any other project, optionally
+-- followed by " - " and the project's description. A line with anything else
+-- after the closing quote is not a header, e.g. a build script's own
+-- "Project ':lib' configured", which Gradle prints before the report.
 --
--- >>> parseProjectHeader "Project ':services'"
--- Just ":services"
+-- >>> parseReportHeader "Project ':services'"
+-- Just (NonRootProjectHeader ":services")
 --
--- >>> parseProjectHeader "Root project 'app'"
+-- >>> parseReportHeader "Project ':lib' configured"
 -- Nothing
---
--- >>> parseProjectHeader "\\--- Project ':services:api'"
--- Nothing
-parseProjectHeader :: Text -> Maybe Text
-parseProjectHeader line = Text.takeWhile (/= '\'') <$> Text.stripPrefix "Project '" (Text.strip line)
+parseReportHeader :: Text -> Maybe ReportHeader
+parseReportHeader line =
+  case (Text.stripPrefix "Root project '" stripped, Text.stripPrefix "Project '" stripped) of
+    (Just rest, _) -> RootProjectHeader <$ quotedName rest
+    (_, Just rest) -> NonRootProjectHeader <$> quotedName rest
+    _ -> Nothing
+  where
+    stripped = Text.strip line
+
+    -- The name up to the closing quote, if the quote ends the line or is
+    -- followed by a description.
+    quotedName :: Text -> Maybe Text
+    quotedName rest =
+      let (name, afterName) = Text.breakOn "'" rest
+          suffix = Text.drop 1 afterName
+       in if not (Text.null afterName) && (Text.null suffix || " - " `Text.isPrefixOf` suffix)
+            then Just name
+            else Nothing
 
 mkProject :: GradleProject -> DiscoveredProject GradleProject
 mkProject project =
