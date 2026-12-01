@@ -257,9 +257,6 @@ experimental:
       - runtimeClasspath
 ```
 
-[Reachability](../../../../features/vuln_reachability.md) doesn't use this option.
-It builds its call graph from the subprojects' jars only, so calls made only from the root project's code are not included.
-
 
 ## Reference
 
