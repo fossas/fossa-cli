@@ -19,6 +19,9 @@ module Strategy.Gradle (
   runGradle,
   discoverVisitor,
   mkProject,
+
+  -- * for testing
+  parseProjects,
 ) where
 
 import App.Fossa.Analyze.Types (AnalyzeProject (analyzeProjectStaticOnly), analyzeProject)
@@ -47,7 +50,7 @@ import Data.FileEmbed.Extra (embedFile')
 import Data.Foldable (find, traverse_)
 import Data.List (isPrefixOf)
 import Data.Map.Strict qualified as Map
-import Data.Maybe (mapMaybe)
+import Data.Maybe (fromMaybe, listToMaybe, mapMaybe)
 import Data.Set (Set)
 import Data.Set qualified as Set
 import Data.Set.NonEmpty (nonEmpty, toSet)
@@ -193,13 +196,29 @@ gradleProjectsCmd baseCmd =
     , cmdEnvVars = Map.empty
     }
 
--- We use a single empty-string target when no subprojects exist. Gradle uses an
--- empty string to denote the root project when invoking tasks, e.g., ":task"
--- instead of ":subproject:task".
+-- | The analysis targets for the Gradle project in a directory: one per
+-- subproject, plus the directory's own project, whose build file can declare
+-- dependencies of its own.
+--
+-- The directory's own target is the empty string when it is the build's root,
+-- because Gradle runs a task in the root project as ":task" instead of
+-- ":subproject:task". When Gradle found the build's settings file in a parent
+-- directory, the directory's own target is its project path (e.g. ":services").
+--
+-- When there are no subprojects, the only target is the empty string.
 parseProjects :: BL.ByteString -> Set Text
-parseProjects outBL = if Set.null subprojects then Set.singleton "" else subprojects
+parseProjects outBL =
+  if Set.null subprojects
+    then Set.singleton ""
+    else Set.insert (fromMaybe "" ownProjectPath) subprojects
   where
     subprojects = Set.fromList $ mapMaybe parseSubproject outLines
+
+    -- The first report header says which project the directory holds.
+    -- 'Nothing' means it is the build's root.
+    ownProjectPath = case listToMaybe (mapMaybe parseReportHeader outLines) of
+      Just (NonRootProjectHeader path) -> Just path
+      _ -> Nothing
 
     outText = decodeUtf8 $ BL.toStrict outBL
     outLines = Text.lines outText
@@ -228,6 +247,42 @@ parseSubproject line =
   case Text.breakOnEnd "--- Project '" (Text.strip line) of
     ("", _) -> Nothing -- no match
     (_, rest) -> Just $ Text.takeWhile (/= '\'') rest
+
+-- | The header @gradle projects@ prints at the top of its report.
+data ReportHeader
+  = RootProjectHeader
+  | NonRootProjectHeader Text
+  deriving (Eq, Show)
+
+-- | Parse a report header line. Gradle writes "Root project 'name'" for the
+-- build's root and "Project ':path'" for any other project, optionally
+-- followed by " - " and the project's description. A line with anything else
+-- after the closing quote is not a header, e.g. a build script's own
+-- "Project ':lib' configured", which Gradle prints before the report.
+--
+-- >>> parseReportHeader "Project ':services'"
+-- Just (NonRootProjectHeader ":services")
+--
+-- >>> parseReportHeader "Project ':lib' configured"
+-- Nothing
+parseReportHeader :: Text -> Maybe ReportHeader
+parseReportHeader line =
+  case (Text.stripPrefix "Root project '" stripped, Text.stripPrefix "Project '" stripped) of
+    (Just rest, _) -> RootProjectHeader <$ quotedName rest
+    (_, Just rest) -> NonRootProjectHeader <$> quotedName rest
+    _ -> Nothing
+  where
+    stripped = Text.strip line
+
+    -- The name up to the closing quote, if the quote ends the line or is
+    -- followed by a description.
+    quotedName :: Text -> Maybe Text
+    quotedName rest =
+      let (name, afterName) = Text.breakOn "'" rest
+          suffix = Text.drop 1 afterName
+       in if not (Text.null afterName) && (Text.null suffix || " - " `Text.isPrefixOf` suffix)
+            then Just name
+            else Nothing
 
 mkProject :: GradleProject -> DiscoveredProject GradleProject
 mkProject project =

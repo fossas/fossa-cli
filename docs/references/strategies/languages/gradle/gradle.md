@@ -65,7 +65,7 @@ This strategy discovers analysis targets by looking for files in the folder bein
 
 It then executes `gradle projects` in the directory where the build file is found to get a list of subprojects for this Gradle build. These subprojects are used to create the analysis targets for this Gradle build.
 
-If there are no subprojects, an analysis target is created that analyzes the root project. Otherwise, a set of analysis targets is created: one for each Gradle subproject.
+If there are no subprojects, an analysis target is created that analyzes the root project. Otherwise, a set of analysis targets is created: one for each Gradle subproject, and one for the root project, whose build file can declare dependencies of its own.
 
 ## Tactics
 
@@ -90,7 +90,7 @@ The output of this command is a list of analysis targets, in the format `type@pa
 > [!NOTE]
 > For more information on `fossa list-targets`, [reference the guide here](../../../subcommands/list-targets.md).
 
-For each of your Gradle subprojects, you should see a `gradle@PATH_TO_ROOT_PROJECT:SUBPROJECT` target in the list of analysis targets.
+For each of your Gradle subprojects, you should see a `gradle@PATH_TO_ROOT_PROJECT:SUBPROJECT` target in the list of analysis targets. You should also see `gradle@PATH_TO_ROOT_PROJECT:` for the root project.
 
 If you _don't_ see this, one of two things is likely happening:
 
@@ -103,7 +103,7 @@ If you _don't_ see this, one of two things is likely happening:
 
 To manually verify the correctness of the CLI's results, run `gradle :dependencies` in your root project, and `gradle $SUBPROJECT:dependencies` for each subproject.
 
-The CLI should produce a graph of dependencies that's a union of the dependencies of each subproject.
+The CLI should produce a graph of dependencies that's a union of the dependencies of the root project and each subproject.
 
 If your CLI run uploads versions that differ from the output of `gradle $SUBPROJECT:dependencies`, check to make sure that the subproject dependency's version is the actual version resolved across the entire Gradle build. Different Gradle subprojects may select different dependency versions when resolved independently, but will select a single resolved version when the build is resolved as a whole.
 
@@ -119,6 +119,7 @@ In `fossa-cli`, this can be achieved by using [exclusion filtering](./../../../f
 First, run `fossa list-targets` to identify the project directory and identifiers of subprojects:
 ```bash
 [ INFO] Found project: gradle@./             # <- The root project. './' means "the project is at the root of the analysis directory".
+[ INFO] Found target: gradle@./:             # <- The root project's own build file. Its target is empty.
 [ INFO] Found target: gradle@./::app         # <- Submodule of the root project.
 [ INFO] Found target: gradle@./::list
 [ INFO] Found target: gradle@./::utilities
@@ -175,6 +176,26 @@ targets:
       path: ./
       target: ':utilities'
 ```
+
+To exclude the root project's own dependencies, exclude its empty target.
+The quotes are needed: `target:` with no value selects every target in the project.
+
+```yaml
+# filename: .fossa.yml
+#
+# do not analyze gradle@./:
+version: 3
+targets:
+  exclude:
+    - type: gradle
+      path: ./
+      target: ''
+```
+
+On the command line, the same filter is `--exclude-target gradle@./:`.
+
+Root projects often apply build-tool plugins, such as ktlint or asciidoctor, whose configurations are reported as production dependencies.
+To analyze only the dependencies that ship in a Java or Kotlin JVM application, list only `runtimeClasspath` in [`configurations-only`](#experimental-only-selecting-set-of-configurations-for-analysis).
 
 ### Manually specifying Gradle dependencies
 
