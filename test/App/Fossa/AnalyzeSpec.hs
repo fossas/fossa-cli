@@ -1,4 +1,5 @@
 {-# LANGUAGE CPP #-}
+{-# LANGUAGE GADTs #-}
 {-# LANGUAGE TemplateHaskell #-}
 
 module App.Fossa.AnalyzeSpec (spec) where
@@ -15,29 +16,31 @@ import Control.Carrier.Debug (DebugC)
 import Control.Carrier.Diagnostics (DiagnosticsC)
 import Control.Carrier.Output.IO (runOutput)
 import Control.Carrier.Reader (ReaderC, runReader)
+import Control.Carrier.Simple (SimpleC, interpret)
 import Control.Carrier.Stack (StackC)
 import Control.Carrier.State.Strict (runState)
 import Control.Carrier.TaskPool (withTaskPool)
 import Control.Carrier.Telemetry (TelemetryC, withoutTelemetry)
 import Control.Effect.Diagnostics (Diagnostics, Has)
-import Control.Effect.Lift (sendIO)
+import Control.Effect.Lift (Lift, sendIO)
 import Control.Effect.State (modify)
 import Data.Aeson qualified as Aeson
 import Data.Flag (toFlag')
 import Data.Foldable (for_)
 import Data.Glob qualified as Glob
-import Data.IORef (IORef, newIORef)
+import Data.IORef (IORef, modifyIORef', newIORef, readIORef)
 import Data.List (sort)
 import Data.Text (Text)
 import Data.Time.Clock (UTCTime)
 import Discovery.Archive (convertArchiveToDir, mkZip)
 import Discovery.Archive qualified as Archive
 import Discovery.Filters (AllFilters (AllFilters), MavenScopeFilters (MavenScopeExcludeFilters), comboExclude, comboExcludeWithGlobs, comboInclude)
-import Effect.Exec (ExecIOC)
+import Effect.Exec (CmdFailure (..), Command, ExecF (..), ExecIOC)
 import Effect.Logger (LoggerC)
 import Effect.ReadFS (ReadFSIOC)
-import Path (Abs, Dir, File, Path, Rel, dirname, mkAbsDir, mkRelDir, mkRelFile, toFilePath, (</>))
+import Path (Abs, Dir, File, Path, Rel, dirname, fromSomeDir, mkAbsDir, mkRelDir, mkRelFile, toFilePath, (</>))
 import Path.IO (createDirIfMissing)
+import System.Exit (ExitCode (ExitFailure))
 import Test.Effect (EffectStack, it', shouldBe', withTempDir)
 import Test.Fixtures qualified as Fixtures
 import Test.Hspec (Spec, describe, it, shouldBe)
@@ -54,6 +57,7 @@ spec = do
       length (discoverFuncs :: [DiscoverFunc SomeMonad]) `shouldBe` 39
 
   sendToDestinationSpec
+  staticOnlyAnalysisSpec
 
   describe "applyFiltersToProject" $ do
     describe "projects under the scan basedir" $ do
@@ -187,6 +191,19 @@ sendToDestinationSpec = describe "sendToDestination" $ do
     (uploads, ()) <- countUploads (OutputAndUpload meta)
     uploads `shouldBe'` 1
 
+-- | @--static-only-analysis@ promises not to run third-party tools, so
+-- discovery must not run the scanned tree's Gradle wrapper or sbt either: the
+-- tree may be a repository the user does not trust.
+staticOnlyAnalysisSpec :: Spec
+staticOnlyAnalysisSpec = describe "static-only analysis" $ do
+  it' "does not run Gradle while discovering a Gradle project" $ do
+    commands <- staticOnlyAnalysisCommands [($(mkRelFile "build.gradle"), "plugins { id 'java' }\n"), ($(mkRelFile "gradlew"), "#!/bin/sh\nexit 1\n")]
+    commands `shouldBe'` []
+
+  it' "does not run sbt while discovering a Scala project" $ do
+    commands <- staticOnlyAnalysisCommands [($(mkRelFile "build.sbt"), "name := \"app\"\n")]
+    commands `shouldBe'` []
+
 -- | The prefix 'Discovery.Archive.discover' builds for an archive found
 -- directly under the scan basedir, as assembled at its callsite in
 -- "App.Fossa.Analyze".
@@ -302,18 +319,51 @@ scanArchiveWith manifest manifestContents folder filters = withTempDir "test-App
         ancestryDirect
   pure . sort $ map outcome scans
   where
-    strategyConfig =
-      StrategyConfig
-        { allowedGradleConfigs = Nothing
-        , resolvePathDependencies = False
-        , useGitBackedCargoLocators = UseGitBackedCargoLocators False
-        , enableGoBinaryAnalysis = False
-        , uvConfig = Nothing
-        }
     outcome :: DiscoveredProjectScan -> (Path Rel Dir, Text)
     outcome (Scanned dpi _) = (dirname (dpiProjectPath dpi), "scanned")
     outcome (SkippedDueToProvidedFilter dpi) = (dirname (dpiProjectPath dpi), "skipped")
     outcome (SkippedDueToDefaultFilter dpi) = (dirname (dpiProjectPath dpi), "skipped by default filters")
+
+-- | The strategy configuration the scans above run under: nothing enabled.
+strategyConfig :: StrategyConfig
+strategyConfig =
+  StrategyConfig
+    { allowedGradleConfigs = Nothing
+    , resolvePathDependencies = False
+    , useGitBackedCargoLocators = UseGitBackedCargoLocators False
+    , enableGoBinaryAnalysis = False
+    , uvConfig = Nothing
+    }
+
+-- | Runs 'runAnalyzers' under 'StaticOnly' over a scan holding @files@, with
+-- every command going to 'recordingExec' instead of a process, and returns the
+-- commands discovery and analysis asked to run, in order.
+staticOnlyAnalysisCommands :: [(Path Rel File, String)] -> EffectStack [Command]
+staticOnlyAnalysisCommands files = withTempDir "test-App-Fossa-Analyze-static-only" $ \scan -> do
+  sendIO . for_ files $ \(file, contents) -> writeFile (toFilePath (scan </> file)) contents
+  commands <- sendIO (newIORef [])
+  spanRef <- sendIO (newIORef (Nothing, Nothing) :: IO (IORef (Maybe UTCTime, Maybe UTCTime)))
+  _ <-
+    recordingExec commands
+      . runOutput @DiscoveredProjectScan
+      . withTaskPool 1 (const (pure ()))
+      . runAtomicCounter
+      . withoutTelemetry
+      . runReader strategyConfig
+      . runReader (MavenScopeExcludeFilters mempty)
+      . runReader (mempty :: AllFilters)
+      . runReader (OverrideDynamicAnalysisBinary mempty)
+      . runReader NonStrict
+      $ runAnalyzers StaticOnly mempty (toFlag' True) scan Nothing spanRef
+  sendIO (readIORef commands)
+
+-- | Interprets 'Exec' by appending the command to @commands@ and failing it,
+-- so a test sees what would have run without running anything.
+recordingExec :: Has (Lift IO) sig m => IORef [Command] -> SimpleC ExecF m a -> m a
+recordingExec commands = interpret $ \case
+  Exec dir cmd _ -> do
+    sendIO (modifyIORef' commands (<> [cmd]))
+    pure (Left (CmdFailure cmd (fromSomeDir dir) (ExitFailure 1) "" "not run by this test"))
 
 including :: Path Rel Dir -> AllFilters
 including path = AllFilters (comboInclude mempty [path]) mempty

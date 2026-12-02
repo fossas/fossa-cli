@@ -31,7 +31,7 @@ import App.Docs (userGuideUrl)
 import App.Fossa.Analyze.Debug (DiagDebugC, collectDebugBundle, diagToDebug)
 import App.Fossa.Analyze.Discover (
   DiscoverFunc (..),
-  discoverFuncs,
+  discoverFuncsFor,
  )
 import App.Fossa.Analyze.Filter (
   CountedResult (..),
@@ -369,7 +369,7 @@ runAnalyzers allowedTactics filters withoutDefaultFilters basedir pathPrefix spa
           ((Just (maybe now (min now) start), end), ())
       entriesResult <-
         runDiscovery $ do
-          entries <- traverse prepare discoverFuncs
+          entries <- traverse prepare (discoverFuncsFor allowedTactics)
           -- Prune the default non-production paths during the walk exactly when
           -- the project filter would discard them: 'withoutDefaultFilters' gates
           -- both, so the two cannot disagree.  (--debug-no-discovery-exclusion
