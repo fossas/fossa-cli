@@ -11,7 +11,7 @@ import Data.Map qualified as Map
 import Data.Set qualified as Set
 import Data.Set.NonEmpty (nonEmpty)
 import Data.Tagged (applyTag)
-import DepTypes (DepEnvironment (EnvDevelopment, EnvProduction), Dependency (dependencyEnvironments, dependencyName, dependencyVersion), VerConstraint (CCompatible))
+import DepTypes (DepEnvironment (EnvDevelopment, EnvProduction), Dependency (dependencyEnvironments, dependencyName, dependencyVersion), VerConstraint (CCompatible, CEq))
 import Discovery.Filters (AllFilters (..), comboInclude)
 import Discovery.Walk (walkWithFilters')
 import Graphing qualified
@@ -19,6 +19,7 @@ import Path (Abs, Dir, Path, mkRelDir, mkRelFile, (</>))
 import Path.IO (getCurrentDir)
 import Strategy.Node (NodeProject (NPMLock), discover, discoverVisitor, extractDepListsForTargets, finalizeProjects, findWorkspaceBuildTargets, getDeps, pkgGraph, resolveNpmV3WorkspacePaths, resolvePnpmImporterKeys)
 import Strategy.Node.PackageJson (
+  Development,
   FlatDeps (..),
   Manifest (..),
   NodePackage (NodePackage),
@@ -49,7 +50,7 @@ import Types (
     dependencyManifestFiles
   ),
   DiscoveredProject (DiscoveredProject, projectBuildTargets, projectData, projectPath, projectType),
-  DiscoveredProjectType (NpmProjectType),
+  DiscoveredProjectType (NpmProjectType, YarnProjectType),
   FoundTargets (FoundTargets, ProjectWithoutTargets),
   GraphBreadth (Complete, Partial),
   TargetFilter (TypeTarget),
@@ -60,6 +61,8 @@ spec = do
   currDir <- runIO getCurrentDir
   pkgJsonWorkspaceSpec currDir
   dotslashWorkspaceSpec currDir
+  pnpmNegationSpec currDir
+  yarnV1PrecedenceSpec currDir
   selfLoopWorkspaceSpec currDir
   npmLockAnalysisSpec currDir
   workspaceBuildTargetsSpec currDir
@@ -222,6 +225,28 @@ dotslashWorkspaceSpec currDir = describe "Workspace globs with a leading ./" $ d
           foldMap (foldMap dependencyEnvironments . filter ((== "shared") . dependencyName) . Graphing.vertexList) graphs
     sharedEnvs `shouldSatisfy'` Set.member EnvProduction
 
+pnpmNegationSpec :: Path Abs Dir -> Spec
+pnpmNegationSpec currDir = describe "pnpm workspace negation globs" $ do
+  let workspaceDir = currDir </> $(mkRelDir "test/Node/testdata/pnpm-workspace-negation")
+  it' "Excludes manifests matched by a negated glob from the workspace" $ do
+    discoveredProjects <- discover workspaceDir
+    let rootTargets = [findWorkspaceBuildTargets (pkgGraph projectData) | DiscoveredProject{..} <- discoveredProjects, projectPath == workspaceDir]
+    rootTargets `shouldBe'` [targetSet [BuildTarget "neg-root", BuildTarget "a"]]
+    length discoveredProjects `shouldBe'` 2
+
+yarnV1PrecedenceSpec :: Path Abs Dir -> Spec
+yarnV1PrecedenceSpec currDir = describe "Yarn 1 lockfile beside a package-lock.json" $ do
+  let projectDir = currDir </> $(mkRelDir "test/Node/testdata/yarn-v1-precedence")
+  it' "Discovers a Yarn project: yarn.lock wins over package-lock.json" $ do
+    discoveredProjects <- discover projectDir
+    map projectType discoveredProjects `shouldBe'` [YarnProjectType]
+
+  it' "Analyzes the lockfile with the Yarn 1 parser" $ do
+    discoveredProjects <- discover projectDir
+    results <- traverse (\DiscoveredProject{..} -> getDeps projectBuildTargets projectData) discoveredProjects
+    let summarize = Set.fromList . map (\dep -> (dependencyName dep, dependencyVersion dep, dependencyEnvironments dep)) . Graphing.vertexList . dependencyGraph
+    map summarize results `shouldBe'` [Set.singleton ("left-pad", Just (CEq "1.3.0"), Set.singleton EnvProduction)]
+
 selfLoopWorkspaceSpec :: Path Abs Dir -> Spec
 selfLoopWorkspaceSpec currDir = describe "Whole-root workspace globs" $ do
   let workspaceDir = currDir </> $(mkRelDir "test/Node/testdata/workspace-selfloop")
@@ -320,6 +345,19 @@ extractDepListsForTargetsSpec currDir = describe "extractDepListsForTargets" $ d
             , NodePackage "husky" "^8.0.0"
             ]
     directDeps result `shouldBe` applyTag @Production expectedDirect
+
+  it "labels devDependencies as development and counts peerDependencies as production" $ do
+    let manifest = Manifest $ currDir </> $(mkRelFile "test/Node/testdata/workspace-test/pkg-a/package.json")
+        pkgA =
+          emptyPackageJson
+            { packageName = Just "pkg-a"
+            , packageDeps = Map.fromList [("lodash", "^4.0.0")]
+            , packageDevDeps = Map.fromList [("jest", "^29.0.0")]
+            , packagePeerDeps = Map.fromList [("react", "^18.0.0")]
+            }
+        result = extractDepListsForTargets ProjectWithoutTargets PkgJsonGraph{jsonGraph = AM.vertex manifest, jsonLookup = Map.singleton manifest pkgA}
+    directDeps result `shouldBe` applyTag @Production (Set.fromList [NodePackage "lodash" "^4.0.0", NodePackage "react" "^18.0.0"])
+    devDeps result `shouldBe` applyTag @Development (Set.singleton (NodePackage "jest" "^29.0.0"))
 
 resolveNpmV3WorkspacePathsSpec :: Path Abs Dir -> Spec
 resolveNpmV3WorkspacePathsSpec currDir = describe "resolveNpmV3WorkspacePaths" $ do

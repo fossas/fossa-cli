@@ -740,6 +740,7 @@ test-suite unit-tests
     Pixi.PixiLockSpec
     Pnpm.PnpmLockSpec
     Pnpm.TypesSpec
+    Pnpm.WorkspaceSpec
     Python.PipenvSpec
     Python.PipSpec
     Python.Poetry.CommonSpec

@@ -34,6 +34,7 @@ import Control.Effect.Diagnostics (
  )
 import Control.Effect.Reader (Reader)
 import Control.Monad (void, when, (<=<))
+import Data.Either (partitionEithers)
 import Data.Glob (Glob)
 import Data.Glob qualified as Glob
 import Data.List.Extra (singleton)
@@ -494,30 +495,31 @@ buildManifestGraph manifestMap = PkgJsonGraph adjmap manifestMap
 
     -- For a single package.json, find all direct children (in terms of workspaces).
     go :: Manifest -> PackageJson -> AM.AdjacencyMap Manifest
-    go path pkgJson =
-      foldr (\g m -> AM.overlay m $ findWorkspaceChildren path g) AM.empty
-        . unWorkspaces
-        $ packageWorkspaces pkgJson
+    go path pkgJson = findWorkspaceChildren path . unWorkspaces $ packageWorkspaces pkgJson
 
-    -- Given a workspace pattern, find all matches in the list of known manifest files.
+    -- Given the workspace patterns, find all matches in the list of known manifest files.
     -- When found, create edges between the root path and the matching children.
+    -- PNPM workspaces can negate their globs with '!': a manifest is a child when a
+    -- pattern selects it and no negated pattern excludes it.
     -- A manifest is never its own workspace child, so exclude it from its matches;
     -- otherwise a whole-root glob (e.g. ".") would create a self-edge and look cyclic.
-    findWorkspaceChildren :: Manifest -> Glob Rel -> AM.AdjacencyMap Manifest
-    findWorkspaceChildren path glob =
-      manifestEdges path . filter (/= path) . filter (filterfunc path glob) $
-        Map.keys manifestMap
+    findWorkspaceChildren :: Manifest -> [Glob Rel] -> AM.AdjacencyMap Manifest
+    findWorkspaceChildren path globs =
+      manifestEdges path . filter (/= path) . filter isChild $ Map.keys manifestMap
+      where
+        (negated, selected) = partitionEithers $ map splitNegation globs
+        isChild candidate = any (filterfunc path candidate) selected && not (any (filterfunc path candidate) negated)
+
+    -- Separate a negated pattern (Left, without its '!') from a selecting one (Right).
+    splitNegation :: Glob Rel -> Either (Glob Rel) (Glob Rel)
+    splitNegation glob = case toString glob of
+      -- labeled unsafe, but we already had a glob before putting it back together again
+      ('!' : rest) -> Left (Glob.unsafeGlobRel rest)
+      _ -> Right glob
 
     -- True if qualified glob pattern matches the given file.
-    filterfunc :: Manifest -> Glob Rel -> Manifest -> Bool
-    filterfunc root glob (Manifest candidate) = candidate `globMatches` qualifyGlobPattern root glob
-
-    -- PNPM workspaces can negate their globs with '!'.
-    globMatches :: Path Abs File -> Glob Abs -> Bool
-    globMatches p g = case toString g of
-      -- labeled unsafe, but we already had a glob before putting it back together again
-      ('!' : rest) -> not $ p `Glob.matches` (Glob.unsafeGlobAbs rest)
-      _ -> p `Glob.matches` g
+    filterfunc :: Manifest -> Manifest -> Glob Rel -> Bool
+    filterfunc root (Manifest candidate) glob = candidate `Glob.matches` qualifyGlobPattern root glob
 
     -- Yarn appends the filename to the glob, so we match that behavior
     -- https://github.com/yarnpkg/yarn/blob/master/src/config.js#L821
