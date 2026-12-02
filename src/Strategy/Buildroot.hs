@@ -65,12 +65,12 @@ discoverVisitor dir _ files =
       release <- readRelease config
       case release of
         Nothing -> pure ([], WalkContinue)
-        Just found -> do
+        Just releaseVersion -> do
           let project =
                 BuildrootProject
                   { buildrootDir = dir
                   , buildrootConfig = config
-                  , buildrootRelease = found
+                  , buildrootRelease = releaseVersion
                   }
           -- The build directory holds the extracted sources, host tools and the rootfs tree
           -- of every package, so nothing below it is part of the project itself.
