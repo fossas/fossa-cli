@@ -9,7 +9,7 @@
 ## 3.22.0
 
 - uv: Every dependency group is reported as development unless `.fossa.yml` makes it production or excludes it. ([#1830](https://github.com/fossas/fossa-cli/pull/1830))
-- Analysis: With `--x-workflow` set, `fossa analyze` now renders the unfiltered dependency graphs (with per-dependency scope environments) as a `projectFindings` document. It is included in the stdout JSON output and merged into the uploaded workflow result.
+- Analysis: With `--x-workflow` set, `fossa analyze` now renders the unfiltered dependency graphs (with per-dependency scope environments) as a `projectFindings` document. It is included in the stdout JSON output and merged into the uploaded workflow result. ([#1839](https://github.com/fossas/fossa-cli/pull/1839))
 
 ## 3.21.2
 
