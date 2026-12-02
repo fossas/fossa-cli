@@ -1,7 +1,8 @@
 # FOSSA CLI Changelog
 
-## Unreleased
+## 3.22.0
 
+- Analysis: With `--x-workflow` set, `fossa analyze` now renders the unfiltered dependency graphs (with per-dependency scope environments) as a `projectFindings` document. It is included in the stdout JSON output and merged into the uploaded workflow result.
 - npm: `package-lock.json` files with comment entries in their `dependencies` no longer fail analysis. ([#1869](https://github.com/fossas/fossa-cli/pull/1869))
 
 ## 3.21.2
