@@ -1,0 +1,6 @@
+{
+  "name": "yarn-v1-precedence",
+  "dependencies": {
+    "left-pad": "^1.3.0"
+  }
+}

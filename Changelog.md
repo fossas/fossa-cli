@@ -1,5 +1,9 @@
 # FOSSA CLI Changelog
 
+## Unreleased
+
+- pnpm: workspace patterns negated with `!` in `pnpm-workspace.yaml` now exclude the packages they match from the workspace.
+
 ## 3.22.0
 
 - uv: Every dependency group is reported as development unless `.fossa.yml` makes it production or excludes it. ([#1830](https://github.com/fossas/fossa-cli/pull/1830))
