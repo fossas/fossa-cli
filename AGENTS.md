@@ -28,8 +28,9 @@
 - Functions: Avoid partial functions, list comprehensions, match guards
 - Error handling: Never use `error` or `undefined`
 - Parsing: Write parsers with Megaparsec (`Parsec Void Text`), even for a
-  single line of tool output. Combinators read declaratively, unlike slicing
-  with `breakOn`, `stripPrefix` and `takeWhile`.
+  single line of tool output. A combinator parser shows the format at a
+  glance. Code that slices strings with `breakOn`, `stripPrefix` and
+  `takeWhile` is harder to follow.
 - Comments: Explain what the code and its types can't say, such as the reason
   for a choice or the format of a tool's output. A fact the type already states,
   like a parser that accepts an empty result, needs no comment.
