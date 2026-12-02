@@ -65,7 +65,7 @@ This strategy discovers analysis targets by looking for files in the folder bein
 
 It then executes `gradle projects` in the directory where the build file is found to get a list of subprojects for this Gradle build. These subprojects are used to create the analysis targets for this Gradle build.
 
-If there are no subprojects, an analysis target is created that analyzes the root project. Otherwise, a set of analysis targets is created: one for each Gradle subproject, and one for the root project, whose build file can declare dependencies of its own.
+We always analyze the root project and any subprojects we discover. Each of them is its own analysis target.
 
 ## Tactics
 
@@ -118,8 +118,8 @@ In `fossa-cli`, this can be achieved by using [exclusion filtering](./../../../f
 
 First, run `fossa list-targets` to identify the project directory and identifiers of subprojects:
 ```bash
-[ INFO] Found project: gradle@./             # <- The root project. './' means "the project is at the root of the analysis directory".
-[ INFO] Found target: gradle@./:             # <- The root project's own build file. Its target is empty.
+[ INFO] Found project: gradle@./             # <- The Gradle build. './' means "the build is at the root of the analysis directory".
+[ INFO] Found target: gradle@./:             # <- The build's root project. Its target is empty.
 [ INFO] Found target: gradle@./::app         # <- Submodule of the root project.
 [ INFO] Found target: gradle@./::list
 [ INFO] Found target: gradle@./::utilities
