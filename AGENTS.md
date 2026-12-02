@@ -35,7 +35,7 @@
   for a choice or the format of a tool's output. A fact the type already states,
   like a parser that accepts an empty result, needs no comment.
 - **Tests**: A narrow set of partial functions is allowed in `**.*Spec` modules
-  as configured in `.hlint.yaml` (`head`, `tail`, `last`, `!!`,
+  as configured in `.hlint.yaml` (`head`, `last`, `!!`,
   `Data.List.NonEmpty.fromList`). Use them sparingly and prefer safe alternatives.
 
 ## Changelog
