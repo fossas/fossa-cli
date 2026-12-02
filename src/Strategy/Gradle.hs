@@ -217,11 +217,15 @@ parseProjects outBL =
   where
     subprojects = Set.fromList $ mapMaybe parseSubproject outLines
 
-    -- The first report header says which project the directory holds.
-    -- 'Nothing' means it is the build's root.
-    ownProjectPath = case listToMaybe (mapMaybe parseReportHeader outLines) of
+    -- The report's header says which project the directory holds. 'Nothing'
+    -- means it is the build's root. Gradle frames the header with lines of
+    -- dashes, so a line the build script printed earlier is never taken for it.
+    ownProjectPath = case listToMaybe (mapMaybe parseReportHeader framedLines) of
       Just (NonRootProjectHeader path) -> Just path
       _ -> Nothing
+
+    framedLines = map snd $ filter (isDashes . fst) $ zip outLines (drop 1 outLines)
+    isDashes line = let stripped = Text.strip line in not (Text.null stripped) && Text.all (== '-') stripped
 
     outText = decodeUtf8 $ BL.toStrict outBL
     outLines = Text.lines outText
