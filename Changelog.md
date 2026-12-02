@@ -1,6 +1,6 @@
 # FOSSA CLI Changelog
 
-## 3.22.1
+## 3.23.0
 
 - npm: `package-lock.json` files with comment entries in their `dependencies` no longer fail analysis. ([#1869](https://github.com/fossas/fossa-cli/pull/1869))
 - Gradle: in a multi-project build, `fossa analyze` now also analyzes the root project, so dependencies declared in the root's own build file are reported. Before, only the subprojects were analyzed. To leave the root out, exclude its empty target, such as `gradle@./:` for a build at the top of the scanned directory. ([#1871](https://github.com/fossas/fossa-cli/pull/1871))
