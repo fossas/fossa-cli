@@ -2,7 +2,7 @@
 
 ## Unreleased
 
-- pnpm: workspace patterns negated with `!` in `pnpm-workspace.yaml` now exclude the packages they match from the workspace.
+- pnpm: workspace patterns negated with `!` in `pnpm-workspace.yaml` now exclude the packages they match from the workspace. ([#1876](https://github.com/fossas/fossa-cli/pull/1876))
 
 ## 3.22.0
 
