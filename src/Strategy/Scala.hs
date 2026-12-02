@@ -16,6 +16,7 @@ module Strategy.Scala (
 ) where
 
 import App.Fossa.Analyze.Types (AnalyzeProject (analyzeProjectStaticOnly), analyzeProject)
+import App.Fossa.Config.Analyze (AnalysisTacticTypes (..))
 import App.Types (Mode (..))
 import Control.Carrier.Diagnostics (errDoc)
 import Control.Effect.Diagnostics (Diagnostics, errCtx, errHelp, fatalText, fromMaybeText, recover, warnOnErr, (<||>))
@@ -43,7 +44,7 @@ import Effect.Exec (
   Has,
   execThrow,
  )
-import Effect.Logger (Logger, logDebug, viaShow)
+import Effect.Logger (Logger, Pretty (pretty), logDebug, logWarn, viaShow)
 import Effect.ReadFS (ReadFS, readContentsXML)
 import GHC.Generics (Generic)
 import Graphing (gmap, shrinkRoots)
@@ -77,13 +78,14 @@ discover ::
   ( Has Exec sig m
   , Has ReadFS sig m
   , Has Diagnostics sig m
+  , Has Logger sig m
   , Has (Reader AllFilters) sig m
   ) =>
   Path Abs Dir ->
   m [DiscoveredProject ScalaProject]
 discover = simpleDiscover findProjects' mkProject ScalaProjectType
   where
-    findProjects' dir = concatMap toScalaProjects <$> (findProjects dir)
+    findProjects' dir = concatMap toScalaProjects <$> (findProjects Any dir)
 
 data ScalaProject = ScalaProject
   { rawSbtDepTree :: Maybe ByteString
@@ -153,22 +155,31 @@ findProjects ::
   ( Has Exec sig m
   , Has ReadFS sig m
   , Has Diagnostics sig m
+  , Has Logger sig m
   , Has (Reader AllFilters) sig m
   ) =>
+  AnalysisTacticTypes ->
   Path Abs Dir ->
   m [SbtTargets]
-findProjects = walkWithFilters' discoverVisitor
+findProjects tactics = walkWithFilters' (discoverVisitor tactics)
 
 discoverVisitor ::
   ( Has Exec sig m
   , Has ReadFS sig m
   , Has Diagnostics sig m
+  , Has Logger sig m
   ) =>
-  Path Abs Dir -> [Path Abs Dir] -> [Path Abs File] -> m ([SbtTargets], WalkStep)
-discoverVisitor dir _ files = do
-  case findFileNamed "build.sbt" files of
-    Nothing -> pure ([], WalkContinue)
-    Just _ -> do
+  AnalysisTacticTypes -> Path Abs Dir -> [Path Abs Dir] -> [Path Abs File] -> m ([SbtTargets], WalkStep)
+discoverVisitor tactics dir _ files = do
+  case (findFileNamed "build.sbt" files, tactics) of
+    (Nothing, _) -> pure ([], WalkContinue)
+    -- Discovering an sbt project means running sbt in the scanned tree.
+    -- Static-only analysis promises not to run third-party tools and cannot
+    -- analyze Scala projects anyway, so the project is skipped and nothing runs.
+    (Just _, StaticOnly) -> do
+      logWarn $ "Skipping sbt project at " <> pretty (pathToText dir) <> ": static-only analysis cannot analyze Scala projects"
+      pure ([], WalkSkipAll)
+    (Just _, Any) -> do
       projectsRes <-
         recover
           . warnOnErr (FailedToListProjects dir)

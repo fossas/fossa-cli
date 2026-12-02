@@ -25,7 +25,7 @@ module Strategy.Gradle (
 ) where
 
 import App.Fossa.Analyze.Types (AnalyzeProject (analyzeProjectStaticOnly), analyzeProject)
-import App.Fossa.Config.Analyze (StrategyConfig (allowedGradleConfigs))
+import App.Fossa.Config.Analyze (AnalysisTacticTypes (..), StrategyConfig (allowedGradleConfigs))
 import App.Support (reportDefectWithDebugBundle)
 import Control.Algebra (Has)
 import Control.Effect.Diagnostics (
@@ -112,7 +112,7 @@ discover ::
   ) =>
   Path Abs Dir ->
   m [DiscoveredProject GradleProject]
-discover = simpleDiscover findProjects mkProject GradleProjectType
+discover = simpleDiscover (findProjects Any) mkProject GradleProjectType
 
 -- | Run a Gradle command in a specific working directory, while correctly trying
 -- Gradle wrappers.
@@ -134,11 +134,11 @@ runGradle dir cmd = gradleWrapper <||> gradleBinary
 -- This is to avoid invoking Gradle again for each subproject, which would be
 -- slow (because of Gradle's startup time) and possibly wrong (because
 -- subprojects need to resolve dependency constraints together).
-findProjects :: (Has Exec sig m, Has ReadFS sig m, Has Diagnostics sig m, Has (Reader AllFilters) sig m) => Path Abs Dir -> m [GradleProject]
-findProjects = walkWithFilters' discoverVisitor
+findProjects :: (Has Exec sig m, Has ReadFS sig m, Has Diagnostics sig m, Has (Reader AllFilters) sig m) => AnalysisTacticTypes -> Path Abs Dir -> m [GradleProject]
+findProjects tactics = walkWithFilters' (discoverVisitor tactics)
 
-discoverVisitor :: (Has Exec sig m, Has ReadFS sig m, Has Diagnostics sig m) => Path Abs Dir -> [Path Abs Dir] -> [Path Abs File] -> m ([GradleProject], WalkStep)
-discoverVisitor dir _ files = do
+discoverVisitor :: (Has Exec sig m, Has ReadFS sig m, Has Diagnostics sig m) => AnalysisTacticTypes -> Path Abs Dir -> [Path Abs Dir] -> [Path Abs File] -> m ([GradleProject], WalkStep)
+discoverVisitor tactics dir _ files = do
   let isProjectFile f =
         any
           (`isPrefixOf` fileName f)
@@ -146,9 +146,14 @@ discoverVisitor dir _ files = do
           , "settings.gradle"
           ]
 
-  case find isProjectFile files of
-    Nothing -> pure ([], WalkContinue)
-    Just buildFile -> do
+  case (find isProjectFile files, tactics) of
+    (Nothing, _) -> pure ([], WalkContinue)
+    -- Listing subprojects runs Gradle, usually the scanned tree's own @gradlew@.
+    -- Static-only analysis promises not to run third-party tools and cannot
+    -- analyze Gradle projects anyway, so it reports the root project alone (as
+    -- 'parseProjects' does for a build without subprojects) and runs nothing.
+    (Just buildFile, StaticOnly) -> pure ([GradleProject dir buildFile (Set.singleton "")], WalkSkipAll)
+    (Just buildFile, Any) -> do
       projectsStdout <-
         recover
           . warnOnErr (FailedToListProjects dir)
