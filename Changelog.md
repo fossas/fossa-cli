@@ -1,5 +1,9 @@
 # FOSSA CLI Changelog
 
+## 3.24.0
+
+- Buildroot: Added native analysis support for Buildroot projects ([#1878](https://github.com/fossas/fossa-cli/pull/1878))
+
 ## 3.23.0
 
 - npm: `package-lock.json` files with comment entries in their `dependencies` no longer fail analysis. ([#1869](https://github.com/fossas/fossa-cli/pull/1869))
