@@ -94,7 +94,7 @@ showInfoCmd =
 analyze :: (Has Exec sig m, Has Diagnostics sig m) => BuildrootRelease -> Path Abs Dir -> m (Graphing Dependency)
 analyze release dir = buildGraph release <$> execJson dir showInfoCmd
 
--- | Builds the graph the same way Buildroot's own @utils/generate-cyclonedx@ does:
+-- | Builds the graph the way Buildroot's own @utils/generate-cyclonedx@ does:
 --
 -- * Only non-virtual @target@ and @host@ packages become nodes. @rootfs@ entries are image
 --   generators with no name or version, and virtual packages are selection points with no
@@ -102,6 +102,9 @@ analyze release dir = buildGraph release <$> execJson dir showInfoCmd
 -- * A dependency on a virtual package is rewired to the packages that @provide@ it
 --   (@libcurl -> openssl@ becomes @libcurl -> libopenssl@). A virtual package nothing provides
 --   (@toolchain@) is dropped together with its edges.
+-- * Unlike @generate-cyclonedx@, a virtual package with no declared provider is resolved
+--   through its own dependencies, so releases that do not emit @provides@ and host virtual
+--   packages (@host-zlib -> host-libzlib@) keep their edges.
 -- * Packages nothing depends on are direct.
 --
 -- A package's makefile, patches and license metadata come from the Buildroot tree, so the same
@@ -135,8 +138,20 @@ buildGraph release (ShowInfo entries) = run . evalGrapher $
       Nothing -> []
       Just entry ->
         if entryVirtual entry
-          then Map.findWithDefault [] depName providers
+          then providersOf depName entry
           else [depName | Map.member depName packages]
+
+    -- @provides@ is only emitted by Buildroot 2025.02.11+ (LTS) and 2026.02+, and never for host
+    -- packages. Without it, the provider is found among the virtual package's own dependencies,
+    -- where Buildroot's pkg-virtual infrastructure adds the selected provider.
+    providersOf :: Text -> ShowInfoEntry -> [Text]
+    providersOf name entry = case Map.findWithDefault [] name providers of
+      [] -> filter (sameTypePackage entry) (entryDependencies entry)
+      declared -> declared
+
+    sameTypePackage :: ShowInfoEntry -> Text -> Bool
+    sameTypePackage virtual depName =
+      maybe False ((== entryType virtual) . entryType) (Map.lookup depName packages)
 
     children :: Text -> ShowInfoEntry -> [(Text, ShowInfoEntry)]
     children name entry =

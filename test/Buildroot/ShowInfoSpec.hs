@@ -135,7 +135,6 @@ spec = do
         , target "urandom-scripts" "2025.02.18"
         , host "host-e2fsprogs" "2025.02.18#1.47.2"
         , host "host-fakeroot" "2025.02.18#1.36"
-        , host "host-libzlib" "2025.02.18#1.3.2"
         , host "host-makedevs" "2025.02.18"
         , host "host-patchelf" "2025.02.18#0.13"
         ]
@@ -154,12 +153,21 @@ spec = do
         , (host "host-gcc-final" "2025.02.18#13.4.0", target "glibc" "2025.02.18#2.41-161-g5dd252cf1d113644b3679f5a158e9ef20217865e")
         , (target "glibc" "2025.02.18#2.41-161-g5dd252cf1d113644b3679f5a158e9ef20217865e", target "linux-headers" "2025.02.18#6.12.27")
         , (target "skeleton-init-sysv" "2025.02.18", target "skeleton-init-common" "2025.02.18")
+        , (host "host-util-linux" "2025.02.18#2.40.4", host "host-libzlib" "2025.02.18#1.3.2")
         ]
+
+    it "finds providers without the provides field" $
+      case parsed of
+        Left err -> expectationFailure err
+        Right (ShowInfo entries) -> do
+          let legacy = buildGraph release . ShowInfo $ Map.map (\entry -> entry{entryProvides = []}) entries
+          expectEdge legacy (target "libcurl" "2025.02.18#8.22.0") (target "libopenssl" "2025.02.18#3.5.8")
+          legacy `shouldBe` graph
 
     it "drops edges to virtual packages that nothing provides" $ do
       let childrenOf name = [dependencyName child | (parent, child) <- Graphing.edgesList graph, dependencyName parent == name]
       childrenOf "libcurl" `shouldMatchList` ["host-pkgconf", "host-skeleton", "libopenssl", "libzlib", "skeleton-init-sysv"]
-      childrenOf "host-elfutils" `shouldMatchList` ["host-autoconf", "host-automake", "host-bzip2", "host-libtool", "host-pkgconf", "host-skeleton", "host-xz", "host-zstd"]
+      childrenOf "host-elfutils" `shouldMatchList` ["host-autoconf", "host-automake", "host-bzip2", "host-libtool", "host-libzlib", "host-pkgconf", "host-skeleton", "host-xz", "host-zstd"]
 
     it "uses the bare Buildroot release as the revision of packages without a version" $ do
       let versionOf name = [dependencyVersion dep | dep <- Graphing.vertexList graph, dependencyName dep == name]
