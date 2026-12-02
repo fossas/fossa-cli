@@ -57,6 +57,7 @@ import Data.Set.NonEmpty (nonEmpty, toSet)
 import Data.String.Conversion (decodeUtf8, toText)
 import Data.Text (Text)
 import Data.Text qualified as Text
+import Data.Void (Void)
 import DepTypes (
   Dependency (..),
  )
@@ -76,6 +77,8 @@ import Strategy.Gradle.Common (
 import Strategy.Gradle.Errors (FailedGradleHelp (FailedGradleHelp), FailedToListProjects (FailedToListProjects), FailedToRunGradleAnalysis (FailedToRunGradleAnalysis), GradleWrapperFailed (GradleWrapperFailed))
 import Strategy.Gradle.ResolutionApi qualified as ResolutionApi
 import System.FilePath qualified as FilePath
+import Text.Megaparsec (Parsec, eof, optional, parseMaybe, takeRest, takeWhileP, (<|>))
+import Text.Megaparsec.Char (char, string)
 import Types (BuildTarget (..), DependencyResults (..), DiscoveredProject (..), DiscoveredProjectType (GradleProjectType), FoundTargets (..), GraphBreadth (..))
 
 -- | Run the init script on a set of subprojects. Note that this runs the
@@ -277,23 +280,18 @@ data ReportHeader
 -- >>> parseReportHeader "Project ':lib' configured"
 -- Nothing
 parseReportHeader :: Text -> Maybe ReportHeader
-parseReportHeader line =
-  case (Text.stripPrefix "Root project '" stripped, Text.stripPrefix "Project '" stripped) of
-    (Just rest, _) -> RootProjectHeader <$ quotedName rest
-    (_, Just rest) -> NonRootProjectHeader <$> quotedName rest
-    _ -> Nothing
+parseReportHeader = parseMaybe reportHeader . Text.strip
   where
-    stripped = Text.strip line
+    reportHeader :: Parsec Void Text ReportHeader
+    reportHeader =
+      ( (RootProjectHeader <$ (string "Root project " *> quotedName))
+          <|> (NonRootProjectHeader <$> (string "Project " *> quotedName))
+      )
+        <* optional (string " - " *> takeRest)
+        <* eof
 
-    -- The name up to the closing quote, if the quote ends the line or is
-    -- followed by a description.
-    quotedName :: Text -> Maybe Text
-    quotedName rest =
-      let (name, afterName) = Text.breakOn "'" rest
-          suffix = Text.drop 1 afterName
-       in if not (Text.null afterName) && (Text.null suffix || " - " `Text.isPrefixOf` suffix)
-            then Just name
-            else Nothing
+    quotedName :: Parsec Void Text Text
+    quotedName = char '\'' *> takeWhileP Nothing (/= '\'') <* char '\''
 
 mkProject :: GradleProject -> DiscoveredProject GradleProject
 mkProject project =

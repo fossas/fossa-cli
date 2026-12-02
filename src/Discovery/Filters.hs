@@ -579,5 +579,4 @@ targetFilterParser = (try targetFilter <|> try projectFilter <|> typeFilter) <* 
         Right a -> pure a
 
     target :: Parser BuildTarget
-    -- Empty for the Gradle root project, which list-targets prints as @gradle\@./:@.
     target = BuildTarget <$> takeWhileP Nothing (const True)

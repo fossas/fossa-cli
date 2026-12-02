@@ -15,7 +15,7 @@ module Analysis.FixtureUtils (
 ) where
 
 import App.Fossa.Analyze.Types (AnalyzeProject (analyzeProject))
-import App.Fossa.Config.Analyze (StrategyConfig (StrategyConfig), UseGitBackedCargoLocators (..))
+import App.Fossa.Config.Analyze (StrategyConfig (..), UseGitBackedCargoLocators (..))
 import App.Types (Mode (..), OverrideDynamicAnalysisBinary)
 import Control.Carrier.Debug (IgnoreDebugC, ignoreDebug)
 import Control.Carrier.Diagnostics (DiagnosticsC, runDiagnostics)
@@ -134,7 +134,14 @@ testRunner f env =
     & runReader (mempty :: OverrideDynamicAnalysisBinary)
     & runReader (mempty :: AllFilters)
     & runReader (MavenScopeIncludeFilters mempty)
-    & runReader (StrategyConfig Nothing False (UseGitBackedCargoLocators False) False False)
+    & runReader
+      StrategyConfig
+        { allowedGradleConfigs = Nothing
+        , resolvePathDependencies = False
+        , useGitBackedCargoLocators = UseGitBackedCargoLocators False
+        , enableGoBinaryAnalysis = False
+        , gradleIncludeRootProject = False
+        }
     & runReader NonStrict
     & runFinally
     & runStack
