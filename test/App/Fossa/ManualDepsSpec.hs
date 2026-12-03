@@ -19,6 +19,7 @@ import App.Fossa.ManualDeps (
   RemoteDependency (RemoteDependency),
   VendoredDependency (VendoredDependency),
   collectInteriorLabels,
+  forkAliasEntryToLocator,
   getScanCfg,
  )
 import App.Fossa.VendoredDependency (VendoredDependencyScanMode (..))
@@ -202,6 +203,19 @@ spec = do
     unsupportedTypeBS <- getTestDataFile "unsupported-type.yml"
     it "should report an unsupported type" $ exceptionContains unsupportedTypeBS "dep type: notafetcher not supported"
 
+    it "parses a referenced pub dependency" $
+      case Yaml.decodeEither' (encodeUtf8 pubReferenceDep) of
+        Left err -> expectationFailure $ displayException err
+        Right yamlDeps ->
+          yamlDeps
+            `shouldBe` ManualDependencies
+              [Managed (ManagedReferenceDependency "http" PubType (Just "1.6.0") [])]
+              mempty
+              mempty
+              mempty
+              mempty
+              mempty
+
     licenseInRefDepBS <- getTestDataFile "license-in-ref-dep.yml"
     it "should report license used on referenced deps" $
       exceptionContains licenseInRefDepBS "Invalid field name for referenced dependencies: license"
@@ -368,6 +382,35 @@ forkAliasSpec = do
       case Yaml.decodeEither' (encodeUtf8 forkAliasDep) of
         Left err -> expectationFailure $ displayException err
         Right yamlDeps -> yamlDeps `shouldBe` forkAliasManualDep
+
+    it "parses a pub fork alias" $
+      case Yaml.decodeEither' (encodeUtf8 pubForkAliasDep) of
+        Left err -> expectationFailure $ displayException err
+        Right (ManualDependencies _ _ _ _ _ [ForkAlias{forkAliasFork, forkAliasBase}]) -> do
+          forkAliasEntryType forkAliasFork `shouldBe` PubType
+          forkAliasEntryToLocator forkAliasBase `shouldBe` Locator "pub" "http" Nothing
+        Right other -> expectationFailure $ "expected exactly one fork alias, got: " <> show other
+
+pubReferenceDep :: Text
+pubReferenceDep =
+  [r|
+referenced-dependencies:
+- type: pub
+  name: http
+  version: 1.6.0
+|]
+
+pubForkAliasDep :: Text
+pubForkAliasDep =
+  [r|
+fork-aliases:
+- fork:
+    type: pub
+    name: http-fork
+  base:
+    type: pub
+    name: http
+|]
 
 linuxReferenceDep :: Text
 linuxReferenceDep =

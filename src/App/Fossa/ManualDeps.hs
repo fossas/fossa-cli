@@ -729,6 +729,7 @@ depTypeFromText text = case text of
   "nuget" -> Just NuGetType
   "pypi" -> Just PipType
   "cocoapods" -> Just PodType
+  "pub" -> Just PubType
   "url" -> Just URLType
   "swift" -> Just SwiftType
   "apk" -> Just LinuxAPK
@@ -755,6 +756,7 @@ depTypeToText depType = case depType of
   NuGetType -> "nuget"
   PipType -> "pypi"
   PodType -> "cocoapods"
+  PubType -> "pub"
   URLType -> "url"
   SwiftType -> "swift"
   LinuxAPK -> "apk"
