@@ -14,7 +14,6 @@ import Data.Aeson.Types (Value, parseEither, parseJSON)
 import Data.ByteString (ByteString)
 import Data.Foldable (for_)
 import Data.HashMap.Strict qualified as HashMap
-import Data.List (foldl')
 import Data.List.NonEmpty (NonEmpty (..), last)
 import Data.Map (Map, toList)
 import Data.Map qualified as Map

@@ -1,0 +1,6 @@
+[tools]
+cabal = "3.12.1"
+"mise-ghcup:ghc" = "9.10.3"
+
+[plugins]
+"vfox-backend:mise-ghcup" = "packslip:wasp-lang/mise-ghcup#3.0.0"
