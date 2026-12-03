@@ -63,78 +63,33 @@ discoverFuncs = discoverFuncsFor Any
 -- modules; under 'StaticOnly' they do not.
 discoverFuncsFor :: DiscoverTaskEffs sig m => AnalysisTacticTypes -> [DiscoverFunc m]
 discoverFuncsFor tactics =
-  [ WalkedFunc
-      BundlerProjectType
-      Bundler.discoverVisitor
-      (cachedDiscover BundlerProjectType Bundler.mkProject)
-  , WalkedFunc
-      CabalProjectType
-      Cabal.discoverVisitor
-      (cachedDiscover CabalProjectType Cabal.mkProject)
-  , WalkedFunc
-      CargoProjectType
-      Cargo.discoverVisitor
-      (cachedDiscover CargoProjectType Cargo.mkProject)
-  , WalkedFunc
-      CarthageProjectType
-      Carthage.discoverVisitor
-      (cachedDiscover CarthageProjectType Carthage.mkProject)
-  , WalkedFunc
-      CocoapodsProjectType
-      Cocoapods.discoverVisitor
-      (cachedDiscover CocoapodsProjectType Cocoapods.mkProject)
-  , WalkedFunc
-      ComposerProjectType
-      Composer.discoverVisitor
-      (cachedDiscover ComposerProjectType Composer.mkProject)
-  , WalkedFunc
-      ConanProjectType
-      Conan.discoverVisitor
-      (cachedDiscover ConanProjectType Conan.mkProject)
-  , WalkedFunc
-      CondaProjectType
-      Conda.discoverVisitor
-      (cachedDiscover CondaProjectType Conda.mkProject)
-  , WalkedFunc
-      FpmProjectType
-      Fpm.discoverVisitor
-      (cachedDiscover FpmProjectType Fpm.mkProject)
-  , WalkedFunc
-      GlideProjectType
-      Glide.discoverVisitor
-      (cachedDiscover GlideProjectType Glide.mkProject)
-  , WalkedFunc
-      GodepProjectType
-      Godep.discoverVisitor
-      (cachedDiscover GodepProjectType Godep.mkProject)
+  [ walkedFunc BundlerProjectType Bundler.mkProject Bundler.discoverVisitor
+  , walkedFunc CabalProjectType Cabal.mkProject Cabal.discoverVisitor
+  , walkedFunc CargoProjectType Cargo.mkProject Cargo.discoverVisitor
+  , walkedFunc CarthageProjectType Carthage.mkProject Carthage.discoverVisitor
+  , walkedFunc CocoapodsProjectType Cocoapods.mkProject Cocoapods.discoverVisitor
+  , walkedFunc ComposerProjectType Composer.mkProject Composer.discoverVisitor
+  , walkedFunc ConanProjectType Conan.mkProject Conan.discoverVisitor
+  , walkedFunc CondaProjectType Conda.mkProject Conda.discoverVisitor
+  , walkedFunc FpmProjectType Fpm.mkProject Fpm.discoverVisitor
+  , walkedFunc GlideProjectType Glide.mkProject Glide.discoverVisitor
+  , walkedFunc GodepProjectType Godep.mkProject Godep.discoverVisitor
   , WalkedFunc
       GoBinaryProjectType
       GoBinary.discoverVisitor
       GoBinary.finalizeProjects
-  , WalkedFunc
-      GomodProjectType
-      Gomodules.discoverVisitor
-      (cachedDiscover GomodProjectType Gomodules.mkProject)
+  , walkedFunc GomodProjectType Gomodules.mkProject Gomodules.discoverVisitor
   , WalkedFunc
       GradleProjectType
       (Gradle.discoverVisitor tactics)
       (cachedDiscover GradleProjectType Gradle.mkProject)
-  , WalkedFunc
-      LeiningenProjectType
-      Leiningen.discoverVisitor
-      (cachedDiscover LeiningenProjectType Leiningen.mkProject)
+  , walkedFunc LeiningenProjectType Leiningen.mkProject Leiningen.discoverVisitor
   , WalkedFunc
       MavenProjectType
       Maven.discoverVisitor
       (cachedDiscoverWith MavenProjectType Maven.postDiscover)
-  , WalkedFunc
-      MixProjectType
-      Mix.discoverVisitor
-      (cachedDiscover MixProjectType Mix.mkProject)
-  , WalkedFunc
-      NimbleProjectType
-      Nim.discoverVisitor
-      (cachedDiscover NimbleProjectType Nim.mkProject)
+  , walkedFunc MixProjectType Mix.mkProject Mix.discoverVisitor
+  , walkedFunc NimbleProjectType Nim.mkProject Nim.discoverVisitor
   , WalkedFunc
       NpmProjectType
       Node.discoverVisitor
@@ -143,87 +98,47 @@ discoverFuncsFor tactics =
       NuGetProjectType
       NuGet.discoverVisitor
       (cachedDiscoverWith NuGetProjectType NuGet.postDiscover)
-  , WalkedFunc
-      NuspecProjectType
-      Nuspec.discoverVisitor
-      (cachedDiscover NuspecProjectType Nuspec.mkProject)
-  , WalkedFunc
-      PackagesConfigProjectType
-      PackagesConfig.discoverVisitor
-      (cachedDiscover PackagesConfigProjectType PackagesConfig.mkProject)
-  , WalkedFunc
-      PaketProjectType
-      Paket.discoverVisitor
-      (cachedDiscover PaketProjectType Paket.mkProject)
-  , WalkedFunc
-      PdmProjectType
-      Pdm.discoverVisitor
-      (cachedDiscover PdmProjectType Pdm.mkProject)
-  , WalkedFunc
-      PerlProjectType
-      Perl.discoverVisitor
-      (cachedDiscover PerlProjectType Perl.mkProject)
-  , WalkedFunc
-      PipenvProjectType
-      Pipenv.discoverVisitor
-      (cachedDiscover PipenvProjectType Pipenv.mkProject)
-  , WalkedFunc
-      PixiProjectType
-      Pixi.discoverVisitor
-      (cachedDiscover PixiProjectType Pixi.mkProject)
-  , WalkedFunc
-      PoetryProjectType
-      Poetry.discoverVisitor
-      (cachedDiscover PoetryProjectType Poetry.mkProject)
-  , WalkedFunc
-      ProjectJsonProjectType
-      ProjectJson.discoverVisitor
-      (cachedDiscover ProjectJsonProjectType ProjectJson.mkProject)
-  , WalkedFunc
-      PubProjectType
-      Pub.discoverVisitor
-      (cachedDiscover PubProjectType Pub.mkProject)
-  , WalkedFunc
-      RProjectType
-      R.discoverVisitor
-      (cachedDiscover RProjectType R.mkProject)
-  , WalkedFunc
-      RpmProjectType
-      RPM.discoverVisitor
-      (cachedDiscover RpmProjectType RPM.mkProject)
-  , WalkedFunc
-      Rebar3ProjectType
-      Rebar3.discoverVisitor
-      (cachedDiscover Rebar3ProjectType Rebar3.mkProject)
-  , WalkedFunc
-      RepoManifestProjectType
-      RepoManifest.discoverVisitor
-      (cachedDiscover RepoManifestProjectType RepoManifest.mkProject)
+  , walkedFunc NuspecProjectType Nuspec.mkProject Nuspec.discoverVisitor
+  , walkedFunc PackagesConfigProjectType PackagesConfig.mkProject PackagesConfig.discoverVisitor
+  , walkedFunc PaketProjectType Paket.mkProject Paket.discoverVisitor
+  , walkedFunc PdmProjectType Pdm.mkProject Pdm.discoverVisitor
+  , walkedFunc PerlProjectType Perl.mkProject Perl.discoverVisitor
+  , walkedFunc PipenvProjectType Pipenv.mkProject Pipenv.discoverVisitor
+  , walkedFunc PixiProjectType Pixi.mkProject Pixi.discoverVisitor
+  , walkedFunc PoetryProjectType Poetry.mkProject Poetry.discoverVisitor
+  , walkedFunc ProjectJsonProjectType ProjectJson.mkProject ProjectJson.discoverVisitor
+  , walkedFunc PubProjectType Pub.mkProject Pub.discoverVisitor
+  , walkedFunc RProjectType R.mkProject R.discoverVisitor
+  , walkedFunc RpmProjectType RPM.mkProject RPM.discoverVisitor
+  , walkedFunc Rebar3ProjectType Rebar3.mkProject Rebar3.discoverVisitor
+  , walkedFunc RepoManifestProjectType RepoManifest.mkProject RepoManifest.discoverVisitor
   , WalkedFunc
       ScalaProjectType
       (Scala.discoverVisitor tactics)
       (cachedDiscoverWith ScalaProjectType Scala.postDiscover)
-  , WalkedFunc
-      SetuptoolsProjectType
-      Setuptools.discoverVisitor
-      (cachedDiscover SetuptoolsProjectType Setuptools.mkProject)
-  , WalkedFunc
-      StackProjectType
-      Stack.discoverVisitor
-      (cachedDiscover StackProjectType Stack.mkProject)
-  , WalkedFunc
-      SwiftProjectType
-      SwiftPM.swiftPackageVisitor
-      (cachedDiscover SwiftProjectType SwiftPM.mkProject)
-  , WalkedFunc
-      SwiftProjectType
-      SwiftPM.xcodeProjectVisitor
-      (cachedDiscover SwiftProjectType SwiftPM.mkProject)
-  , WalkedFunc
-      UvProjectType
-      Uv.discoverVisitor
-      (cachedDiscover UvProjectType Uv.mkProject)
+  , walkedFunc SetuptoolsProjectType Setuptools.mkProject Setuptools.discoverVisitor
+  , walkedFunc StackProjectType Stack.mkProject Stack.discoverVisitor
+  , walkedFunc SwiftProjectType SwiftPM.mkProject SwiftPM.swiftPackageVisitor
+  , walkedFunc SwiftProjectType SwiftPM.mkProject SwiftPM.xcodeProjectVisitor
+  , walkedFunc UvProjectType Uv.mkProject Uv.discoverVisitor
   ]
+
+-- | The common 'WalkedFunc' shape: the strategy's visitor plus a
+-- 'cachedDiscover'-based finalizer.  Most strategies use exactly this; the
+-- ones needing a batch finalizer (Node's workspace graph) or a custom
+-- conversion (Scala's postDiscover) construct 'WalkedFunc' directly.
+walkedFunc ::
+  ( AnalyzeProject p
+  , Aeson.ToJSON p
+  , DiscoverTaskEffs sig m
+  ) =>
+  DiscoveredProjectType ->
+  -- | @mkProject@
+  (p -> DiscoveredProject p) ->
+  (Path Abs Dir -> [Path Abs Dir] -> [Path Abs File] -> m ([p], WalkStep)) ->
+  DiscoverFunc m
+walkedFunc projectType mkProject visitor =
+  WalkedFunc projectType visitor (cachedDiscover projectType mkProject)
 
 -- DiscoverFunc is a workaround for the lack of impredicative types.
 --
