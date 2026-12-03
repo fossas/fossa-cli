@@ -12,6 +12,7 @@ import Analysis.FixtureUtils (
   FixtureArtifact (..),
   FixtureEnvironment (NixEnv),
  )
+import App.Fossa.Config.Analyze (AnalysisTacticTypes (..))
 import App.Types (Mode (..))
 import Discovery.Simple (cachedDiscoverWith)
 import Discovery.Walk (walkWithFilters')
@@ -27,7 +28,7 @@ scalaExampleProject :: AnalysisTestFixture (Scala.ScalaProject)
 scalaExampleProject =
   AnalysisTestFixture
     "scalaExampleProject"
-    (\dir -> cachedDiscoverWith ScalaProjectType Scala.postDiscover dir (walkWithFilters' Scala.discoverVisitor dir))
+    (\dir -> cachedDiscoverWith ScalaProjectType Scala.postDiscover dir (walkWithFilters' (Scala.discoverVisitor Any) dir))
     scalaEnv
     Nothing
     $ FixtureArtifact
