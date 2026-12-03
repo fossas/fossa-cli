@@ -667,6 +667,10 @@ schemaEnum schema path = case Json.fromJSON <$> lookupJsonPath path schema of
 listedTypeNames :: Text -> [Text] -> [Text]
 listedTypeNames prefix = sort . map (Text.takeWhile (/= '`')) . mapMaybe (Text.stripPrefix prefix)
 
+-- | A file's lines without trailing carriage returns, which a Windows checkout adds.
+textLines :: BS.ByteString -> [Text]
+textLines = map (Text.dropWhileEnd (== '\r')) . Text.lines . decodeUtf8
+
 fossaDepsTypesSpec :: Spec
 fossaDepsTypesSpec = describe "fossa-deps types" $ do
   schemaBS <- runIO $ BS.readFile "docs/references/files/fossa-deps.schema.json"
@@ -690,12 +694,11 @@ fossaDepsTypesSpec = describe "fossa-deps types" $ do
           takeWhile (not . Text.isPrefixOf "At this moment the following `os` are supported")
             . drop 1
             . dropWhile (/= "Supported dependency types:")
-            . Text.lines
-            $ decodeUtf8 docsBS
+            $ textLines docsBS
     listedTypeNames "- `" docLines `shouldBe` acceptedTypeTexts
 
   it "the fossa init template lists the types the parser accepts" $
-    listedTypeNames "# #   - `" (Text.lines $ decodeUtf8 templateBS) `shouldBe` acceptedTypeTexts
+    listedTypeNames "# #   - `" (textLines templateBS) `shouldBe` acceptedTypeTexts
 
   it "depTypeToText renders each type as its fossa-deps text" $ do
     map (\(_, depType) -> depTypeToText depType) fossaDepsTypes `shouldBe` map fst fossaDepsTypes
