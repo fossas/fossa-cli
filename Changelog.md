@@ -1,5 +1,9 @@
 # FOSSA CLI Changelog
 
+## Unreleased
+
+- Build: `fossa` is now built with GHC 9.10.3, up from 9.8.4. `fossa --version` reports `compiled with ghc-9.10`. ([#1882](https://github.com/fossas/fossa-cli/pull/1882))
+
 ## 3.23.0
 
 - npm: `package-lock.json` files with comment entries in their `dependencies` no longer fail analysis. ([#1869](https://github.com/fossas/fossa-cli/pull/1869))
