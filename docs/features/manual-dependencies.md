@@ -45,6 +45,7 @@ Supported dependency types:
 - `cargo` - Rust dependencies that are typically found at [crates.io](https://crates.io/).
 - `carthage` - Dependencies as specified by the [Carthage](https://github.com/Carthage/Carthage) package manager.
 - `composer` - Dependencies specified by the PHP package manager [Composer](https://getcomposer.org/), which are located on [Packagist](https://packagist.org/).
+- `conan` - C and C++ dependencies from the [Conan](https://conan.io/) package manager.
 - `cpan` - Dependencies located on the [CPAN package manager](https://www.cpan.org/).
 <!-- markdown-link-check-disable-next-line -->
 - `cran` - Dependencies located on the [CRAN](https://cran.r-project.org/) like repository.
@@ -57,10 +58,10 @@ Supported dependency types:
 <!-- markdown-link-check-disable-next-line -->
 - `npm` - Javascript dependencies found at [npmjs.com](https://www.npmjs.com/).
 - `nuget` - .NET dependencies found at [NuGet.org](https://www.nuget.org/).
-- `paket` - .NET dependencies found at [fsprojects.github.io/Paket/](https://fsprojects.github.io/Paket/).
 - `pub` - Dart dependencies found at [pub.dev](https://www.pub.dev/).
 - `pypi` - Python dependencies that are typically found at [Pypi.org](https://pypi.org/).
 - `swift` - Swift dependencies using the [Swift Package Manager](https://www.swift.org/package-manager/).
+- `url` - A dependency downloaded from a URL, given as the URL of an archive.
 - `cocoapods` - Swift and Objective-C dependencies found at [Cocoapods.org](https://cocoapods.org/).
 
 The following dependency types are also supported but they require `arch`, `os`, and `osVersion` attributes:

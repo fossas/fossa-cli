@@ -23,6 +23,8 @@ module App.Fossa.ManualDeps (
   readFoundDeps,
   getScanCfg,
   collectInteriorLabels,
+  fossaDepsTypes,
+  depTypeToText,
 )
 where
 
@@ -709,33 +711,39 @@ instance ToDiagnostic RemoteDepLengthIsGtThanAllowed where
   renderDiagnostic (RemoteDepLengthIsGtThanAllowedHelp maxLen) =
     createErrataWithHeaderOnly $ "Ensure that the combined length is below: " <> toText maxLen
 
--- Parse supported dependency types into their respective type or return Nothing.
+-- | Every value fossa-deps.yml accepts in a `type` field, and the dependency type it means.
+-- The schema, docs/features/manual-dependencies.md and the fossa init example list the same values;
+-- ManualDepsSpec checks all three.
+fossaDepsTypes :: [(Text, DepType)]
+fossaDepsTypes =
+  [ ("bower", BowerType)
+  , ("cargo", CargoType)
+  , ("carthage", CarthageType)
+  , ("composer", ComposerType)
+  , ("conan", ConanType)
+  , ("cpan", CpanType)
+  , ("cran", CranType)
+  , ("gem", GemType)
+  , ("git", GitType)
+  , ("go", GoType)
+  , ("hackage", HackageType)
+  , ("hex", HexType)
+  , ("maven", MavenType)
+  , ("npm", NodeJSType)
+  , ("nuget", NuGetType)
+  , ("pypi", PipType)
+  , ("cocoapods", PodType)
+  , ("pub", PubType)
+  , ("url", URLType)
+  , ("swift", SwiftType)
+  , ("apk", LinuxAPK)
+  , ("deb", LinuxDEB)
+  , ("rpm-generic", LinuxRPM)
+  ]
+
+-- | Parse a fossa-deps `type` value, or return Nothing if fossa-deps doesn't accept it.
 depTypeFromText :: Text -> Maybe DepType
-depTypeFromText text = case text of
-  "bower" -> Just BowerType
-  "cargo" -> Just CargoType
-  "carthage" -> Just CarthageType
-  "composer" -> Just ComposerType
-  "conan" -> Just ConanType
-  "cpan" -> Just CpanType
-  "cran" -> Just CranType
-  "gem" -> Just GemType
-  "git" -> Just GitType
-  "go" -> Just GoType
-  "hackage" -> Just HackageType
-  "hex" -> Just HexType
-  "maven" -> Just MavenType
-  "npm" -> Just NodeJSType
-  "nuget" -> Just NuGetType
-  "pypi" -> Just PipType
-  "cocoapods" -> Just PodType
-  "pub" -> Just PubType
-  "url" -> Just URLType
-  "swift" -> Just SwiftType
-  "apk" -> Just LinuxAPK
-  "deb" -> Just LinuxDEB
-  "rpm-generic" -> Just LinuxRPM
-  _ -> Nothing -- unsupported dep, need to respond with an error and skip this dependency
+depTypeFromText text = lookup text fossaDepsTypes
 
 depTypeToText :: DepType -> Text
 depTypeToText depType = case depType of
@@ -761,7 +769,7 @@ depTypeToText depType = case depType of
   SwiftType -> "swift"
   LinuxAPK -> "apk"
   LinuxDEB -> "deb"
-  LinuxRPM -> "rpm"
+  LinuxRPM -> "rpm-generic"
   UserType -> "user"
   other -> toText . show $ other
 

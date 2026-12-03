@@ -19,17 +19,24 @@ import App.Fossa.ManualDeps (
   RemoteDependency (RemoteDependency),
   VendoredDependency (VendoredDependency),
   collectInteriorLabels,
+  depTypeToText,
   forkAliasEntryToLocator,
+  fossaDepsTypes,
   getScanCfg,
  )
 import App.Fossa.VendoredDependency (VendoredDependencyScanMode (..))
 import Control.Effect.Exception (displayException)
 import Data.Aeson qualified as Json
+import Data.Aeson.Key qualified as Key
+import Data.Aeson.KeyMap qualified as KeyMap
 import Data.ByteString qualified as BS
+import Data.List (nub, sort)
 import Data.Map (Map)
 import Data.Map qualified as Map
-import Data.String.Conversion (encodeUtf8, toText)
+import Data.Maybe (mapMaybe)
+import Data.String.Conversion (decodeUtf8, encodeUtf8, toText)
 import Data.Text (Text)
+import Data.Text qualified as Text
 import Data.Yaml qualified as Yaml
 import DepTypes (DepType (..))
 import Fossa.API.Types (OrgId (OrgId), Organization (..))
@@ -226,6 +233,8 @@ spec = do
     vendorDepSpec
     locatorDepSpec
     forkAliasSpec
+
+  fossaDepsTypesSpec
 
   describe "getScanCfg" $ do
     it' "should fail if you try to force a license scan but the FOSSA server does not support it" $ do
@@ -634,3 +643,60 @@ fork-aliases:
     type: cargo
     name: serde
 |]
+
+-- | The type texts fossa-deps accepts, sorted.
+acceptedTypeTexts :: [Text]
+acceptedTypeTexts = sort $ map fst fossaDepsTypes
+
+-- | The Linux types need os, arch and osVersion, so the schema lists them apart from the others.
+linuxTypeTexts :: [Text]
+linuxTypeTexts = ["apk", "deb", "rpm-generic"]
+
+-- | Follow object keys from the root of a JSON document.
+lookupJsonPath :: [Text] -> Json.Value -> Maybe Json.Value
+lookupJsonPath [] value = Just value
+lookupJsonPath (key : rest) (Json.Object obj) = KeyMap.lookup (Key.fromText key) obj >>= lookupJsonPath rest
+lookupJsonPath _ _ = Nothing
+
+schemaEnum :: Json.Value -> [Text] -> Maybe [Text]
+schemaEnum schema path = case Json.fromJSON <$> lookupJsonPath path schema of
+  Just (Json.Success texts) -> Just (sort texts)
+  _ -> Nothing
+
+-- | The names on lines like "- `name` - description" (after stripping the given line prefix).
+listedTypeNames :: Text -> [Text] -> [Text]
+listedTypeNames prefix = sort . map (Text.takeWhile (/= '`')) . mapMaybe (Text.stripPrefix prefix)
+
+fossaDepsTypesSpec :: Spec
+fossaDepsTypesSpec = describe "fossa-deps types" $ do
+  schemaBS <- runIO $ BS.readFile "docs/references/files/fossa-deps.schema.json"
+  docsBS <- runIO $ BS.readFile "docs/features/manual-dependencies.md"
+  templateBS <- runIO $ BS.readFile "src/App/Fossa/Init/fossa-deps.yml"
+
+  it "each schema type enum matches the parser" $
+    case Json.eitherDecodeStrict' schemaBS of
+      Left err -> expectationFailure err
+      Right schema -> do
+        schemaEnum schema ["$defs", "dependency-type", "enum"]
+          `shouldBe` Just (filter (`notElem` linuxTypeTexts) acceptedTypeTexts)
+        schemaEnum schema ["$defs", "referenced-apk-deb-dependency", "properties", "type", "enum"]
+          `shouldBe` Just ["apk", "deb"]
+        schemaEnum schema ["$defs", "referenced-rpm-dependency", "properties", "type", "enum"]
+          `shouldBe` Just ["rpm-generic"]
+
+  it "the docs list the types the parser accepts" $ do
+    -- The type lists run from "Supported dependency types:" up to the list of supported OSs.
+    let docLines =
+          takeWhile (not . Text.isPrefixOf "At this moment the following `os` are supported")
+            . drop 1
+            . dropWhile (/= "Supported dependency types:")
+            . Text.lines
+            $ decodeUtf8 docsBS
+    listedTypeNames "- `" docLines `shouldBe` acceptedTypeTexts
+
+  it "the fossa init template lists the types the parser accepts" $
+    listedTypeNames "# #   - `" (Text.lines $ decodeUtf8 templateBS) `shouldBe` acceptedTypeTexts
+
+  it "depTypeToText renders each type as its fossa-deps text" $ do
+    map (\(_, depType) -> depTypeToText depType) fossaDepsTypes `shouldBe` map fst fossaDepsTypes
+    nub acceptedTypeTexts `shouldBe` acceptedTypeTexts
