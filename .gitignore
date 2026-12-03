@@ -11,7 +11,6 @@ dist-newstyle/
 # Development files/directories
 vendor/*
 !vendor/README.md
-!vendor/codec-rpm
 !vendor/lzma-conduit
 vendor-bins/
 .vscode/
