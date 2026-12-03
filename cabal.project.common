@@ -53,13 +53,19 @@ source-repository-package
   tag: d93afd2dc78c2f6910766fabc2f5e4452bcae2f2
   subdir: x509-system
 
--- codec-rpm is unmaintained upstream (last hackage release 2018) and needs
--- bounds relaxed for GHC 9.10 (text-2.1, bytestring-0.12 are boot libraries).
--- We vendor it at the fossas fork commit that was previously used as a
--- source-repository-package, with bounds patched locally.
+-- codec-rpm is unmaintained upstream (last hackage release 2018). The fossas
+-- fork carries the bound relaxations GHC 9.10 needs (text-2.1 and
+-- bytestring-0.12 are boot libraries there), so we pin that commit rather than
+-- vendoring the source.
 -- This can be removed once https://github.com/weldr/codec-rpm/pull/40 merges and is available on hackage.
+source-repository-package
+  type: git
+  location: https://github.com/fossas/codec-rpm
+  tag: 14b1262087a03efebc3c23608bbe8d147902391d
+
+-- lzma-conduit has no upstream commit with 9.10-compatible bounds, so we
+-- vendor it and relax the bounds locally. See vendor/README.md.
 packages:
-  vendor/codec-rpm
   vendor/lzma-conduit
 
 index-state: hackage.haskell.org 2026-12-03T00:00:00Z
