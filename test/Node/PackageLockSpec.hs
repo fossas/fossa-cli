@@ -4,6 +4,8 @@ module Node.PackageLockSpec (
   spec,
 ) where
 
+import Data.Aeson (eitherDecodeStrict)
+import Data.List (isPrefixOf)
 import Data.Map.Strict (Map)
 import Data.Map.Strict qualified as Map
 import Data.Set qualified as Set
@@ -45,7 +47,7 @@ import Strategy.Node.Npm.PackageLock (
  )
 import Strategy.Node.PackageJson (WorkspacePackageNames (WorkspacePackageNames))
 import Test.Effect (it', shouldBe')
-import Test.Hspec (Spec, describe, it, runIO, shouldBe)
+import Test.Hspec (Spec, describe, it, runIO, shouldBe, shouldSatisfy)
 
 -- This is a package-lock.json that has a dev dependency (packageOne) with a
 -- require, packageTwo, that doesn't exist in either depDependencies or
@@ -563,6 +565,27 @@ packageLockParseSpec testDir =
       let packageLock = testDir </> $(mkRelFile "no-dependencies-package-lock.json")
       PkgLockJson{lockDependencies = packageDependencies} <- readContentsJson packageLock
       packageDependencies `shouldBe'` Map.empty
+
+    -- Lockfiles annotated with string entries such as `"_comment": "..."`, which npm reads
+    -- fine, used to fail with `parsing PkgLockDependency failed, expected Object, but
+    -- encountered String`.
+    it' "Should skip non-object entries in \"dependencies\" of a package-lock.json" $ do
+      let packageLock = testDir </> $(mkRelFile "comment-entry-package-lock.json")
+      PkgLockJson{lockDependencies = packageDependencies} <- readContentsJson packageLock
+      let bar = lockEntry "2.0.0" False (Just "https://bar.npmjs.org/bar/-/bar-2.0.0.tgz") Map.empty
+          foo = (lockEntry "1.0.0" False (Just "https://bar.npmjs.org/foo/-/foo-1.0.0.tgz") (Map.fromList [("bar", "^2.0.0")])){depDependencies = Map.fromList [("bar", bar)]}
+      packageDependencies `shouldBe'` Map.fromList [("foo", foo)]
+
+    -- Skipping the non-object entries must not cost a genuine error its path.
+    it "keeps the dependencies component in the error path of a malformed entry" $ do
+      let malformedTopLevel = "{\"dependencies\": {\"foo\": {\"version\": 42}}}"
+          malformedNested = "{\"dependencies\": {\"foo\": {\"version\": \"1.0.0\", \"dependencies\": {\"bar\": {\"version\": 42}}}}}"
+      (eitherDecodeStrict malformedTopLevel :: Either String PkgLockJson) `shouldSatisfy` errorAt "$.dependencies.foo.version"
+      (eitherDecodeStrict malformedNested :: Either String PkgLockJson) `shouldSatisfy` errorAt "$.dependencies.foo.dependencies.bar.version"
+
+-- Whether a decode failed with an error at exactly this JSON path.
+errorAt :: String -> Either String a -> Bool
+errorAt path = either (("Error in " <> path <> ":") `isPrefixOf`) (const False)
 
 -- A lockfile entry with no nested `dependencies`.
 lockEntry :: Text -> Bool -> Maybe Text -> Map Text Text -> PkgLockDependency

@@ -81,7 +81,7 @@ import Types (DiscoveredProjectType)
 -- rather than by the constant.  What is retained is the pinned listings' path
 -- lists, not the queue cells, so shortening those paths would buy headroom.
 listingCapacity :: Int
-listingCapacity = 16384
+listingCapacity = 2048
 
 -- | One broadcast consumer: the strategy tool it serves ('wcProjectType',
 -- gated against the filters) and its per-directory 'Visitor'.

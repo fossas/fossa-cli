@@ -19,10 +19,13 @@ module Strategy.Gradle (
   runGradle,
   discoverVisitor,
   mkProject,
+
+  -- * for testing
+  parseProjects,
 ) where
 
 import App.Fossa.Analyze.Types (AnalyzeProject (analyzeProjectStaticOnly), analyzeProject)
-import App.Fossa.Config.Analyze (StrategyConfig (allowedGradleConfigs))
+import App.Fossa.Config.Analyze (AnalysisTacticTypes (..), StrategyConfig (allowedGradleConfigs))
 import App.Support (reportDefectWithDebugBundle)
 import Control.Algebra (Has)
 import Control.Effect.Diagnostics (
@@ -47,13 +50,14 @@ import Data.FileEmbed.Extra (embedFile')
 import Data.Foldable (find, traverse_)
 import Data.List (isPrefixOf)
 import Data.Map.Strict qualified as Map
-import Data.Maybe (mapMaybe)
+import Data.Maybe (fromMaybe, listToMaybe, mapMaybe)
 import Data.Set (Set)
 import Data.Set qualified as Set
 import Data.Set.NonEmpty (nonEmpty, toSet)
 import Data.String.Conversion (decodeUtf8, toText)
 import Data.Text (Text)
 import Data.Text qualified as Text
+import Data.Void (Void)
 import DepTypes (
   Dependency (..),
  )
@@ -73,6 +77,8 @@ import Strategy.Gradle.Common (
 import Strategy.Gradle.Errors (FailedGradleHelp (FailedGradleHelp), FailedToListProjects (FailedToListProjects), FailedToRunGradleAnalysis (FailedToRunGradleAnalysis), GradleWrapperFailed (GradleWrapperFailed))
 import Strategy.Gradle.ResolutionApi qualified as ResolutionApi
 import System.FilePath qualified as FilePath
+import Text.Megaparsec (Parsec, eof, optional, parseMaybe, takeRest, takeWhileP, (<|>))
+import Text.Megaparsec.Char (char, string)
 import Types (BuildTarget (..), DependencyResults (..), DiscoveredProject (..), DiscoveredProjectType (GradleProjectType), FoundTargets (..), GraphBreadth (..))
 
 -- | Run the init script on a set of subprojects. Note that this runs the
@@ -106,7 +112,7 @@ discover ::
   ) =>
   Path Abs Dir ->
   m [DiscoveredProject GradleProject]
-discover = simpleDiscover findProjects mkProject GradleProjectType
+discover = simpleDiscover (findProjects Any) mkProject GradleProjectType
 
 -- | Run a Gradle command in a specific working directory, while correctly trying
 -- Gradle wrappers.
@@ -128,11 +134,11 @@ runGradle dir cmd = gradleWrapper <||> gradleBinary
 -- This is to avoid invoking Gradle again for each subproject, which would be
 -- slow (because of Gradle's startup time) and possibly wrong (because
 -- subprojects need to resolve dependency constraints together).
-findProjects :: (Has Exec sig m, Has ReadFS sig m, Has Diagnostics sig m, Has (Reader AllFilters) sig m) => Path Abs Dir -> m [GradleProject]
-findProjects = walkWithFilters' discoverVisitor
+findProjects :: (Has Exec sig m, Has ReadFS sig m, Has Diagnostics sig m, Has (Reader AllFilters) sig m) => AnalysisTacticTypes -> Path Abs Dir -> m [GradleProject]
+findProjects tactics = walkWithFilters' (discoverVisitor tactics)
 
-discoverVisitor :: (Has Exec sig m, Has ReadFS sig m, Has Diagnostics sig m) => Path Abs Dir -> [Path Abs Dir] -> [Path Abs File] -> m ([GradleProject], WalkStep)
-discoverVisitor dir _ files = do
+discoverVisitor :: (Has Exec sig m, Has ReadFS sig m, Has Diagnostics sig m) => AnalysisTacticTypes -> Path Abs Dir -> [Path Abs Dir] -> [Path Abs File] -> m ([GradleProject], WalkStep)
+discoverVisitor tactics dir _ files = do
   let isProjectFile f =
         any
           (`isPrefixOf` fileName f)
@@ -140,9 +146,14 @@ discoverVisitor dir _ files = do
           , "settings.gradle"
           ]
 
-  case find isProjectFile files of
-    Nothing -> pure ([], WalkContinue)
-    Just buildFile -> do
+  case (find isProjectFile files, tactics) of
+    (Nothing, _) -> pure ([], WalkContinue)
+    -- Listing subprojects runs Gradle, usually the scanned tree's own @gradlew@.
+    -- Static-only analysis promises not to run third-party tools and cannot
+    -- analyze Gradle projects anyway, so it reports the root project alone (as
+    -- 'parseProjects' does for a build without subprojects) and runs nothing.
+    (Just buildFile, StaticOnly) -> pure ([GradleProject dir buildFile (Set.singleton "")], WalkSkipAll)
+    (Just buildFile, Any) -> do
       projectsStdout <-
         recover
           . warnOnErr (FailedToListProjects dir)
@@ -193,13 +204,33 @@ gradleProjectsCmd baseCmd =
     , cmdEnvVars = Map.empty
     }
 
--- We use a single empty-string target when no subprojects exist. Gradle uses an
--- empty string to denote the root project when invoking tasks, e.g., ":task"
--- instead of ":subproject:task".
+-- | The analysis targets for the Gradle project in a directory: one per
+-- subproject, plus the directory's own project, whose build file can declare
+-- dependencies of its own.
+--
+-- The directory's own target is the empty string when it is the build's root,
+-- because Gradle runs a task in the root project as ":task" instead of
+-- ":subproject:task". When Gradle found the build's settings file in a parent
+-- directory, the directory's own target is its project path (e.g. ":services").
+--
+-- When there are no subprojects, the only target is the empty string.
 parseProjects :: BL.ByteString -> Set Text
-parseProjects outBL = if Set.null subprojects then Set.singleton "" else subprojects
+parseProjects outBL =
+  if Set.null subprojects
+    then Set.singleton ""
+    else Set.insert (fromMaybe "" ownProjectPath) subprojects
   where
     subprojects = Set.fromList $ mapMaybe parseSubproject outLines
+
+    -- The report's header says which project the directory holds. 'Nothing'
+    -- means it is the build's root. Gradle frames the header with lines of
+    -- dashes, so a line the build script printed earlier is never taken for it.
+    ownProjectPath = case listToMaybe (mapMaybe parseReportHeader framedLines) of
+      Just (NonRootProjectHeader path) -> Just path
+      _ -> Nothing
+
+    framedLines = map snd $ filter (isDashes . fst) $ zip outLines (drop 1 outLines)
+    isDashes line = let stripped = Text.strip line in not (Text.null stripped) && Text.all (== '-') stripped
 
     outText = decodeUtf8 $ BL.toStrict outBL
     outLines = Text.lines outText
@@ -228,6 +259,37 @@ parseSubproject line =
   case Text.breakOnEnd "--- Project '" (Text.strip line) of
     ("", _) -> Nothing -- no match
     (_, rest) -> Just $ Text.takeWhile (/= '\'') rest
+
+-- | The header @gradle projects@ prints at the top of its report.
+data ReportHeader
+  = RootProjectHeader
+  | NonRootProjectHeader Text
+  deriving (Eq, Show)
+
+-- | Parse a report header line. Gradle writes "Root project 'name'" for the
+-- build's root and "Project ':path'" for any other project, optionally
+-- followed by " - " and the project's description. A line with anything else
+-- after the closing quote is not a header, e.g. a build script's own
+-- "Project ':lib' configured", which Gradle prints before the report.
+--
+-- >>> parseReportHeader "Project ':services'"
+-- Just (NonRootProjectHeader ":services")
+--
+-- >>> parseReportHeader "Project ':lib' configured"
+-- Nothing
+parseReportHeader :: Text -> Maybe ReportHeader
+parseReportHeader = parseMaybe reportHeader . Text.strip
+  where
+    reportHeader :: Parsec Void Text ReportHeader
+    reportHeader =
+      ( (RootProjectHeader <$ (string "Root project " *> quotedName))
+          <|> (NonRootProjectHeader <$> (string "Project " *> quotedName))
+      )
+        <* optional (string " - " *> takeRest)
+        <* eof
+
+    quotedName :: Parsec Void Text Text
+    quotedName = char '\'' *> takeWhileP Nothing (/= '\'') <* char '\''
 
 mkProject :: GradleProject -> DiscoveredProject GradleProject
 mkProject project =
