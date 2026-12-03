@@ -39,7 +39,8 @@ createMain CreateConfig{..} = do
       . fatalText
     $ "Release Group `" <> releaseGroupTitle releaseGroupRevision <> "` already exists"
 
-  policies <- getPolicies
+  let policyTitles = [releaseGroupLicensePolicy releaseGroupRevision, releaseGroupSecurityPolicy releaseGroupRevision, releaseGroupQualityPolicy releaseGroupRevision]
+  policies <- if any isJust policyTitles then getPolicies else pure []
   teams <- getTeams
 
   maybeLicensePolicyId <- context "Retrieving license policy ID" $ retrievePolicyId (releaseGroupLicensePolicy releaseGroupRevision) LICENSING policies

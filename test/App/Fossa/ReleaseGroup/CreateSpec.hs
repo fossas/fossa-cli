@@ -6,6 +6,7 @@ module App.Fossa.ReleaseGroup.CreateSpec (
 import App.Fossa.Config.ReleaseGroup.Create (CreateConfig (..))
 import App.Fossa.Config.ReleaseGroup.CreateSpec (expectedReleaseGroupReleaseRevisionFromConfig, expectedReleaseGroupRevisionFromConfig)
 import App.Fossa.ReleaseGroup.Create (createMain)
+import App.Types (ReleaseGroupRevision (..))
 import Control.Algebra (Has)
 import Control.Carrier.Debug (ignoreDebug)
 import Control.Effect.FossaApiClient (FossaApiClientF (..))
@@ -58,4 +59,21 @@ spec = do
       GetPolicies `returnsOnce` [Fixtures.policy{policyId = 70, policyTitle = "example-license-policy"}, Fixtures.policy{policyId = 71, policyTitle = "example-security-policy", policyType = SECURITY}, Fixtures.policy{policyId = 72, policyTitle = "example-quality-policy", policyType = QUALITY}]
       expectCreateReleaseGroupSuccess
       res <- ignoreDebug $ createMain createConfig
+      res `shouldBe'` ()
+
+    it' "should not retrieve policies when no policy titles are set" $ do
+      GetReleaseGroups `returnsOnce` []
+      GetTeams `returnsOnce` [Fixtures.team{teamId = 20, teamName = "team-1"}, Fixtures.team{teamId = 21, teamName = "team-2"}]
+      CreateReleaseGroup createReleaseGroupReq{maybeLicensePolicyId = Nothing, maybeSecurityPolicyId = Nothing, maybeQualityPolicyId = Nothing} `returnsOnce` Fixtures.createReleaseGroupResponse
+      let revision = expectedReleaseGroupRevisionFromConfig{releaseGroupLicensePolicy = Nothing, releaseGroupSecurityPolicy = Nothing, releaseGroupQualityPolicy = Nothing}
+      res <- ignoreDebug $ createMain createConfig{releaseGroupRevision = revision}
+      res `shouldBe'` ()
+
+    it' "should retrieve policies when only one policy title is set" $ do
+      GetReleaseGroups `returnsOnce` []
+      GetTeams `returnsOnce` [Fixtures.team{teamId = 20, teamName = "team-1"}, Fixtures.team{teamId = 21, teamName = "team-2"}]
+      GetPolicies `returnsOnce` [Fixtures.policy{policyId = 72, policyTitle = "example-quality-policy", policyType = QUALITY}]
+      CreateReleaseGroup createReleaseGroupReq{maybeLicensePolicyId = Nothing, maybeSecurityPolicyId = Nothing} `returnsOnce` Fixtures.createReleaseGroupResponse
+      let revision = expectedReleaseGroupRevisionFromConfig{releaseGroupLicensePolicy = Nothing, releaseGroupSecurityPolicy = Nothing}
+      res <- ignoreDebug $ createMain createConfig{releaseGroupRevision = revision}
       res `shouldBe'` ()

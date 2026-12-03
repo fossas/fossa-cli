@@ -1813,7 +1813,8 @@ getPolicies apiOpts = fossaReq $ do
   (baseUrl, baseOpts) <- useApiOpts apiOpts
   resp <-
     context "Retrieving policies" $
-      req GET (policiesURLEndpoint baseUrl) NoReqBody jsonResponse baseOpts
+      -- Team-scoped users get a 403 unless rules are omitted.
+      req GET (policiesURLEndpoint baseUrl) NoReqBody jsonResponse (baseOpts <> "omitRules" =: True)
   pure (responseBody resp)
 
 teamsURLEndpoint :: Url 'Https -> Url 'Https
