@@ -430,6 +430,8 @@ library
     Strategy.ApkDatabase
     Strategy.BerkeleyDB
     Strategy.BerkeleyDB.Internal
+    Strategy.Buildroot
+    Strategy.Buildroot.ShowInfo
     Strategy.Bundler
     Strategy.Cargo
     Strategy.Carthage
@@ -639,6 +641,8 @@ test-suite unit-tests
     App.Fossa.VSI.TypesSpec
     App.Fossa.VSIDepsSpec
     BerkeleyDB.BerkeleyDBSpec
+    Buildroot.BuildrootSpec
+    Buildroot.ShowInfoSpec
     Bun.BunLockSpec
     BundlerSpec
     Cargo.CargoTomlSpec
