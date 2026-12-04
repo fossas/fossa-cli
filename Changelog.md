@@ -4,17 +4,17 @@
 
 - Buildroot: Added native analysis support for Buildroot projects ([#1878](https://github.com/fossas/fossa-cli/pull/1878))
 
-## 3.23.0
-
-- npm: `package-lock.json` files with comment entries in their `dependencies` no longer fail analysis. ([#1869](https://github.com/fossas/fossa-cli/pull/1869))
-- Gradle: in a multi-project build, `fossa analyze` now also analyzes the root project, so dependencies declared in the root's own build file are reported. Before, only the subprojects were analyzed. To leave the root out, exclude its empty target, such as `gradle@./:` for a build at the top of the scanned directory. ([#1871](https://github.com/fossas/fossa-cli/pull/1871))
-- Target filters: `--only-target` and `--exclude-target` now accept an empty target, such as `gradle@./:` for a Gradle root project. ([#1871](https://github.com/fossas/fossa-cli/pull/1871))
-
 ## 3.23.1
 
 - Analysis: `fossa analyze --static-only-analysis` no longer runs Gradle or sbt while discovering projects. ([#1879](https://github.com/fossas/fossa-cli/pull/1879))
 - list-targets: new `--with-default-filters` flag excludes the default non-production directories (`node_modules/`, `vendor/`, `test/`, ...) from the listing, matching what `fossa analyze` analyzes by default. The default output remains unfiltered.
 - Discovery: the shared walk's per-strategy queue bound dropped from 16384 to 2048 listings, reducing `fossa list-targets` peak memory on large repositories where a slow strategy gates the walk. Repositories whose discovery is gated by a slow strategy saw `fossa list-targets` peak memory roughly double after the shared walk shipped; this bound caps that retained window.
+
+## 3.23.0
+
+- npm: `package-lock.json` files with comment entries in their `dependencies` no longer fail analysis. ([#1869](https://github.com/fossas/fossa-cli/pull/1869))
+- Gradle: in a multi-project build, `fossa analyze` now also analyzes the root project, so dependencies declared in the root's own build file are reported. Before, only the subprojects were analyzed. To leave the root out, exclude its empty target, such as `gradle@./:` for a build at the top of the scanned directory. ([#1871](https://github.com/fossas/fossa-cli/pull/1871))
+- Target filters: `--only-target` and `--exclude-target` now accept an empty target, such as `gradle@./:` for a Gradle root project. ([#1871](https://github.com/fossas/fossa-cli/pull/1871))
 
 ## 3.22.0
 
