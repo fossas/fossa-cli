@@ -50,8 +50,8 @@ spec :: Spec
 spec = do
   -- this test only exists to prevent merging the commented out analyzers
   describe "Discovery function list" $
-    it "should be length 39" $
-      length (discoverFuncs :: [DiscoverFunc SomeMonad]) `shouldBe` 39
+    it "should be length 40" $
+      length (discoverFuncs :: [DiscoverFunc SomeMonad]) `shouldBe` 40
 
   sendToDestinationSpec
 

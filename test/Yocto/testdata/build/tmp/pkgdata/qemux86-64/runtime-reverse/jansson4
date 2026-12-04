@@ -1,0 +1,7 @@
+PN: jansson
+PV: 2.14
+PR: r0
+PKGV: 2.14
+PKGR: r0
+LICENSE: MIT
+PKG:jansson: jansson4

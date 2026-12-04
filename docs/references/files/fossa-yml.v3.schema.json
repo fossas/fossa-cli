@@ -284,6 +284,10 @@
                         {
                             "const": "pixi",
                             "description": "For pixi targets (python)"
+                        },
+                        {
+                            "const": "yocto",
+                            "description": "For Yocto build directories"
                         }
                     ],
                     "description": "Target (package manager)"

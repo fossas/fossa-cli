@@ -129,6 +129,8 @@ data DepType
     UnresolvedPathType
   | -- | Path Type
     PathType -- effectively any dependency which have been license scanned from filesystem.
+  | -- | A Yocto recipe. Name is @<recipe>#<layer collection>@ and version is @<series>#<PKGV>@
+    YoctoType
   deriving (Eq, Ord, Show, Generic, Enum, Bounded)
 
 data VerConstraint

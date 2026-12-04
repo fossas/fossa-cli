@@ -1,0 +1,6 @@
+PN: mdns
+PV: 2765.20.4
+PR: r0
+PKGV: 2765.20.4
+PKGR: r0
+LICENSE: Apache-2.0

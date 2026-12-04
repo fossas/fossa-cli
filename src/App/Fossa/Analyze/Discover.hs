@@ -49,6 +49,7 @@ import Strategy.RPM qualified as RPM
 import Strategy.Rebar3 qualified as Rebar3
 import Strategy.Scala qualified as Scala
 import Strategy.SwiftPM qualified as SwiftPM
+import Strategy.Yocto qualified as Yocto
 import Types (DiscoveredProject, DiscoveredProjectType (..))
 
 discoverFuncs :: DiscoverTaskEffs sig m => [DiscoverFunc m]
@@ -209,6 +210,10 @@ discoverFuncs =
       UvProjectType
       Uv.discoverVisitor
       (cachedDiscover UvProjectType Uv.mkProject)
+  , WalkedFunc
+      YoctoProjectType
+      Yocto.discoverVisitor
+      (cachedDiscover YoctoProjectType Yocto.mkProject)
   ]
 
 -- DiscoverFunc is a workaround for the lack of impredicative types.

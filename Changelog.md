@@ -1,5 +1,9 @@
 # FOSSA CLI Changelog
 
+## Unreleased
+
+- Yocto: Added a strategy that reports the recipes each image of a Yocto build installs, from the build directory's image manifests, pkgdata, and layers.
+
 ## 3.21.2
 
 - Report: `fossa report attribution --format spdx3-json` outputs an SPDX 3.0 document. ([#1866](https://github.com/fossas/fossa-cli/pull/1866))
