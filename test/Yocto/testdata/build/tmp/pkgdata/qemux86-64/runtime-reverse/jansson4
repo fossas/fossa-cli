@@ -1,0 +1,8 @@
+PN: jansson
+PV: 2.14
+PR: r0
+PKGV: 2.14
+PKGR: r0
+LICENSE: MIT
+RDEPENDS:jansson: libz (>= 1.3)
+PKG:jansson: jansson4

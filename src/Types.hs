@@ -117,6 +117,7 @@ data DiscoveredProjectType
   | UvProjectType
   | VsiProjectType
   | YarnProjectType
+  | YoctoProjectType
   deriving (Eq, Ord, Show, Enum, Bounded)
 
 projectTypeToText :: DiscoveredProjectType -> Text
@@ -173,6 +174,7 @@ projectTypeToText = \case
   UvProjectType -> "uv"
   VsiProjectType -> "vsi"
   YarnProjectType -> "yarn"
+  YoctoProjectType -> "yocto"
 
 instance ToJSON DiscoveredProjectType where
   toJSON = toJSON . toText

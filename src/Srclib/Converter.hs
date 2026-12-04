@@ -188,6 +188,7 @@ depTypeToFetcher = \case
   SwiftType -> "swift"
   UnresolvedPathType -> "upath"
   PathType -> "path"
+  YoctoType -> "yocto"
 
 -- | GooglesourceType and SubprojectType are not supported with this function, since they're ambiguous.
 fetcherToDepType :: Text -> Maybe DepType
@@ -199,6 +200,7 @@ fetcherToDepType fetcher | depTypeToFetcher CargoType == fetcher = Just CargoTyp
 fetcherToDepType fetcher | depTypeToFetcher ComposerType == fetcher = Just ComposerType
 fetcherToDepType fetcher | depTypeToFetcher ConanType == fetcher = Just ConanType
 fetcherToDepType fetcher | depTypeToFetcher CondaType == fetcher = Just CondaType
+fetcherToDepType fetcher | depTypeToFetcher YoctoType == fetcher = Just YoctoType
 fetcherToDepType fetcher | depTypeToFetcher CpanType == fetcher = Just CpanType
 fetcherToDepType fetcher | depTypeToFetcher CranType == fetcher = Just CranType
 fetcherToDepType fetcher | depTypeToFetcher CustomType == fetcher = Just CustomType

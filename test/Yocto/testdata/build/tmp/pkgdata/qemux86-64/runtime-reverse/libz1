@@ -1,0 +1,7 @@
+PN: zlib
+PV: 1.3.2
+PR: r0
+PKGV:zlib: 9.9.9
+PKGR: r0
+LICENSE: Zlib
+PKG:zlib: libz1

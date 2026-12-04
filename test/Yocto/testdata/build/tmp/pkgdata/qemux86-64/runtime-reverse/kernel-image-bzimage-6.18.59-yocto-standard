@@ -1,0 +1,6 @@
+PN: linux-yocto
+PV: 6.18.59+git
+PR: r0
+PKGV: 6.18.59+git0+cf1eb35154_0aa9c16e54
+PKGR: r0
+LICENSE: GPL-2.0-only

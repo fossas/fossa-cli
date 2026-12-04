@@ -55,8 +55,8 @@ spec = do
   describe "Discovery function list" $
     -- SwiftPM contributes two shared-walk visitors (package + Xcode halves),
     -- each with its own .build skip decision.
-    it "should be length 41" $
-      length (discoverFuncs :: [DiscoverFunc SomeMonad]) `shouldBe` 41
+    it "should be length 42" $
+      length (discoverFuncs :: [DiscoverFunc SomeMonad]) `shouldBe` 42
 
   sendToDestinationSpec
   staticOnlyAnalysisSpec

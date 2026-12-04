@@ -560,6 +560,10 @@ library
     Strategy.Swift.Xcode.Pbxproj
     Strategy.Swift.Xcode.PbxprojParser
     Strategy.SwiftPM
+    Strategy.Yocto
+    Strategy.Yocto.BitbakeConf
+    Strategy.Yocto.Image
+    Strategy.Yocto.Layers
     Style
     System.Args
     Text.URI.Builder
@@ -791,6 +795,7 @@ test-suite unit-tests
     Yarn.V1.YarnLockV1Spec
     Yarn.V2.LockfileSpec
     Yarn.V2.ResolversSpec
+    Yocto.YoctoSpec
 
   build-tool-depends: hspec-discover:hspec-discover ^>=2.10.0.1
   build-depends:

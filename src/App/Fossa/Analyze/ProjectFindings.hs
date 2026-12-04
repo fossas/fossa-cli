@@ -184,6 +184,7 @@ defaultLinking = \case
   RPMType -> LinkingDynamic
   HexType -> LinkingDynamic
   BowerType -> LinkingDynamic
+  YoctoType -> LinkingDynamic
   -- delivery-model dependent: no per-ecosystem answer exists
   GitType -> LinkingUnknown
   GooglesourceType -> LinkingUnknown
