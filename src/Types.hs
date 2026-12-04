@@ -68,6 +68,7 @@ data DiscoveredProjectType
   = AlpineDatabaseProjectType
   | BerkeleyDBProjectType
   | BinaryDepsProjectType
+  | BuildrootProjectType
   | BunProjectType
   | BundlerProjectType
   | CabalProjectType
@@ -123,6 +124,7 @@ projectTypeToText = \case
   AlpineDatabaseProjectType -> "apkdb"
   BerkeleyDBProjectType -> "berkeleydb"
   BinaryDepsProjectType -> "binary-deps"
+  BuildrootProjectType -> "buildroot"
   BunProjectType -> "bun"
   BundlerProjectType -> "bundler"
   CabalProjectType -> "cabal"

@@ -80,6 +80,8 @@ data DepType
     ArchiveType
   | -- | Bower dependency
     BowerType
+  | -- | Buildroot package, defined in the Buildroot tree or a br2-external tree
+    BuildrootType
   | -- | A first-party subproject
     SubprojectType
   | -- | Dependency found from the conan fetcher.

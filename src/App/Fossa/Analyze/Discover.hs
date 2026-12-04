@@ -1,15 +1,18 @@
 module App.Fossa.Analyze.Discover (
   discoverFuncs,
+  discoverFuncsFor,
   DiscoverFunc (..),
 ) where
 
 import App.Fossa.Analyze.Types (AnalyzeProject, DiscoverTaskEffs)
+import App.Fossa.Config.Analyze (AnalysisTacticTypes (..))
 import Control.Effect.Reader (Has, Reader)
 import Data.Aeson qualified as Aeson
 import Discovery.Filters (AllFilters)
 import Discovery.Simple (cachedDiscover, cachedDiscoverWith)
 import Discovery.Walk (WalkStep)
 import Path (Abs, Dir, File, Path)
+import Strategy.Buildroot qualified as Buildroot
 import Strategy.Bundler qualified as Bundler
 import Strategy.Cargo qualified as Cargo
 import Strategy.Carthage qualified as Carthage
@@ -51,9 +54,21 @@ import Strategy.Scala qualified as Scala
 import Strategy.SwiftPM qualified as SwiftPM
 import Types (DiscoveredProject, DiscoveredProjectType (..))
 
+-- | Every strategy's discovery with every tactic allowed, as @fossa
+-- list-targets@ runs it.
 discoverFuncs :: DiscoverTaskEffs sig m => [DiscoverFunc m]
-discoverFuncs =
+discoverFuncs = discoverFuncsFor Any
+
+-- | Every strategy's discovery under the given tactics. Discovery reads the
+-- tree, except that Gradle and Scala run the build tool to list a project's
+-- modules; under 'StaticOnly' they do not.
+discoverFuncsFor :: DiscoverTaskEffs sig m => AnalysisTacticTypes -> [DiscoverFunc m]
+discoverFuncsFor tactics =
   [ WalkedFunc
+      BuildrootProjectType
+      Buildroot.discoverVisitor
+      (cachedDiscover BuildrootProjectType Buildroot.mkProject)
+  , WalkedFunc
       BundlerProjectType
       Bundler.discoverVisitor
       (cachedDiscover BundlerProjectType Bundler.mkProject)
@@ -107,7 +122,7 @@ discoverFuncs =
       (cachedDiscover GomodProjectType Gomodules.mkProject)
   , WalkedFunc
       GradleProjectType
-      Gradle.discoverVisitor
+      (Gradle.discoverVisitor tactics)
       (cachedDiscover GradleProjectType Gradle.mkProject)
   , WalkedFunc
       LeiningenProjectType
@@ -191,7 +206,7 @@ discoverFuncs =
       (cachedDiscover RepoManifestProjectType RepoManifest.mkProject)
   , WalkedFunc
       ScalaProjectType
-      Scala.discoverVisitor
+      (Scala.discoverVisitor tactics)
       (cachedDiscoverWith ScalaProjectType Scala.postDiscover)
   , WalkedFunc
       SetuptoolsProjectType
@@ -203,7 +218,11 @@ discoverFuncs =
       (cachedDiscover StackProjectType Stack.mkProject)
   , WalkedFunc
       SwiftProjectType
-      SwiftPM.discoverVisitor
+      SwiftPM.swiftPackageVisitor
+      (cachedDiscover SwiftProjectType SwiftPM.mkProject)
+  , WalkedFunc
+      SwiftProjectType
+      SwiftPM.xcodeProjectVisitor
       (cachedDiscover SwiftProjectType SwiftPM.mkProject)
   , WalkedFunc
       UvProjectType
