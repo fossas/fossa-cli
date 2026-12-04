@@ -142,6 +142,10 @@
                     "type": "string",
                     "oneOf": [
                         {
+                            "const": "buildroot",
+                            "description": "For buildroot targets"
+                        },
+                        {
                             "const": "bundler",
                             "description": "For bundler targets (ruby)"
                         },

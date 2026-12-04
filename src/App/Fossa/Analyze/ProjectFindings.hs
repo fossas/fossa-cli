@@ -192,6 +192,8 @@ defaultLinking = \case
   ArchiveType -> LinkingUnknown
   UserType -> LinkingUnknown
   CustomType -> LinkingUnknown
+  -- per-build choice (BR2_SHARED_LIBS / BR2_STATIC_LIBS), not an ecosystem property
+  BuildrootType -> LinkingUnknown
 
 data IndexedGraph = IndexedGraph
   { indexedGraphNodes :: [FindingsNode]

@@ -13,6 +13,7 @@ module Effect.ReadFS (
   -- * Reading raw file contents
   readContentsBS,
   readContentsBSLimit,
+  readContentsBSLimit',
   readContentsText,
 
   -- * Get current directory
