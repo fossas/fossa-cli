@@ -2,7 +2,7 @@
 
 ## Unreleased
 
-- NuGet: `project.json` files from other tools that list their `dependencies` as an array no longer fail analysis.
+- NuGet: `project.json` files from other tools that list their `dependencies` as an array no longer fail analysis. ([#1887](https://github.com/fossas/fossa-cli/pull/1887))
 
 ## 3.24.0
 
