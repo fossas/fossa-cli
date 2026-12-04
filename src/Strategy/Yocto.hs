@@ -12,6 +12,10 @@
 -- recommend. The recipes no other recipe needs are direct: what the image was
 -- asked to install, itself or through an image feature.
 --
+-- Package groups (@packagegroup-*@) are not reported. They build nothing: each
+-- is a named list of packages to install, so what a group lists takes its
+-- place, as direct dependencies when the image installs the group directly.
+--
 -- Build-time-only recipes (compilers, @-native@ tools) are not reported: they
 -- do not ship in an image.
 module Strategy.Yocto (
@@ -162,7 +166,7 @@ imageGraph layers image = context ("Image " <> imageName image) $ do
   let packages = catMaybes found
       unread = map fst . filter (isNothing . snd) $ zip installed found
   providers <- providersOf (imagePkgdata image) packages
-  let graph = withDirects (recipeGraph packages providers)
+  let graph = Graphing.shrink (not . isPackageGroup) . withDirects $ recipeGraph packages providers
       recipes = Graphing.vertexList graph
       collections = Map.fromList $ mapMaybe (\recipe -> (recipe,) <$> chooseCollection (recipeName recipe) (recipeVersion recipe) layers) recipes
       unlocated = Set.toList . Set.fromList . map recipeName $ filter (`Map.notMember` collections) recipes
@@ -197,6 +201,11 @@ providersOf pkgdata packages = Map.fromList <$> traverse (\name -> (name,) <$> p
       Just dir ->
         map (toText . filename) . snd . fromRight ([], [])
           <$> listDir' (pkgdata </> [reldir|runtime-rprovides|] </> dir)
+
+-- | Package groups are named @packagegroup-*@ by convention; @packagegroup.bbclass@
+-- does not enforce it, so a few public ones (@xorg-fonts-100dpi@) are missed.
+isPackageGroup :: RecipeInfo -> Bool
+isPackageGroup = Text.isPrefixOf "packagegroup-" . recipeName
 
 -- | Makes direct the recipes no other recipe needs, then any a cycle keeps
 -- from being reached, since FOSSA drops what no direct dependency reaches.

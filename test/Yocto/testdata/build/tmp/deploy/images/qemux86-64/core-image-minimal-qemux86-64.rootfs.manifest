@@ -4,3 +4,4 @@ jansson4 core2_64 2.14
 kernel-image-bzimage-6.18.59-yocto-standard qemux86_64 6.18.59+git0+cf1eb35154_0aa9c16e54
 libz1 core2_64 1.3.2
 mdns core2_64 2765.20.4
+packagegroup-core-boot qemux86_64 1.0

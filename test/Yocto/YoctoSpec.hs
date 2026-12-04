@@ -115,7 +115,7 @@ layersSpec = describe "layers" $ do
 
 strategySpec :: Spec
 strategySpec = describe "strategy" $
-  it' "reports each installed recipe once, in the layer that provides it, linked by its packages' dependencies" $ do
+  it' "reports each installed recipe once, in the layer that provides it, linked by its packages' dependencies, with package groups replaced by what they list" $ do
     root <- makeAbsolute [reldir|test/Yocto/testdata|]
     projects <- walkWithFilters' discoverVisitor root
     let busybox = recipe "busybox#custom" "wrynose#1.37.0"
@@ -127,6 +127,6 @@ strategySpec = describe "strategy" $
       [project] -> do
         graph <- dependencyGraph <$> getDeps ProjectWithoutTargets project
         expectDeps' [busybox, jansson, linux, mdns, zlib] graph
-        expectDirect' [busybox, linux, mdns] graph
+        expectDirect' [busybox, jansson, linux, mdns] graph
         expectEdges' [(busybox, jansson), (mdns, jansson), (jansson, zlib)] graph
       _ -> expectationFailure' $ "expected one project, found " <> show (length projects)

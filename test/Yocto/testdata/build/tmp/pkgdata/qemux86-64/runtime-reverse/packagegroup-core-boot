@@ -1,0 +1,8 @@
+PN: packagegroup-core-boot
+PV: 1.0
+PR: r0
+PKGV: 1.0
+PKGR: r0
+LICENSE: MIT
+RDEPENDS:packagegroup-core-boot: busybox jansson
+PKG:packagegroup-core-boot: packagegroup-core-boot
