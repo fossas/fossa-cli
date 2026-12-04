@@ -23,7 +23,7 @@ import App.Fossa.Analyze.Types (AnalyzeProject (analyzeProject, analyzeProjectSt
 import Control.Effect.Diagnostics (Diagnostics, Has, context, recover, warn)
 import Control.Monad (join)
 import Data.Aeson (ToJSON)
-import Data.Either (partitionEithers, fromRight)
+import Data.Either (fromRight, partitionEithers)
 import Data.Map.Strict qualified as Map
 import Data.Maybe (catMaybes, isNothing)
 import Data.Set qualified as Set

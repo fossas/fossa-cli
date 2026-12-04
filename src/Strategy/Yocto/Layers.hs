@@ -19,6 +19,7 @@ module Strategy.Yocto.Layers (
 
 import Control.Effect.Diagnostics (Diagnostics, Has, context, fromMaybeText, recover)
 import Data.Bifunctor (second)
+import Data.Either (fromRight)
 import Data.List.NonEmpty (nonEmpty)
 import Data.List.NonEmpty qualified as NonEmpty
 import Data.Map.Strict (Map)
@@ -33,7 +34,6 @@ import Path (Abs, Dir, File, Path, dirname, filename, relfile, (</>))
 import Strategy.Yocto.BitbakeConf (Assignment, parseAssignments, valuesOf)
 import System.FilePattern qualified as FilePattern
 import Text.Read (readMaybe)
-import Data.Either (fromRight)
 
 -- | A recipe file a layer provides.
 data LayerRecipe = LayerRecipe
