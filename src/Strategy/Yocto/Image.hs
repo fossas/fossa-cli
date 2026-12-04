@@ -17,8 +17,10 @@ module Strategy.Yocto.Image (
   testDataFileName,
 ) where
 
+import Control.Applicative ((<|>))
 import Data.Aeson (FromJSON (parseJSON), withObject, (.:?))
 import Data.Char (isDigit)
+import Data.List (find)
 import Data.Map.Strict qualified as Map
 import Data.Maybe (fromMaybe, listToMaybe, mapMaybe)
 import Data.Text (Text)
@@ -50,19 +52,24 @@ parseManifest :: Text -> [Text]
 parseManifest = mapMaybe (listToMaybe . Text.words) . Text.lines
 
 -- | The recipe of a @runtime-reverse@ pkgdata file. Its fields are
--- @<VAR>: <value>@ lines; per-package fields have the package in the name
--- (@PKGV:zlib@) and are ignored.
+-- @<VAR>: <value>@ lines. When the package overrides a field, BitBake writes
+-- @<VAR>:<package>: <value>@ instead, never both, naming the package before
+-- any rename: the file for @libz1@ has @PKGV:zlib@.
+--
+-- A package's own @PKGV@ is not its recipe's version (lvm2 gives
+-- @libdevmapper@ device-mapper's), so the recipe's @PV@ stands in for it.
 parsePkgdata :: Text -> Maybe RecipeInfo
 parsePkgdata contents =
   RecipeInfo
     <$> field "PN"
     <*> field "PV"
-    <*> field "PKGV"
+    <*> (Map.lookup "PKGV" fields <|> field "PV")
   where
     fields = Map.fromList . mapMaybe splitField $ Text.lines contents
     splitField line = case Text.breakOn ": " line of
       (name, rest) -> (name,) <$> Text.stripPrefix ": " rest
-    field name = Map.lookup name fields
+    field name = Map.lookup name fields <|> perPackage name
+    perPackage name = snd <$> find (Text.isPrefixOf (name <> ":") . fst) (Map.toList fields)
 
 -- | Whether a file in an image deploy directory is an image's manifest under
 -- its link name. Each build also writes it under a name with the build's
