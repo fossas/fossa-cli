@@ -1,0 +1,17 @@
+{
+  "name": "client-legacy",
+  "projectType": "application",
+  "sourceRoot": "apps/client-legacy/src",
+  "dependencies": [
+    "shared-ui",
+    "shared-utils"
+  ],
+  "frameworks": [
+    "web"
+  ],
+  "targets": {
+    "build": {
+      "executor": "@nx/webpack:webpack"
+    }
+  }
+}

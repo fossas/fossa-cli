@@ -65,7 +65,9 @@ spec :: Spec
 spec = do
   currentDir <- runIO getCurrentDir
   let jsoncDir = currentDir </> $(mkRelDir "test/NuGet/testdata/project-json-jsonc")
+  let listDepsDir = currentDir </> $(mkRelDir "test/NuGet/testdata/project-json-list-deps")
   testFile <- runIO (BS.readFile "test/NuGet/testdata/project.json")
+  listDepsFile <- runIO (BS.readFile "test/NuGet/testdata/project-json-list-deps/project.json")
   frameworkDepsFile <- runIO (BS.readFile "test/NuGet/testdata/project-framework-deps.json")
   noDepsFile <- runIO (BS.readFile "test/NuGet/testdata/project-no-deps.json")
   conflictingDepsFile <- runIO (BS.readFile "test/NuGet/testdata/project-conflicting-deps.json")
@@ -117,6 +119,17 @@ spec = do
       case eitherDecodeStrict noDepsFile of
         Right obj -> obj `shouldNotSatisfy` looksLikeNuGetManifest
         Left _ -> expectationFailure "failed to parse"
+
+    -- NuGet declares packages in objects keyed by name; another tool's
+    -- project.json may use the same key names for lists.
+    it "rejects a project.json whose dependencies and frameworks are lists" $ do
+      case eitherDecodeStrict listDepsFile of
+        Right obj -> obj `shouldNotSatisfy` looksLikeNuGetManifest
+        Left _ -> expectationFailure "failed to parse"
+
+    it' "does not claim a project.json whose dependencies are a list" $ do
+      projects <- findProjects listDepsDir
+      projects `shouldBe'` []
 
   -- NuGet reads project.json with Json.NET, and Nx reads its own project.json
   -- with jsonc-parser: both accept comments and trailing commas.
