@@ -711,8 +711,8 @@ instance ToDiagnostic RemoteDepLengthIsGtThanAllowed where
   renderDiagnostic (RemoteDepLengthIsGtThanAllowedHelp maxLen) =
     createErrataWithHeaderOnly $ "Ensure that the combined length is below: " <> toText maxLen
 
--- | Every value fossa-deps.yml accepts in a `type` field, and the dependency type it means.
--- The schema, docs/features/manual-dependencies.md and the fossa init example list the same values;
+-- | Every value fossa-deps.yml accepts in a `type` field, paired with the `DepType` it parses to.
+-- The schema, docs/features/manual-dependencies.md and the fossa init example list the same values.
 -- ManualDepsSpec checks all three.
 fossaDepsTypes :: [(Text, DepType)]
 fossaDepsTypes =

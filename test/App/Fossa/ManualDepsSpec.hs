@@ -644,15 +644,15 @@ fork-aliases:
     name: serde
 |]
 
--- | The type texts fossa-deps accepts, sorted.
+-- | The `type` values fossa-deps accepts, sorted.
 acceptedTypeTexts :: [Text]
 acceptedTypeTexts = sort $ map fst fossaDepsTypes
 
--- | The Linux types need os, arch and osVersion, so the schema lists them apart from the others.
+-- | The Linux types need os, arch and osVersion, so the schema lists them in their own enums.
 linuxTypeTexts :: [Text]
 linuxTypeTexts = ["apk", "deb", "rpm-generic"]
 
--- | Follow object keys from the root of a JSON document.
+-- | Look up a value by following object keys from the root of a JSON document. Returns Nothing if a key is missing.
 lookupJsonPath :: [Text] -> Json.Value -> Maybe Json.Value
 lookupJsonPath [] value = Just value
 lookupJsonPath (key : rest) (Json.Object obj) = KeyMap.lookup (Key.fromText key) obj >>= lookupJsonPath rest
@@ -663,11 +663,12 @@ schemaEnum schema path = case Json.fromJSON <$> lookupJsonPath path schema of
   Just (Json.Success texts) -> Just (sort texts)
   _ -> Nothing
 
--- | The names on lines like "- `name` - description" (after stripping the given line prefix).
+-- | From each line that starts with the prefix, the text up to the next backtick, sorted.
+-- With the prefix "- `", the line "- `pub` - Dart dependencies" gives "pub".
 listedTypeNames :: Text -> [Text] -> [Text]
 listedTypeNames prefix = sort . map (Text.takeWhile (/= '`')) . mapMaybe (Text.stripPrefix prefix)
 
--- | A file's lines without trailing carriage returns, which a Windows checkout adds.
+-- | A file's lines, with any trailing carriage return removed. A Windows checkout adds one to every line.
 textLines :: BS.ByteString -> [Text]
 textLines = map (Text.dropWhileEnd (== '\r')) . Text.lines . decodeUtf8
 
@@ -677,7 +678,7 @@ fossaDepsTypesSpec = describe "fossa-deps types" $ do
   docsBS <- runIO $ BS.readFile "docs/features/manual-dependencies.md"
   templateBS <- runIO $ BS.readFile "src/App/Fossa/Init/fossa-deps.yml"
 
-  it "each schema type enum matches the parser" $
+  it "each type enum in the schema lists the types the parser accepts" $
     case Json.eitherDecodeStrict' schemaBS of
       Left err -> expectationFailure err
       Right schema -> do
@@ -700,6 +701,6 @@ fossaDepsTypesSpec = describe "fossa-deps types" $ do
   it "the fossa init template lists the types the parser accepts" $
     listedTypeNames "# #   - `" (textLines templateBS) `shouldBe` acceptedTypeTexts
 
-  it "depTypeToText renders each type as its fossa-deps text" $ do
+  it "depTypeToText returns the text the parser accepts for each type" $ do
     map (\(_, depType) -> depTypeToText depType) fossaDepsTypes `shouldBe` map fst fossaDepsTypes
     nub acceptedTypeTexts `shouldBe` acceptedTypeTexts
