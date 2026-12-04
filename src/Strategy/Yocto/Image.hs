@@ -88,7 +88,7 @@ parsePkgdata installed contents = do
       , packageDependencies = foldMap dependencyNames (field "RDEPENDS") <> foldMap dependencyNames (field "RRECOMMENDS")
       }
   where
-    fields = Map.fromList . mapMaybe splitField $ Text.lines contents
+    fields = Map.fromList . mapMaybe (splitField . Text.stripEnd) $ Text.lines contents
     splitField line = case Text.breakOn ": " line of
       (name, rest) -> (name,) <$> Text.stripPrefix ": " rest
     field name = Map.lookup name fields <|> fmap snd (perPackage name)

@@ -32,6 +32,7 @@ import Data.Text qualified as Text
 import Effect.ReadFS (ReadFS, listDir', readContentsText, resolveDir)
 import Path (Abs, Dir, File, Path, dirname, filename, relfile, (</>))
 import Strategy.Yocto.BitbakeConf (Assignment, parseAssignments, valuesOf)
+import System.FilePath (dropTrailingPathSeparator)
 import System.FilePattern qualified as FilePattern
 import Text.Read (readMaybe)
 
@@ -60,7 +61,7 @@ readRecipeLayers buildDir = context "Reading the build's layers" $ do
   bblayers <- parseAssignments <$> readContentsText (buildDir </> [relfile|conf/bblayers.conf|])
   -- Layers are usually listed by absolute path, sometimes relative to the
   -- build directory through ${TOPDIR}.
-  let topDir = Text.dropWhileEnd (== '/') (toText buildDir)
+  let topDir = toText (dropTrailingPathSeparator (toString buildDir))
       layerPaths = concatMap (Text.words . Text.replace "${TOPDIR}" topDir) (valuesOf "BBLAYERS" bblayers)
   layers <- catMaybes <$> traverse (recover . readLayer buildDir) layerPaths
   pure . RecipeLayers . Map.fromListWith (<>) $ map (second pure) (concat layers)
@@ -124,7 +125,7 @@ expandPattern dir components = case components of
     concat <$> traverse (`expandPattern` rest) (filter (matchesName dirPattern . dirText) dirs)
   where
     listing = fromRight ([], []) <$> listDir' dir
-    dirText = Text.dropWhileEnd (== '/') . toText . dirname
+    dirText = toText . dropTrailingPathSeparator . toString . dirname
 
 matchesName :: Text -> Text -> Bool
 matchesName pat name = toString pat FilePattern.?== toString name

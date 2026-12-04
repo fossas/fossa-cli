@@ -63,6 +63,7 @@ import Strategy.Yocto.Image (
   testDataFileName,
  )
 import Strategy.Yocto.Layers (RecipeLayers, chooseCollection, readRecipeLayers)
+import System.FilePath (dropTrailingPathSeparator)
 import Types (
   BuildTarget (BuildTarget),
   DependencyResults (..),
@@ -116,7 +117,7 @@ discoverVisitor dir subdirs _ =
 findImages :: Has ReadFS sig m => [Path Abs Dir] -> m [YoctoImage]
 findImages subdirs = concat <$> traverse imagesIn (filter isTmpDir subdirs)
   where
-    isTmpDir dir = case Text.dropWhileEnd (== '/') (toText (dirname dir)) of
+    isTmpDir dir = case toText (dropTrailingPathSeparator (toString (dirname dir))) of
       "tmp" -> True
       name -> "tmp-" `Text.isPrefixOf` name
     imagesIn tmpDir = do
