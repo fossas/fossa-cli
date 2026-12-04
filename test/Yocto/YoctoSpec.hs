@@ -16,7 +16,7 @@ import DepTypes (
   VerConstraint (CEq),
  )
 import Discovery.Walk (walkWithFilters')
-import GraphUtil (expectDeps', expectDirect')
+import GraphUtil (expectDeps', expectDirect', expectEdges')
 import Path (reldir)
 import Path.IO (makeAbsolute)
 import Strategy.Yocto (discoverVisitor, getDeps)
@@ -115,19 +115,18 @@ layersSpec = describe "layers" $ do
 
 strategySpec :: Spec
 strategySpec = describe "strategy" $
-  it' "reports each installed recipe once, in the layer that provides it" $ do
+  it' "reports each installed recipe once, in the layer that provides it, linked by its packages' dependencies" $ do
     root <- makeAbsolute [reldir|test/Yocto/testdata|]
     projects <- walkWithFilters' discoverVisitor root
-    let expected =
-          [ recipe "busybox#custom" "wrynose#1.37.0"
-          , recipe "jansson#openembedded-layer" "wrynose#2.14"
-          , recipe "linux-yocto#core" "wrynose#6.18.59+git0+cf1eb35154_0aa9c16e54"
-          , recipe "mdns#openembedded-layer" "wrynose#2765.20.4"
-          , recipe "zlib#core" "wrynose#1.3.2"
-          ]
+    let busybox = recipe "busybox#custom" "wrynose#1.37.0"
+        jansson = recipe "jansson#openembedded-layer" "wrynose#2.14"
+        linux = recipe "linux-yocto#core" "wrynose#6.18.59+git0+cf1eb35154_0aa9c16e54"
+        mdns = recipe "mdns#openembedded-layer" "wrynose#2765.20.4"
+        zlib = recipe "zlib#core" "wrynose#1.3.2"
     case projects of
       [project] -> do
         graph <- dependencyGraph <$> getDeps ProjectWithoutTargets project
-        expectDeps' expected graph
-        expectDirect' expected graph
+        expectDeps' [busybox, jansson, linux, mdns, zlib] graph
+        expectDirect' [busybox, linux, mdns] graph
+        expectEdges' [(busybox, jansson), (mdns, jansson), (jansson, zlib)] graph
       _ -> expectationFailure' $ "expected one project, found " <> show (length projects)

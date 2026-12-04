@@ -4,4 +4,5 @@ PR: r0
 PKGV: 1.37.0
 PKGR: r0
 LICENSE: GPL-2.0-only & bzip2-1.0.4
+RDEPENDS:busybox: busybox-syslog jansson (>= 2.14)
 PKG:busybox: busybox
