@@ -215,8 +215,12 @@ buildGraph goModDir rawPackages = do
 
     -- Graph childPkg and its children with parentPkg as its parent, returning the Dependency for child if it was graphed.
     makeGraph :: (Has Diagnostics sig m) => DepEnvironment -> GoPackage -> GoLabeledGrapher m (Maybe GoPackage)
-    makeGraph currentEnv pkg@GoPackage{packageDeps} = do
-      GoModule{indirect, isMainModule} <- getModuleInfo pkg
+    makeGraph currentEnv pkg@GoPackage{packageDeps, moduleInfo} = do
+      GoModule{isMainModule} <- getModuleInfo pkg
+      -- `go list` marks a module indirect on the module's own entry; its
+      -- `Replace` object only names the replacement's path and version, so a
+      -- replaced module keeps its own flag instead of the replacement's.
+      let isIndirect = maybe False indirect moduleInfo
 
       -- This is a depth-first post-order traversal of an acyclic graph.
       -- So if a vertex exists, its children also exist so skip graphing them a second time.
@@ -225,7 +229,7 @@ buildGraph goModDir rawPackages = do
         traverse_ (lookupPackage >=> makeGraph currentEnv >=> maybeEdge pkg) packageDeps
 
       when isMainModule $ direct pkg
-      if indirect then deep pkg else direct pkg
+      if isIndirect then deep pkg else direct pkg
       label pkg currentEnv
       pure . Just $ pkg
 
