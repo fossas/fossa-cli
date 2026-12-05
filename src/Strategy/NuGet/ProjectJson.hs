@@ -19,7 +19,7 @@ import Data.Aeson.Types (
   FromJSON (parseJSON),
   Parser,
   ToJSON,
-  Value,
+  Value (Object),
   withObject,
   withText,
   (.!=),
@@ -82,9 +82,17 @@ isNuGetManifest file = do
 
 -- | The legacy NuGet @project.json@ schema has no required key, but a manifest
 -- always declares its packages under a top-level "dependencies" section, a
--- per-framework one inside "frameworks", or both.
+-- per-framework one inside "frameworks", or both. Both sections are objects
+-- keyed by package or framework name; another tool's @project.json@ may use
+-- the same key names for lists (e.g. @"dependencies": ["shared-ui"]@), which
+-- the NuGet parser rejects, so a list under either key does not count.
 looksLikeNuGetManifest :: Map Text Value -> Bool
-looksLikeNuGetManifest obj = Map.member "dependencies" obj || Map.member "frameworks" obj
+looksLikeNuGetManifest obj = any isObjectAt ["dependencies", "frameworks"]
+  where
+    isObjectAt :: Text -> Bool
+    isObjectAt key = case Map.lookup key obj of
+      Just (Object _) -> True
+      _ -> False
 
 newtype ProjectJsonProject = ProjectJsonProject
   { projectJsonFile :: Path Abs File
