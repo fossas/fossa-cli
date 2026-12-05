@@ -1,5 +1,9 @@
 # FOSSA CLI Changelog
 
+## Unreleased
+
+- Go: a module that a `replace` directive points at is no longer reported as a direct dependency when the project only needs it indirectly.
+
 ## 3.24.0
 
 - Buildroot: Added native analysis support for Buildroot projects ([#1878](https://github.com/fossas/fossa-cli/pull/1878))
