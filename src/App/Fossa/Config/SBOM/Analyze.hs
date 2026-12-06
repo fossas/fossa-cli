@@ -4,6 +4,7 @@ module App.Fossa.Config.SBOM.Analyze (
   NoUpload (..),
   JsonOutput (..),
   SBOMAnalyzeConfig (..),
+  BinscanSettings (..),
   SBOMAnalyzeOptions (..),
   SBOMScanDestination (..),
   cliParser,
@@ -30,7 +31,7 @@ import App.Types (
  )
 import Control.Applicative (optional)
 import Control.Effect.Diagnostics (Diagnostics, Has)
-import Control.Effect.Lift (Lift)
+import Control.Effect.Lift (Lift, sendIO)
 import Data.Aeson (ToJSON, defaultOptions, genericToEncoding)
 import Data.Aeson.Types (ToJSON (toEncoding))
 import Data.Flag (Flag, flagOpt, fromFlag)
@@ -39,7 +40,9 @@ import Effect.Logger (Severity (SevDebug, SevInfo))
 import Effect.ReadFS (ReadFS, getCurrentDir)
 import Fossa.API.Types (ApiOpts)
 import GHC.Generics (Generic)
-import Options.Applicative (CommandFields, Mod, Parser, command, info, long, short)
+import System.Environment (lookupEnv)
+import Data.Maybe (fromMaybe)
+import Options.Applicative (CommandFields, Mod, Parser, auto, command, info, long, option, short)
 import Options.Applicative.Builder (progDescDoc, strOption)
 import Style (applyFossaStyle, formatStringToDoc, stringToHelpDoc)
 
@@ -63,11 +66,26 @@ data SBOMAnalyzeConfig = SBOMAnalyzeConfig
   , sbomRevision :: ProjectRevision
   , debugDir :: Maybe FilePath
   , severity :: Severity
+  , sbomBinscan :: Maybe BinscanSettings
   }
   deriving (Eq, Ord, Show, Generic)
 
 instance ToJSON SBOMAnalyzeConfig where
   toEncoding = genericToEncoding defaultOptions
+
+-- | Experimental (hack week): the argument is a binary, not an SBOM. binscan builds the SBOM locally, inside
+-- hard time and memory limits, so the binary itself never leaves the machine.
+data BinscanSettings = BinscanSettings
+  { binscanCli :: FilePath
+  , binscanMaxSeconds :: Int
+  , binscanMaxRssMb :: Int
+  }
+  deriving (Eq, Ord, Show, Generic)
+
+instance ToJSON BinscanSettings where
+  toEncoding = genericToEncoding defaultOptions
+
+data ExperimentalBinscan = ExperimentalBinscan deriving (Generic)
 
 data SBOMAnalyzeOptions = SBOMAnalyzeOptions
   { analyzeCommons :: App.Fossa.Config.Common.CommonOpts
@@ -75,6 +93,9 @@ data SBOMAnalyzeOptions = SBOMAnalyzeOptions
   , forceRescan :: Flag ForceRescan
   , jsonOutput :: Flag JsonOutput
   , sbomFile :: SBOMFile
+  , experimentalBinscan :: Flag ExperimentalBinscan
+  , binscanSeconds :: Maybe Int
+  , binscanRssMb :: Maybe Int
   }
 
 instance GetSeverity SBOMAnalyzeOptions where
@@ -98,6 +119,9 @@ cliParser =
     <*> flagOpt ForceRescan (applyFossaStyle <> long "force-rescan" <> stringToHelpDoc "Force sbom file to be rescanned even if the revision has been previously analyzed by FOSSA.")
     <*> flagOpt JsonOutput (applyFossaStyle <> long "json" <> stringToHelpDoc "Output project metadata as JSON to the console. This is useful for communicating with the FOSSA API.")
     <*> sbomFileArg
+    <*> flagOpt ExperimentalBinscan (applyFossaStyle <> long "experimental-binscan" <> stringToHelpDoc "Treat the argument as a binary: build its SBOM locally with binscan (BINSCAN_CLI, default binscan-cli on PATH) inside hard limits, then upload that SBOM")
+    <*> optional (option auto (applyFossaStyle <> long "binscan-max-seconds" <> stringToHelpDoc "binscan's wall-clock limit (default 300)"))
+    <*> optional (option auto (applyFossaStyle <> long "binscan-max-rss-mb" <> stringToHelpDoc "binscan's memory limit in MB (default 1536)"))
 
 mergeOpts ::
   ( Has Diagnostics sig m
@@ -124,6 +148,11 @@ mergeOpts maybeDebugDir cfgfile envvars cliOpts@SBOMAnalyzeOptions{..} = do
       forceRescans = if fromFlag ForceRescan forceRescan then DependencyRebuildInvalidateCache else DependencyRebuildReuseCache
   apiOpts <- App.Fossa.Config.Common.collectApiOpts cfgfile envvars analyzeCommons
   revision <- getProjectRevision fileLoc revOverride WriteOnly
+  cli <- sendIO $ lookupEnv "BINSCAN_CLI"
+  let binscan =
+        if fromFlag ExperimentalBinscan experimentalBinscan
+          then Just $ BinscanSettings (fromMaybe "binscan-cli" cli) (fromMaybe 300 binscanSeconds) (fromMaybe 1536 binscanRssMb)
+          else Nothing
   pure $
     SBOMAnalyzeConfig
       { sbomBaseDir = (BaseDir baseDir)
@@ -135,4 +164,5 @@ mergeOpts maybeDebugDir cfgfile envvars cliOpts@SBOMAnalyzeOptions{..} = do
       , sbomOutputJson = jsonOutput
       , sbomRevision = revision
       , debugDir = maybeDebugDir
+      , sbomBinscan = binscan
       }
