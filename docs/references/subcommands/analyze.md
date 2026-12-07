@@ -260,7 +260,10 @@ behavior and security applies to it unchanged.
 
 The two flags are independent. With both set, one `fossa analyze` runs both
 analyzers, one after the other, and uploads each result separately against the
-same revision; a failed run of one does not stop the other.
+same revision. A failed run of one does not stop the other, and a failed upload
+of one does not stop the other's upload; the command still fails afterwards.
+A result that belongs to the other analyzer (for example from an embedded ficus
+too old to choose the analyzer) fails that analyzer's run and is not uploaded.
 
 `--x-crypto-workflow` cannot be combined with `--static-only-analysis`.
 

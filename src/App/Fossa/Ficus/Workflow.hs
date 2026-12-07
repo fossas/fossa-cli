@@ -17,6 +17,7 @@ import App.Fossa.Ficus.Types (
   WorkflowRunArtifact (..),
   downloadedWorkflowExecutable,
   findingToWorkflowEvent,
+  resultMatchesProgram,
   workflowProgramName,
   workflowResultJson,
  )
@@ -117,6 +118,11 @@ runWorkflowWith program cmd target maybeDebugDir findings =
       (ExitSuccess, result : _) -> do
         debugMetadata (workflowResultJson program) result
         logDebug $ "Workflow result (" <> pretty (workflowProgramName program) <> "): " <> pretty (decodeUtf8 (Aeson.encode result) :: Text)
+        unless (resultMatchesProgram program result) $
+          fatalText $
+            "The workflow analyzer returned another analyzer's result for "
+              <> workflowProgramName program
+              <> ", so it is not uploaded. The embedded ficus may predate choosing the analyzer by program."
         logInfo $ "Workflow analysis complete (" <> pretty (workflowProgramName program) <> ")"
         pure result
       _ -> failWorkflow program exitCode events stdErrLines

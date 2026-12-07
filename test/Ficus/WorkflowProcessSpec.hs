@@ -93,6 +93,18 @@ workflowResultPayload =
 expectedResult :: Aeson.Value
 expectedResult = Aeson.object ["schemaVersion" Aeson..= (1 :: Int)]
 
+-- | A crypto analyzer result: its body is under the top-level @cryptoAnalysis@ key.
+expectedCryptoResult :: Aeson.Value
+expectedCryptoResult = Aeson.object ["cryptoAnalysis" Aeson..= Aeson.object ["schemaVersion" Aeson..= (1 :: Int)]]
+
+cryptoResultPayload :: Text
+cryptoResultPayload =
+  decodeUtf8 . Aeson.encode $
+    Aeson.object
+      [ "type" Aeson..= ("workflow-result" :: Text)
+      , "result" Aeson..= expectedCryptoResult
+      ]
+
 happyPayloads :: [Text]
 happyPayloads = [stepCompletedPayload, workflowResultPayload]
 
@@ -215,17 +227,28 @@ workflowSpec = describe "analyzeWithWorkflow" $ do
   -- Both analyzers can run in one 'fossa analyze', so each result lands under
   -- its own debug key and neither overwrites the other.
   itWithTempDir' "records the crypto result under its own debug key" $ \tmpDir -> do
-    cmd <- writeFakeFicus tmpDir [workflowStartedPayload, stepCompletedPayload, workflowResultPayload] 0
+    cmd <- writeFakeFicus tmpDir [workflowStartedPayload, stepCompletedPayload, cryptoResultPayload] 0
     (scope, result) <- runDebug $ runWorkflowWith CryptoAnalyzer cmd tmpDir Nothing Nothing
-    result `shouldBe'` expectedResult
-    Map.lookup (workflowResultJson CryptoAnalyzer) (scopeMetadata scope) `shouldBe'` Just expectedResult
+    result `shouldBe'` expectedCryptoResult
+    Map.lookup (workflowResultJson CryptoAnalyzer) (scopeMetadata scope) `shouldBe'` Just expectedCryptoResult
     Map.lookup (workflowResultJson DependencyUsageAnalyzer) (scopeMetadata scope) `shouldBe'` Nothing
 
-  itWithTempDir' "writes the crypto run's debug logs under their own basename" $ \tmpDir -> do
+  -- An embedded ficus older than program selection runs the dependency-usage
+  -- analyzer whatever it is asked; that result must not go up as the crypto row,
+  -- nor a crypto result as the dependency-usage row.
+  itWithTempDir' "fails when the crypto run returns a dependency-usage result" $ \tmpDir -> do
     cmd <- writeFakeFicus tmpDir [workflowStartedPayload, workflowResultPayload] 0
+    expectFatal' $ runWorkflowWith CryptoAnalyzer cmd tmpDir Nothing Nothing
+
+  itWithTempDir' "fails when the dependency-usage run returns a crypto result" $ \tmpDir -> do
+    cmd <- writeFakeFicus tmpDir [workflowStartedPayload, cryptoResultPayload] 0
+    expectFatal' $ runWorkflowWith DependencyUsageAnalyzer cmd tmpDir Nothing Nothing
+
+  itWithTempDir' "writes the crypto run's debug logs under their own basename" $ \tmpDir -> do
+    cmd <- writeFakeFicus tmpDir [workflowStartedPayload, cryptoResultPayload] 0
     _ <- runDebug $ runWorkflowWith CryptoAnalyzer cmd tmpDir (Just $ toFilePath tmpDir) Nothing
     stdoutLog <- sendIO . readFile . toFilePath $ tmpDir </> mustParse parseRelFile "fossa.ficus-crypto-workflow-stdout.log"
-    toText stdoutLog `shouldSatisfy'` Text.isInfixOf (observationEnvelope workflowResultPayload)
+    toText stdoutLog `shouldSatisfy'` Text.isInfixOf (observationEnvelope cryptoResultPayload)
 
   -- The child's working directory is the scratch dir 'runWorkflowWith' creates,
   -- not @tmpDir@ where the script lives, so this guard fails (exit 7) unless

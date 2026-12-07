@@ -32,10 +32,12 @@ module App.Fossa.Ficus.Types (
   findingToWorkflowEvent,
   workflowProgramName,
   workflowResultJson,
+  resultMatchesProgram,
 ) where
 
 import App.Types (ProjectRevision)
 import Data.Aeson (FromJSON (parseJSON), ToJSON (toJSON), Value (Object), decodeStrictText, object, withObject, withText, (.=))
+import Data.Aeson.KeyMap qualified as KeyMap
 import Data.Aeson.Types (Parser, (.:), (.:?))
 import Data.String.Conversion (toString)
 import Data.Text (Text)
@@ -339,6 +341,21 @@ workflowProgramName :: WorkflowProgram -> Text
 workflowProgramName = \case
   DependencyUsageAnalyzer -> "fossa-dependency-usage-analyzer"
   CryptoAnalyzer -> "fossa-crypto-analyzer"
+
+-- | Whether a workflow result belongs to @program@, by the same rule the
+-- analysis service reads rows by: a crypto result carries a top-level
+-- @cryptoAnalysis@ key and any other result does not. An embedded ficus older
+-- than program selection runs the dependency-usage analyzer whatever it is
+-- asked; uploaded as the crypto row, that result would become the newest
+-- dependency-usage row and hide the real one.
+resultMatchesProgram :: WorkflowProgram -> Value -> Bool
+resultMatchesProgram program result = case program of
+  CryptoAnalyzer -> hasCryptoBody
+  DependencyUsageAnalyzer -> not hasCryptoBody
+  where
+    hasCryptoBody = case result of
+      Object body -> KeyMap.member "cryptoAnalysis" body
+      _ -> False
 
 -- | The executable section ficus expects in a run artifact for @program@.
 --

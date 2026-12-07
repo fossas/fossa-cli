@@ -25,9 +25,11 @@ import Control.Effect.Debug (Debug)
 import Control.Effect.Diagnostics (
   Diagnostics,
   context,
+  errorBoundary,
   fatalText,
   fromMaybeText,
   recover,
+  rethrow,
   warn,
  )
 import Control.Effect.FossaApiClient (
@@ -154,7 +156,7 @@ uploadSuccessfulAnalysis (BaseDir basedir) metadata jsonOutput revision scanUnit
     -- Warn on contributor errors, never fail
     void . recover $ tryUploadContributors basedir (uploadLocator uploadResult)
 
-    traverse_ (uploadWorkflowResult locator) workflowResults
+    workflowOutcomes <- traverse (errorBoundary . uploadWorkflowResult locator) workflowResults
 
     when (fromFlag JsonOutput jsonOutput) $ do
       summary <-
@@ -162,10 +164,16 @@ uploadSuccessfulAnalysis (BaseDir basedir) metadata jsonOutput revision scanUnit
           buildProjectSummary revision (uploadLocator uploadResult) buildUrl
       logStdout . decodeUtf8 $ Aeson.encode summary
 
+    -- Every result is attempted, and the JSON summary printed, before the
+    -- first failed upload fails the run: one analyzer's failed upload does not
+    -- cost the other's row.
+    traverse_ rethrow workflowOutcomes
+
     pure locator
 
 -- | The user asked for this result by naming an analyzer, so an upload that
--- does not land fails the run rather than passing quietly. By this point the
+-- does not land fails the run rather than passing quietly (after the other
+-- results are attempted; see 'uploadSuccessfulAnalysis'). By this point the
 -- dependency upload has already succeeded and its report link is printed, so
 -- the failure costs nothing that was already sent.
 --

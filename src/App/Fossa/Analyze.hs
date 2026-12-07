@@ -650,10 +650,13 @@ analyze cfg = Diag.context "fossa-analyze" $ do
   -- The findings document is the dependency-usage analyzer's input; the crypto
   -- analyzer reads the repository alone.
   cryptoWorkflowData <- runWorkflow (Config.xCryptoWorkflow cfg) "x-crypto-workflow" FicusTypes.CryptoAnalyzer Nothing
+  -- The crypto row goes first: an analysis service older than kind-aware
+  -- reads answers the default read with the newest row, which must stay the
+  -- dependency-usage row.
   let workflowUploads =
         catMaybes
-          [ unWorkflowUploadPayload <$> (fmap WorkflowUploadPayload workflowData <> fmap projectFindingsPayload projectFindings)
-          , cryptoWorkflowData
+          [ cryptoWorkflowData
+          , unWorkflowUploadPayload <$> (fmap WorkflowUploadPayload workflowData <> fmap projectFindingsPayload projectFindings)
           ]
 
   -- Collect labels from fork aliases to merge into source units

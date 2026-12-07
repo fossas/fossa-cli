@@ -390,6 +390,26 @@ workflowUploadSpec =
               mempty
               Nothing
               [workflowData]
+      -- One analyzer's failed upload must not cost the other's row: every
+      -- result is attempted before the run fails.
+      it' "attempts every workflow result before failing on the first that did not land"
+        . withGit mockGit
+        $ do
+          expectGetSuccess
+          expectAnalysisUploadSuccess
+          expectContributorUploadSuccess
+          UploadAnalysisWorkflow expectedLocator cryptoWorkflowData `fails` "analysis service unavailable"
+          expectWorkflowUploadSuccess
+          expectFatal' $
+            uploadSuccessfulAnalysis
+              baseDir
+              Fixtures.projectMetadata
+              (toFlag (JsonOutput) False)
+              Fixtures.projectRevision
+              (SourceUnitOnly Fixtures.sourceUnits)
+              mempty
+              Nothing
+              [cryptoWorkflowData, workflowData]
 
 mergeSourceAndLicenseUnitsSpec :: Spec
 mergeSourceAndLicenseUnitsSpec =
