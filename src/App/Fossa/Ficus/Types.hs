@@ -27,8 +27,10 @@ module App.Fossa.Ficus.Types (
   WorkflowExecutable (..),
   WorkflowRunArtifact (..),
   WorkflowEvent (..),
+  WorkflowProgram (..),
   downloadedWorkflowExecutable,
   findingToWorkflowEvent,
+  workflowProgramName,
   workflowResultJson,
 ) where
 
@@ -320,16 +322,32 @@ instance ToJSON WorkflowRunArtifact where
       , "workingDirectory" .= toFilePath workflowArtifactWorkingDirectory
       ]
 
--- | The executable section ficus expects in a run artifact.
+-- | The analyzers @ficus x-workflow@ downloads and runs. Each is its own
+-- executable in the analyzer release; ficus picks the release asset by the
+-- 'workflowProgramName' in the run artifact and refuses any other name.
+data WorkflowProgram
+  = -- | Dependency linking, distribution and provenance (@--x-workflow@).
+    DependencyUsageAnalyzer
+  | -- | The cryptography the project uses (@--x-crypto-workflow@).
+    CryptoAnalyzer
+  deriving (Eq, Ord, Show, Enum, Bounded)
+
+-- | The executable name ficus selects the release asset by. A contract with
+-- ficus (@WorkflowProgram@ in @ficus/src/workflow/release.rs@) and with the
+-- analyzer release that names its assets after it.
+workflowProgramName :: WorkflowProgram -> Text
+workflowProgramName = \case
+  DependencyUsageAnalyzer -> "fossa-dependency-usage-analyzer"
+  CryptoAnalyzer -> "fossa-crypto-analyzer"
+
+-- | The executable section ficus expects in a run artifact for @program@.
 --
--- ficus downloads the workflow executable itself and ignores what this names,
--- but the artifact schema still requires a non-empty @program@, so name the
--- executable that actually runs rather than inventing a placeholder. @args@
--- stays empty: ficus places them before the target on the downloaded
--- program's command line, where anything this side invented would be a stray
--- argument.
-downloadedWorkflowExecutable :: WorkflowExecutable
-downloadedWorkflowExecutable = WorkflowExecutable "fossa-dependency-usage-analyzer" []
+-- ficus downloads the workflow executable itself: @program@ names which of the
+-- release's executables to download, never a path. @args@ stays empty: ficus
+-- places them before the target on the downloaded program's command line,
+-- where anything this side invented would be a stray argument.
+downloadedWorkflowExecutable :: WorkflowProgram -> WorkflowExecutable
+downloadedWorkflowExecutable program = WorkflowExecutable (workflowProgramName program) []
 
 -- | What ficus reports about a workflow run, carried as a JSON string in the
 -- observation payload of a @workflow@-strategy finding.
@@ -372,6 +390,9 @@ findingToWorkflowEvent (FicusFinding (FicusMessageData strategy payload))
   | Text.toLower strategy == "workflow" = Just $ maybe (Left payload) Right (decodeStrictText payload)
 findingToWorkflowEvent _ = Nothing
 
--- | Debug-bundle key the workflow result is recorded under.
-workflowResultJson :: Text
-workflowResultJson = "workflow.result.json"
+-- | Debug-bundle key a workflow's result is recorded under. The
+-- dependency-usage key predates the crypto analyzer and is kept as it was.
+workflowResultJson :: WorkflowProgram -> Text
+workflowResultJson = \case
+  DependencyUsageAnalyzer -> "workflow.result.json"
+  CryptoAnalyzer -> "workflow.crypto.result.json"

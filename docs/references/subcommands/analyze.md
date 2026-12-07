@@ -246,6 +246,30 @@ build.
 [experimental options overview](../experimental/README.md) for what that means
 for support and stability.
 
+### Cryptography Detection
+
+`--x-crypto-workflow` runs the cryptography analyzer over the project: the
+algorithms, parameters, protocol configuration, certificates and keys the
+project uses. It works the same way as `--x-workflow` above, through the same
+release repository, and everything that section says about uploads, failure
+behavior and security applies to it unchanged.
+
+| Name                  | Description                                                                 |
+|-----------------------|-----------------------------------------------------------------------------|
+| `--x-crypto-workflow` | Experimental. Run the cryptography analyzer over the project.               |
+
+The two flags are independent. With both set, one `fossa analyze` runs both
+analyzers, one after the other, and uploads each result separately against the
+same revision; a failed run of one does not stop the other.
+
+`--x-crypto-workflow` cannot be combined with `--static-only-analysis`.
+
+To see the result, run with `--debug` and read `bundleCryptoWorkflowResult`
+out of `fossa.debug.json` in the resulting `fossa.debug.zip`. The raw analyzer
+output is preserved alongside it in `fossa.ficus-crypto-workflow-stdout.log`.
+
+`--x-crypto-workflow` is an experimental option, like `--x-workflow`.
+
 ### Experimental Options
 
 _Important: For support and other general information, refer to the [experimental options overview](../experimental/README.md) before using experimental options._

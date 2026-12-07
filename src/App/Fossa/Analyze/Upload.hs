@@ -110,9 +110,10 @@ uploadSuccessfulAnalysis ::
   ScanUnits ->
   [SourceUnitReachability] ->
   Maybe FicusAnalysisResults ->
-  Maybe Aeson.Value ->
+  -- | Workflow results to upload, one analysis-workflow row each, in order.
+  [Aeson.Value] ->
   m Locator
-uploadSuccessfulAnalysis (BaseDir basedir) metadata jsonOutput revision scanUnits reachabilityUnits ficusResults workflowData =
+uploadSuccessfulAnalysis (BaseDir basedir) metadata jsonOutput revision scanUnits reachabilityUnits ficusResults workflowResults =
   context "Uploading analysis" $ do
     dieOnMonorepoUpload revision
     org <- getOrganization
@@ -153,7 +154,7 @@ uploadSuccessfulAnalysis (BaseDir basedir) metadata jsonOutput revision scanUnit
     -- Warn on contributor errors, never fail
     void . recover $ tryUploadContributors basedir (uploadLocator uploadResult)
 
-    uploadWorkflowResult locator workflowData
+    traverse_ (uploadWorkflowResult locator) workflowResults
 
     when (fromFlag JsonOutput jsonOutput) $ do
       summary <-
@@ -167,15 +168,19 @@ uploadSuccessfulAnalysis (BaseDir basedir) metadata jsonOutput revision scanUnit
 -- does not land fails the run rather than passing quietly. By this point the
 -- dependency upload has already succeeded and its report link is printed, so
 -- the failure costs nothing that was already sent.
+--
+-- Each result is its own row: the analysis service tells the analyzers' rows
+-- apart by the result's top-level body key (@repoAnalysis@, @cryptoAnalysis@),
+-- so nothing here labels them.
 uploadWorkflowResult ::
   ( Has Diagnostics sig m
   , Has FossaApiClient sig m
   , Has Logger sig m
   ) =>
   Locator ->
-  Maybe Aeson.Value ->
+  Aeson.Value ->
   m ()
-uploadWorkflowResult locator = traverse_ $ \workflowData ->
+uploadWorkflowResult locator workflowData =
   context "Uploading workflow result" $ do
     AnalysisWorkflowId workflowId <- uploadAnalysisWorkflow locator workflowData
     logInfo $ "Uploaded workflow result for " <> pretty (renderLocator locator) <> " (id " <> pretty workflowId <> ")"

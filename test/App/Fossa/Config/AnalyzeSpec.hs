@@ -3,7 +3,7 @@
 module App.Fossa.Config.AnalyzeSpec (spec) where
 
 import App.Fossa.Config.Analyze (
-  AnalyzeConfig (filterSet, projectRevision, xWorkflow),
+  AnalyzeConfig (filterSet, projectRevision, xCryptoWorkflow, xWorkflow),
   cliParser,
   loadConfig,
   mergeOpts,
@@ -203,6 +203,29 @@ spec = do
       case failureText of
         Nothing -> expectationFailure' "expected --static-only-analysis with --x-workflow to be fatal"
         Just rendered -> Text.isInfixOf "--static-only-analysis" rendered `shouldBe'` True
+
+  describe "--x-crypto-workflow" $ do
+    it' "should default to False when the flag is absent" $ do
+      cliOpts <- parseArgString cliParser ""
+      crypto <- xCryptoWorkflow <$> mergeOpts Nothing Nothing envVars cliOpts
+      crypto `shouldBe'` False
+
+    it' "should enable the crypto workflow alone" $ do
+      cliOpts <- parseArgString cliParser "--x-crypto-workflow"
+      cfg <- mergeOpts Nothing Nothing envVars cliOpts
+      (xCryptoWorkflow cfg, xWorkflow cfg) `shouldBe'` (True, False)
+
+    it' "should enable both workflows when both flags are present" $ do
+      cliOpts <- parseArgString cliParser "--x-workflow --x-crypto-workflow"
+      cfg <- mergeOpts Nothing Nothing envVars cliOpts
+      (xWorkflow cfg, xCryptoWorkflow cfg) `shouldBe'` (True, True)
+
+    it' "should fail when combined with --static-only-analysis" $ do
+      cliOpts <- parseArgString cliParser "--static-only-analysis --x-crypto-workflow"
+      failureText <- renderedFailure $ mergeOpts Nothing Nothing envVars cliOpts
+      case failureText of
+        Nothing -> expectationFailure' "expected --static-only-analysis with --x-crypto-workflow to be fatal"
+        Just rendered -> Text.isInfixOf "--x-crypto-workflow" rendered `shouldBe'` True
 
   describe "git remote" $ do
     itWithTempDir' "should keep the checkout's origin remote when --project names the project" $ \dir -> do

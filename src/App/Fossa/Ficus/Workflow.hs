@@ -13,9 +13,11 @@ import App.Fossa.Ficus.Analyze (execFicusStreaming)
 import App.Fossa.Ficus.Types (
   FicusMessage (FicusMessageFinding),
   WorkflowEvent (..),
+  WorkflowProgram (..),
   WorkflowRunArtifact (..),
   downloadedWorkflowExecutable,
   findingToWorkflowEvent,
+  workflowProgramName,
   workflowResultJson,
  )
 import Control.Carrier.Diagnostics qualified as Diag
@@ -38,24 +40,26 @@ import Effect.Exec (AllowErr (Never), Command (..), ExitCode (ExitSuccess))
 import Effect.Logger (Logger, Severity (SevDebug, SevWarn), logDebug, logError, logInfo, logWarn, pretty)
 import Path (Abs, Dir, File, Path, Rel, mkRelFile, toFilePath, (</>))
 
--- | Download the workflow analyzer and run it over @target@ through
--- @ficus x-workflow@, streaming its observations. The result is recorded in
--- the debug bundle and returned for upload once the server has issued the
--- revision locator; nothing is sent from here. The rendered findings document,
--- when present, is written into the run's scratch dir for the child to read.
+-- | Have ficus download the @program@ analyzer and run it over @target@
+-- through @ficus x-workflow@, streaming its observations. The result is
+-- recorded in the debug bundle and returned for upload once the server has
+-- issued the revision locator; nothing is sent from here. The rendered findings
+-- document, when present, is written into the run's scratch dir for the child
+-- to read.
 analyzeWithWorkflow ::
   ( Has Debug sig m
   , Has Diagnostics sig m
   , Has (Lift IO) sig m
   , Has Logger sig m
   ) =>
+  WorkflowProgram ->
   Path Abs Dir ->
   Maybe FilePath ->
   Maybe Aeson.Value ->
   m Aeson.Value
-analyzeWithWorkflow target maybeDebugDir findings =
+analyzeWithWorkflow program target maybeDebugDir findings =
   withFicusBinary $ \bin ->
-    runWorkflowWith (workflowCommand . toText $ toPath bin) target maybeDebugDir findings
+    runWorkflowWith program (workflowCommand . toText $ toPath bin) target maybeDebugDir findings
 
 -- | @--config -@ puts the run artifact on stdin, so it never lands on the
 -- process table.
@@ -85,16 +89,17 @@ runWorkflowWith ::
   , Has (Lift IO) sig m
   , Has Logger sig m
   ) =>
+  WorkflowProgram ->
   Command ->
   Path Abs Dir ->
   Maybe FilePath ->
   Maybe Aeson.Value ->
   m Aeson.Value
-runWorkflowWith cmd target maybeDebugDir findings =
+runWorkflowWith program cmd target maybeDebugDir findings =
   -- The child writes a step cache and a per-run temp directory relative to its
   -- working directory, so it must not be the repository under analysis.
   withSystemTempDir "fossa-workflow" $ \scratch -> do
-    let artifact = WorkflowRunArtifact downloadedWorkflowExecutable target scratch
+    let artifact = WorkflowRunArtifact (downloadedWorkflowExecutable program) target scratch
         artifactBytes = BL.toStrict $ Aeson.encode artifact
     logDebug $ "Workflow run artifact: " <> pretty (decodeUtf8 artifactBytes :: Text)
     writeOutcome <- Diag.errorBoundaryIO $ writeFindingsDoc scratch findings
@@ -103,18 +108,26 @@ runWorkflowWith cmd target maybeDebugDir findings =
       logWarn "Failed to write the findings document into the workflow scratch dir; the workflow will not see it"
 
     (collected, exitCode, stdErrLines) <-
-      execFicusStreaming scratch cmd (Just artifactBytes) maybeDebugDir "fossa.ficus-workflow" collectWorkflowEvent []
+      execFicusStreaming scratch cmd (Just artifactBytes) maybeDebugDir (debugLogBasename program) collectWorkflowEvent []
 
     let (undecodable, events) = partitionEithers collected
     traverse_ reportUndecodable undecodable
     traverse_ reportEvent events
     case (exitCode, mapMaybe workflowResult events) of
       (ExitSuccess, result : _) -> do
-        debugMetadata workflowResultJson result
-        logDebug $ "Workflow result: " <> pretty (decodeUtf8 (Aeson.encode result) :: Text)
-        logInfo "Workflow analysis complete"
+        debugMetadata (workflowResultJson program) result
+        logDebug $ "Workflow result (" <> pretty (workflowProgramName program) <> "): " <> pretty (decodeUtf8 (Aeson.encode result) :: Text)
+        logInfo $ "Workflow analysis complete (" <> pretty (workflowProgramName program) <> ")"
         pure result
-      _ -> failWorkflow exitCode events stdErrLines
+      _ -> failWorkflow program exitCode events stdErrLines
+
+-- | Debug-log basename for a program's ficus run. Distinct per program, so a
+-- run of both analyzers keeps both runs' logs. The dependency-usage name
+-- predates the crypto analyzer and is kept as it was.
+debugLogBasename :: WorkflowProgram -> Text
+debugLogBasename program = case program of
+  DependencyUsageAnalyzer -> "fossa.ficus-workflow"
+  CryptoAnalyzer -> "fossa.ficus-crypto-workflow"
 
 workflowResult :: WorkflowEvent -> Maybe Aeson.Value
 workflowResult (WorkflowResult value) = Just value
@@ -148,22 +161,27 @@ reportEvent = \case
 -- observation per run, so an observation usually supplies the reason, but the
 -- exit code is the signal a truncated stream cannot lose and is what decides.
 -- A clean exit with no result is a bug, not an empty answer: the user asked for
--- this run with @--x-workflow@, so it must not pass silently.
+-- this run with @--x-workflow@ or @--x-crypto-workflow@, so it must not pass
+-- silently.
 failWorkflow ::
   ( Has Diagnostics sig m
   , Has Logger sig m
   ) =>
+  WorkflowProgram ->
   ExitCode ->
   [WorkflowEvent] ->
   [Text] ->
   m a
-failWorkflow exitCode events stdErrLines = do
+failWorkflow program exitCode events stdErrLines = do
   logError . pretty $ Text.unlines (summary : stderrTail)
   fatalText summary
   where
     summary :: Text
     summary =
+      -- The leading phrase is what the docs tell users to search the log for.
       "The workflow analyzer did not produce a result ("
+        <> workflowProgramName program
+        <> ": "
         <> reason
         <> ")."
 

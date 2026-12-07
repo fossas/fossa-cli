@@ -71,6 +71,14 @@ expectWorkflowUploadSuccess :: Has MockApi sig m => m ()
 expectWorkflowUploadSuccess =
   UploadAnalysisWorkflow expectedLocator workflowData `returnsOnce` AnalysisWorkflowId "workflow-1"
 
+-- | A crypto analyzer result: its own body key, so it is its own row.
+cryptoWorkflowData :: Aeson.Value
+cryptoWorkflowData = Aeson.object ["cryptoAnalysis" .= Aeson.object ["schemaVersion" .= (1 :: Int)]]
+
+expectCryptoWorkflowUploadSuccess :: Has MockApi sig m => m ()
+expectCryptoWorkflowUploadSuccess =
+  UploadAnalysisWorkflow expectedLocator cryptoWorkflowData `returnsOnce` AnalysisWorkflowId "workflow-2"
+
 expectFirstPartyAnalysisUploadSuccess :: FileUpload -> Has MockApi sig m => m ()
 expectFirstPartyAnalysisUploadSuccess uploadKind = do
   UploadAnalysisWithFirstPartyLicenses Fixtures.projectRevision Fixtures.projectMetadata uploadKind Nothing `alwaysReturns` Fixtures.uploadResponse
@@ -152,7 +160,7 @@ uploadSuccessfulAnalysisSpec = do
               (SourceUnitOnly Fixtures.sourceUnits)
               mempty
               Nothing
-              Nothing
+              []
           locator `shouldBe'` expectedLocator
       -- Currently our StdOut logging just writes directly to StdOut, so this is
       -- just checking it doesn't fail.  In the future we should extract that so
@@ -172,7 +180,7 @@ uploadSuccessfulAnalysisSpec = do
               (SourceUnitOnly Fixtures.sourceUnits)
               mempty
               Nothing
-              Nothing
+              []
           locator `shouldBe'` expectedLocator
       it' "performs reachability upload, if organization supports reachability"
         . withGit mockGit
@@ -190,7 +198,7 @@ uploadSuccessfulAnalysisSpec = do
               (SourceUnitOnly Fixtures.sourceUnits)
               mempty
               Nothing
-              Nothing
+              []
           locator `shouldBe'` expectedLocator
 
       it' "aborts when uploading to a monorepo"
@@ -206,7 +214,7 @@ uploadSuccessfulAnalysisSpec = do
             (SourceUnitOnly Fixtures.sourceUnits)
             mempty
             Nothing
-            Nothing
+            []
       it' "continues if fetching the project fails"
         . withGit mockGit
         $ do
@@ -225,7 +233,7 @@ uploadSuccessfulAnalysisSpec = do
               (SourceUnitOnly Fixtures.sourceUnits)
               mempty
               Nothing
-              Nothing
+              []
           locator `shouldBe'` expectedLocator
       it' "continues if fetching contributors fails"
         . withGit (\_ -> fatalText "Mocked failure of fetching contributors from git")
@@ -241,7 +249,7 @@ uploadSuccessfulAnalysisSpec = do
               (SourceUnitOnly Fixtures.sourceUnits)
               mempty
               Nothing
-              Nothing
+              []
           locator `shouldBe'` expectedLocator
       it' "continues if uploading contributors fails"
         . withGit mockGit
@@ -258,7 +266,7 @@ uploadSuccessfulAnalysisSpec = do
               (SourceUnitOnly Fixtures.sourceUnits)
               mempty
               Nothing
-              Nothing
+              []
           locator `shouldBe'` expectedLocator
       it' "uploads to S3 and to /api/builds/custom_with_first_party_licenses if there are licenses"
         . withGit mockGit
@@ -277,7 +285,7 @@ uploadSuccessfulAnalysisSpec = do
               (SourceAndLicenseUnits Fixtures.sourceUnits Fixtures.firstLicenseSourceUnit)
               mempty
               Nothing
-              Nothing
+              []
           locator `shouldBe'` expectedLocator
 
       it' "uploads to S3 and to /api/builds/custom_with_first_party_licenses if there are licenses and no targets were found"
@@ -297,7 +305,7 @@ uploadSuccessfulAnalysisSpec = do
               (LicenseSourceUnitOnly Fixtures.firstLicenseSourceUnit)
               mempty
               Nothing
-              Nothing
+              []
           locator `shouldBe'` expectedLocator
 
       it' "uploads to S3 and to /api/builds/custom_with_first_party_licenses if there are licenses and full file uploads is set on the org"
@@ -319,7 +327,7 @@ uploadSuccessfulAnalysisSpec = do
               (SourceAndLicenseUnits Fixtures.sourceUnits Fixtures.firstLicenseSourceUnit)
               mempty
               Nothing
-              Nothing
+              []
           locator `shouldBe'` expectedLocator
 
 workflowUploadSpec :: Spec
@@ -344,7 +352,26 @@ workflowUploadSpec =
               (SourceUnitOnly Fixtures.sourceUnits)
               mempty
               Nothing
-              (Just workflowData)
+              [workflowData]
+          locator `shouldBe'` expectedLocator
+      it' "uploads each workflow result as its own row when both analyzers ran"
+        . withGit mockGit
+        $ do
+          expectGetSuccess
+          expectAnalysisUploadSuccess
+          expectContributorUploadSuccess
+          expectWorkflowUploadSuccess
+          expectCryptoWorkflowUploadSuccess
+          locator <-
+            uploadSuccessfulAnalysis
+              baseDir
+              Fixtures.projectMetadata
+              (toFlag (JsonOutput) False)
+              Fixtures.projectRevision
+              (SourceUnitOnly Fixtures.sourceUnits)
+              mempty
+              Nothing
+              [workflowData, cryptoWorkflowData]
           locator `shouldBe'` expectedLocator
       it' "fails the run when the workflow result does not land"
         . withGit mockGit
@@ -362,7 +389,7 @@ workflowUploadSpec =
               (SourceUnitOnly Fixtures.sourceUnits)
               mempty
               Nothing
-              (Just workflowData)
+              [workflowData]
 
 mergeSourceAndLicenseUnitsSpec :: Spec
 mergeSourceAndLicenseUnitsSpec =

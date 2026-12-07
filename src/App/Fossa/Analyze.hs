@@ -74,6 +74,7 @@ import App.Fossa.Config.Analyze qualified as Config
 import App.Fossa.Config.Common (DestinationMeta (..), destinationApiOpts, destinationMetadata)
 import App.Fossa.Ficus.Analyze (analyzeWithFicus)
 import App.Fossa.Ficus.Types (FicusAnalysisResults (vendoredDependencyScanResults), FicusStrategy (FicusStrategySnippetScan, FicusStrategyVendetta), FicusVendoredDependencyScanResults (FicusVendoredDependencyScanResults))
+import App.Fossa.Ficus.Types qualified as FicusTypes
 import App.Fossa.Ficus.Workflow qualified as Workflow
 import App.Fossa.FirstPartyScan (runFirstPartyScan)
 import App.Fossa.Lernie.Analyze (analyzeWithLernie)
@@ -629,20 +630,31 @@ analyze cfg = Diag.context "fossa-analyze" $ do
   -- Rendered here, not at the upload, because the run needs it as a local file.
   let projectFindings = if Config.xWorkflow cfg then Just (renderProjectFindings basedir forkAliasMap filteredProjects') else Nothing
 
-  -- A failed run is loud but does not hold the dependency upload hostage. The
-  -- result itself is uploaded from 'uploadSuccessfulAnalysis', because only the
-  -- locator the server issues there identifies the revision to the consumer.
-  workflowData <-
-    ( Diag.errorBoundaryIO . diagToDebug $
-        traverse
-          (\() -> timedPhase "x-workflow" $ Workflow.analyzeWithWorkflow basedir (Config.debugDir cfg) projectFindings)
-          (guard (Config.xWorkflow cfg) :: Maybe ())
-    )
-      >>= \r -> do
-        -- Flush logs from the x-workflow run, on the full Result so a failure
-        -- caught by errorBoundaryIO is still logged.
-        Diag.flushLogs SevError SevDebug r
-        pure (join $ resultToMaybe r)
+  -- A failed run is loud but does not hold the dependency upload hostage, nor
+  -- the other workflow's. Each result is uploaded from
+  -- 'uploadSuccessfulAnalysis', because only the locator the server issues
+  -- there identifies the revision to the consumer. With both flags set, the two
+  -- analyzers run one after the other, each through its own ficus run.
+  let runWorkflow enabled phase program findings =
+        ( Diag.errorBoundaryIO . diagToDebug $
+            traverse
+              (\() -> timedPhase phase $ Workflow.analyzeWithWorkflow program basedir (Config.debugDir cfg) findings)
+              (guard enabled :: Maybe ())
+        )
+          >>= \r -> do
+            -- Flush logs from the workflow run, on the full Result so a failure
+            -- caught by errorBoundaryIO is still logged.
+            Diag.flushLogs SevError SevDebug r
+            pure (join $ resultToMaybe r)
+  workflowData <- runWorkflow (Config.xWorkflow cfg) "x-workflow" FicusTypes.DependencyUsageAnalyzer projectFindings
+  -- The findings document is the dependency-usage analyzer's input; the crypto
+  -- analyzer reads the repository alone.
+  cryptoWorkflowData <- runWorkflow (Config.xCryptoWorkflow cfg) "x-crypto-workflow" FicusTypes.CryptoAnalyzer Nothing
+  let workflowUploads =
+        catMaybes
+          [ unWorkflowUploadPayload <$> (fmap WorkflowUploadPayload workflowData <> fmap projectFindingsPayload projectFindings)
+          , cryptoWorkflowData
+          ]
 
   -- Collect labels from fork aliases to merge into source units
   let forkAliasLabels = collectForkAliasLabels forkAliases
@@ -668,7 +680,7 @@ analyze cfg = Diag.context "fossa-analyze" $ do
           $ do
             when (clobbersProjectFindings projectFindings workflowData) $
               logDebug "ficus workflow payload already contains \"projectFindings\"; overwriting it with the analysis findings"
-            locator <- uploadSuccessfulAnalysis (BaseDir basedir) metadata jsonOutput revision scanUnits reachabilityUnits ficusResults (unWorkflowUploadPayload <$> (fmap WorkflowUploadPayload workflowData <> fmap projectFindingsPayload projectFindings))
+            locator <- uploadSuccessfulAnalysis (BaseDir basedir) metadata jsonOutput revision scanUnits reachabilityUnits ficusResults workflowUploads
             doAssertRevisionBinaries iatAssertion locator
   sendToDestination doUpload destination outputResult
 

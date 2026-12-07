@@ -13,6 +13,7 @@ import App.Fossa.Ficus.Analyze (execFicusStreaming)
 import App.Fossa.Ficus.Types (
   FicusMessage (FicusMessageFinding),
   WorkflowEvent (WorkflowResult, WorkflowStepCompleted),
+  WorkflowProgram (CryptoAnalyzer, DependencyUsageAnalyzer),
   WorkflowRunArtifact (WorkflowRunArtifact),
   findingToWorkflowEvent,
   downloadedWorkflowExecutable,
@@ -142,7 +143,7 @@ runArtifactBytes :: ByteString
 runArtifactBytes =
   BL.toStrict . Aeson.encode $
     WorkflowRunArtifact
-      downloadedWorkflowExecutable
+      (downloadedWorkflowExecutable DependencyUsageAnalyzer)
       (mustParse parseAbsDir "/abs/repo")
       (mustParse parseAbsDir "/abs/scratch")
 
@@ -199,17 +200,32 @@ workflowSpec :: Spec
 workflowSpec = describe "analyzeWithWorkflow" $ do
   itWithTempDir' "fails when ficus exits non-zero" $ \tmpDir -> do
     cmd <- writeFakeFicus tmpDir [stepCompletedPayload] 1
-    expectFatal' $ runWorkflowWith cmd tmpDir Nothing Nothing
+    expectFatal' $ runWorkflowWith DependencyUsageAnalyzer cmd tmpDir Nothing Nothing
 
   itWithTempDir' "fails when ficus exits cleanly without a result" $ \tmpDir -> do
     cmd <- writeFakeFicus tmpDir [stepCompletedPayload] 0
-    expectFatal' $ runWorkflowWith cmd tmpDir Nothing Nothing
+    expectFatal' $ runWorkflowWith DependencyUsageAnalyzer cmd tmpDir Nothing Nothing
 
   itWithTempDir' "returns the result and records it in the debug bundle on success" $ \tmpDir -> do
     cmd <- writeFakeFicus tmpDir [workflowStartedPayload, stepCompletedPayload, workflowResultPayload] 0
-    (scope, result) <- runDebug $ runWorkflowWith cmd tmpDir Nothing Nothing
+    (scope, result) <- runDebug $ runWorkflowWith DependencyUsageAnalyzer cmd tmpDir Nothing Nothing
     result `shouldBe'` expectedResult
-    Map.lookup workflowResultJson (scopeMetadata scope) `shouldBe'` Just expectedResult
+    Map.lookup (workflowResultJson DependencyUsageAnalyzer) (scopeMetadata scope) `shouldBe'` Just expectedResult
+
+  -- Both analyzers can run in one 'fossa analyze', so each result lands under
+  -- its own debug key and neither overwrites the other.
+  itWithTempDir' "records the crypto result under its own debug key" $ \tmpDir -> do
+    cmd <- writeFakeFicus tmpDir [workflowStartedPayload, stepCompletedPayload, workflowResultPayload] 0
+    (scope, result) <- runDebug $ runWorkflowWith CryptoAnalyzer cmd tmpDir Nothing Nothing
+    result `shouldBe'` expectedResult
+    Map.lookup (workflowResultJson CryptoAnalyzer) (scopeMetadata scope) `shouldBe'` Just expectedResult
+    Map.lookup (workflowResultJson DependencyUsageAnalyzer) (scopeMetadata scope) `shouldBe'` Nothing
+
+  itWithTempDir' "writes the crypto run's debug logs under their own basename" $ \tmpDir -> do
+    cmd <- writeFakeFicus tmpDir [workflowStartedPayload, workflowResultPayload] 0
+    _ <- runDebug $ runWorkflowWith CryptoAnalyzer cmd tmpDir (Just $ toFilePath tmpDir) Nothing
+    stdoutLog <- sendIO . readFile . toFilePath $ tmpDir </> mustParse parseRelFile "fossa.ficus-crypto-workflow-stdout.log"
+    toText stdoutLog `shouldSatisfy'` Text.isInfixOf (observationEnvelope workflowResultPayload)
 
   -- The child's working directory is the scratch dir 'runWorkflowWith' creates,
   -- not @tmpDir@ where the script lives, so this guard fails (exit 7) unless
@@ -217,6 +233,6 @@ workflowSpec = describe "analyzeWithWorkflow" $ do
   itWithTempDir' "writes the findings document into the run's scratch dir the child reads" $ \tmpDir -> do
     let doc = Aeson.object ["schemaVersion" Aeson..= (1 :: Int), "findings" Aeson..= ([] :: [Aeson.Value])]
     cmd <- writeFakeFicusScript tmpDir (fakeFicusGuarded (findingsGuard (decodeUtf8 $ Aeson.encode doc)) [workflowResultPayload])
-    (_, result) <- runDebug $ runWorkflowWith cmd tmpDir Nothing (Just doc)
+    (_, result) <- runDebug $ runWorkflowWith DependencyUsageAnalyzer cmd tmpDir Nothing (Just doc)
     result `shouldBe'` expectedResult
 #endif

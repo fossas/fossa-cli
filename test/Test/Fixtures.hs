@@ -722,6 +722,7 @@ standardAnalyzeConfig =
     , ANZ.debugDir = Nothing
     , ANZ.xVendetta = False
     , ANZ.xWorkflow = False
+    , ANZ.xCryptoWorkflow = False
     }
 
 sampleJarParsedContent :: Text

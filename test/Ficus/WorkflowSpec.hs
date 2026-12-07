@@ -6,9 +6,12 @@ import App.Fossa.Ficus.Types (
   FicusFinding (FicusFinding),
   FicusMessageData (FicusMessageData),
   WorkflowEvent (..),
+  WorkflowProgram (..),
   WorkflowRunArtifact (WorkflowRunArtifact),
   downloadedWorkflowExecutable,
   findingToWorkflowEvent,
+  workflowProgramName,
+  workflowResultJson,
  )
 import App.Fossa.Ficus.Workflow (findingsFileName, writeFindingsDoc)
 import Control.Exception (throw)
@@ -41,11 +44,13 @@ workDir = mustParse parseAbsDir "/abs/scratch"
 -- | The wire contract with @ficus x-workflow@. Every key name, the schema
 -- version and the inferred program are literal here; only the paths are
 -- rendered, so the same expectation holds on Windows.
-expectedArtifactJson :: Text
-expectedArtifactJson =
+expectedArtifactJson :: Text -> Text
+expectedArtifactJson program =
   Text.concat
     [ "{\"version\":1"
-    , ",\"executable\":{\"program\":\"fossa-dependency-usage-analyzer\",\"args\":[]}"
+    , ",\"executable\":{\"program\":\""
+    , program
+    , "\",\"args\":[]}"
     , ",\"target\":"
     , jsonString targetDir
     , ",\"workingDirectory\":"
@@ -63,8 +68,23 @@ spec :: Spec
 spec = do
   describe "run artifact encoding" $ do
     it "matches the JSON ficus parses" $ do
-      let artifact = WorkflowRunArtifact downloadedWorkflowExecutable targetDir workDir
-      Just (Aeson.toJSON artifact) `shouldBe` Aeson.decodeStrictText expectedArtifactJson
+      let artifact = WorkflowRunArtifact (downloadedWorkflowExecutable DependencyUsageAnalyzer) targetDir workDir
+      Just (Aeson.toJSON artifact) `shouldBe` Aeson.decodeStrictText (expectedArtifactJson "fossa-dependency-usage-analyzer")
+
+    it "names the crypto analyzer for the crypto workflow" $ do
+      let artifact = WorkflowRunArtifact (downloadedWorkflowExecutable CryptoAnalyzer) targetDir workDir
+      Just (Aeson.toJSON artifact) `shouldBe` Aeson.decodeStrictText (expectedArtifactJson "fossa-crypto-analyzer")
+
+  describe "workflow programs" $ do
+    -- ficus accepts exactly these names (WorkflowProgram in
+    -- ficus/src/workflow/release.rs) and refuses any other.
+    it "spells the release asset names ficus accepts" $
+      map workflowProgramName [minBound .. maxBound]
+        `shouldBe` ["fossa-dependency-usage-analyzer", "fossa-crypto-analyzer"]
+
+    it "records each program's result under its own debug-bundle key" $
+      map workflowResultJson [minBound .. maxBound]
+        `shouldBe` ["workflow.result.json", "workflow.crypto.result.json"]
 
   describe "findings document" $ do
     it "uses the conventional file name the workflow reads" $
