@@ -381,6 +381,8 @@ data WorkflowProgram
     DependencyUsageAnalyzer
   | -- | The cryptography the project uses (@--x-crypto-workflow@).
     CryptoAnalyzer
+  | -- | The AI the project uses and ships with (@--x-ai-workflow@).
+    AiAnalyzer
   deriving (Eq, Ord, Show, Enum, Bounded)
 
 -- | The executable name ficus selects the release asset by. A contract with
@@ -390,20 +392,23 @@ workflowProgramName :: WorkflowProgram -> Text
 workflowProgramName = \case
   DependencyUsageAnalyzer -> "fossa-dependency-usage-analyzer"
   CryptoAnalyzer -> "fossa-crypto-analyzer"
+  AiAnalyzer -> "fossa-ai-analyzer"
 
 -- | Whether a workflow result belongs to @program@, by the same rule the
 -- analysis service reads rows by: a crypto result carries a top-level
--- @cryptoAnalysis@ key and any other result does not. An embedded ficus older
+-- @cryptoAnalysis@ key, an AI result an @aiInventory@ key, and a
+-- dependency-usage result neither. An embedded ficus older
 -- than program selection runs the dependency-usage analyzer whatever it is
 -- asked; uploaded as the crypto row, that result would become the newest
 -- dependency-usage row and hide the real one.
 resultMatchesProgram :: WorkflowProgram -> Value -> Bool
 resultMatchesProgram program result = case program of
-  CryptoAnalyzer -> hasCryptoBody
-  DependencyUsageAnalyzer -> not hasCryptoBody
+  CryptoAnalyzer -> hasBody "cryptoAnalysis"
+  AiAnalyzer -> hasBody "aiInventory"
+  DependencyUsageAnalyzer -> not (hasBody "cryptoAnalysis" || hasBody "aiInventory")
   where
-    hasCryptoBody = case result of
-      Object body -> KeyMap.member "cryptoAnalysis" body
+    hasBody key = case result of
+      Object body -> KeyMap.member key body
       _ -> False
 
 -- | The executable section ficus expects in a run artifact for @program@.
@@ -462,3 +467,4 @@ workflowResultJson :: WorkflowProgram -> Text
 workflowResultJson = \case
   DependencyUsageAnalyzer -> "workflow.result.json"
   CryptoAnalyzer -> "workflow.crypto.result.json"
+  AiAnalyzer -> "workflow.ai.result.json"

@@ -136,6 +136,7 @@ debugLogBasename :: WorkflowProgram -> Text
 debugLogBasename program = case program of
   DependencyUsageAnalyzer -> "fossa.ficus-workflow"
   CryptoAnalyzer -> "fossa.ficus-crypto-workflow"
+  AiAnalyzer -> "fossa.ficus-ai-workflow"
 
 workflowResult :: WorkflowEvent -> Maybe Aeson.Value
 workflowResult (WorkflowResult value) = Just value
@@ -169,7 +170,8 @@ reportEvent = \case
 -- observation per run, so an observation usually supplies the reason, but the
 -- exit code is the signal a truncated stream cannot lose and is what decides.
 -- A clean exit with no result is a bug, not an empty answer: the user asked for
--- this run with @--x-workflow@ or @--x-crypto-workflow@, so it must not pass
+-- this run with @--x-workflow@, @--x-crypto-workflow@ or @--x-ai-workflow@, so
+-- it must not pass
 -- silently.
 failWorkflow ::
   ( Has Diagnostics sig m

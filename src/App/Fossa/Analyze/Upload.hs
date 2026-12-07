@@ -178,7 +178,8 @@ uploadSuccessfulAnalysis (BaseDir basedir) metadata jsonOutput revision scanUnit
 -- the failure costs nothing that was already sent.
 --
 -- Each result is its own row: the analysis service tells the analyzers' rows
--- apart by the result's top-level body key (@repoAnalysis@, @cryptoAnalysis@),
+-- apart by the result's top-level body key (@repoAnalysis@, @cryptoAnalysis@,
+-- @aiInventory@),
 -- so nothing here labels them.
 uploadWorkflowResult ::
   ( Has Diagnostics sig m

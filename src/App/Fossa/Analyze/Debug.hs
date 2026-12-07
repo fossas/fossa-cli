@@ -200,6 +200,7 @@ collectDebugBundle cfg act = do
           , bundleReachabilityEndpoint = lookUpReachabilityEndpointScope scope
           , bundleWorkflowResult = lookupScope (FicusTypes.workflowResultJson FicusTypes.DependencyUsageAnalyzer) scope
           , bundleCryptoWorkflowResult = lookupScope (FicusTypes.workflowResultJson FicusTypes.CryptoAnalyzer) scope
+          , bundleAiWorkflowResult = lookupScope (FicusTypes.workflowResultJson FicusTypes.AiAnalyzer) scope
           , bundleJournals =
               BundleJournals
                 { bundleJournalReadFS = readFSJournal
@@ -259,6 +260,7 @@ data DebugBundle cfg = DebugBundle
   , bundleReachabilityEndpoint :: Maybe Aeson.Value
   , bundleWorkflowResult :: Maybe Aeson.Value
   , bundleCryptoWorkflowResult :: Maybe Aeson.Value
+  , bundleAiWorkflowResult :: Maybe Aeson.Value
   }
   deriving (Show, Generic)
 

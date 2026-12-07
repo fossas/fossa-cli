@@ -92,16 +92,20 @@ spec = do
       workflowProgramTimeouts CryptoAnalyzer `shouldBe` Just (WorkflowTimeouts 600 1800)
       workflowProgramEnv CryptoAnalyzer `shouldBe` Map.singleton "CRYPTO_USAGE_TIME_BUDGET_SECONDS" "1620"
 
+    it "names the AI analyzer for the AI workflow" $ do
+      let artifact = WorkflowRunArtifact (downloadedWorkflowExecutable AiAnalyzer) targetDir workDir
+      Just (Aeson.toJSON artifact) `shouldBe` Aeson.decodeStrictText (expectedArtifactJson "fossa-ai-analyzer")
+
   describe "workflow programs" $ do
     -- ficus accepts exactly these names (WorkflowProgram in
     -- ficus/src/workflow/release.rs) and refuses any other.
     it "spells the release asset names ficus accepts" $
       map workflowProgramName [minBound .. maxBound]
-        `shouldBe` ["fossa-dependency-usage-analyzer", "fossa-crypto-analyzer"]
+        `shouldBe` ["fossa-dependency-usage-analyzer", "fossa-crypto-analyzer", "fossa-ai-analyzer"]
 
     it "records each program's result under its own debug-bundle key" $
       map workflowResultJson [minBound .. maxBound]
-        `shouldBe` ["workflow.result.json", "workflow.crypto.result.json"]
+        `shouldBe` ["workflow.result.json", "workflow.crypto.result.json", "workflow.ai.result.json"]
 
   describe "findings document" $ do
     it "uses the conventional file name the workflow reads" $

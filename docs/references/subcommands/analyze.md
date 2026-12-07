@@ -273,6 +273,34 @@ output is preserved alongside it in `fossa.ficus-crypto-workflow-stdout.log`.
 
 `--x-crypto-workflow` is an experimental option, like `--x-workflow`.
 
+### AI Inventory
+
+`--x-ai-workflow` runs the AI analyzer over the project: the models, model
+files, provider SDKs, agent frameworks, MCP servers, coding-agent tooling
+(skills, plugins, hooks, subagents, commands, instruction files), datasets and
+provider endpoints it uses and ships with, plus security observations such as
+an MCP server launched without a pinned version. It works the same way as
+`--x-workflow` above, through the same release repository, and everything that
+section says about uploads, failure behavior and security applies to it
+unchanged.
+
+| Name              | Description                                                   |
+|-------------------|---------------------------------------------------------------|
+| `--x-ai-workflow` | Experimental. Run the AI analyzer over the project.           |
+
+With an `ANTHROPIC_API_KEY` in the environment, the analyzer also resolves what
+has no fixed form (a model chosen through a variable or config) with your key
+and verifies what it found; without one it reports only what its rules find
+and says the model tier did not run. MCP environment and header values are
+never uploaded, only their names.
+
+The flag is independent of the other two and combines with them in the same
+way. It cannot be combined with `--static-only-analysis`. With `--debug`, the
+result is `bundleAiWorkflowResult` in `fossa.debug.json` and the raw output is
+in `fossa.ficus-ai-workflow-stdout.log`.
+
+`--x-ai-workflow` is an experimental option, like `--x-workflow`.
+
 ### Experimental Options
 
 _Important: For support and other general information, refer to the [experimental options overview](../experimental/README.md) before using experimental options._

@@ -258,6 +258,7 @@ data AnalyzeCliOpts = AnalyzeCliOpts
   , analyzeVendetta :: Bool
   , analyzeWorkflow :: Bool
   , analyzeCryptoWorkflow :: Bool
+  , analyzeAiWorkflow :: Bool
   }
   deriving (Eq, Ord, Show)
 
@@ -301,6 +302,7 @@ data AnalyzeConfig = AnalyzeConfig
   , xVendetta :: Bool
   , xWorkflow :: Bool
   , xCryptoWorkflow :: Bool
+  , xAiWorkflow :: Bool
   }
   deriving (Eq, Ord, Show, Generic)
 
@@ -389,6 +391,7 @@ cliParser =
     <*> switch (applyFossaStyle <> long "x-vendetta" <> stringToHelpDoc "Experimental flag to enable vendored dependency scanning to identify open source components using file hashing.")
     <*> switch (applyFossaStyle <> long "x-workflow" <> stringToHelpDoc "Experimental flag to enable extended dependency usage analysis, like linking and distribution methods.")
     <*> switch (applyFossaStyle <> long "x-crypto-workflow" <> stringToHelpDoc "Experimental flag to detect the cryptography the project uses (algorithms, parameters, configuration, certificates and keys).")
+    <*> switch (applyFossaStyle <> long "x-ai-workflow" <> stringToHelpDoc "Experimental flag to inventory the AI the project uses and ships with (models, SDKs, agent frameworks, MCP servers, agent tooling, datasets).")
   where
     fossaDepsFileHelp :: Maybe (Doc AnsiStyle)
     fossaDepsFileHelp =
@@ -638,6 +641,9 @@ mergeStandardOpts maybeDebugDir maybeConfig envvars cliOpts@AnalyzeCliOpts{..} =
   case (fromFlag StaticOnlyTactics analyzeStaticOnlyTactics, analyzeCryptoWorkflow) of
     (True, True) -> fatalText "--x-crypto-workflow runs an analyzer on your machine and cannot be combined with --static-only-analysis"
     _ -> pure ()
+  case (fromFlag StaticOnlyTactics analyzeStaticOnlyTactics, analyzeAiWorkflow) of
+    (True, True) -> fatalText "--x-ai-workflow runs an analyzer on your machine and cannot be combined with --static-only-analysis"
+    _ -> pure ()
 
   AnalyzeConfig
     <$> basedir
@@ -665,6 +671,7 @@ mergeStandardOpts maybeDebugDir maybeConfig envvars cliOpts@AnalyzeCliOpts{..} =
     <*> pure analyzeVendetta
     <*> pure analyzeWorkflow
     <*> pure analyzeCryptoWorkflow
+    <*> pure analyzeAiWorkflow
 
 collectMavenScopeFilters ::
   (Has Diagnostics sig m) =>

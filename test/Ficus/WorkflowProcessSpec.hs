@@ -13,7 +13,7 @@ import App.Fossa.Ficus.Analyze (execFicusStreaming)
 import App.Fossa.Ficus.Types (
   FicusMessage (FicusMessageFinding),
   WorkflowEvent (WorkflowResult, WorkflowStepCompleted),
-  WorkflowProgram (CryptoAnalyzer, DependencyUsageAnalyzer),
+  WorkflowProgram (AiAnalyzer, CryptoAnalyzer, DependencyUsageAnalyzer),
   findingToWorkflowEvent,
   workflowResultJson,
   workflowRunArtifact,
@@ -102,6 +102,18 @@ cryptoResultPayload =
     Aeson.object
       [ "type" Aeson..= ("workflow-result" :: Text)
       , "result" Aeson..= expectedCryptoResult
+      ]
+
+-- | An AI analyzer result: its body is under the top-level @aiInventory@ key.
+expectedAiResult :: Aeson.Value
+expectedAiResult = Aeson.object ["aiInventory" Aeson..= Aeson.object ["schemaVersion" Aeson..= (1 :: Int)]]
+
+aiResultPayload :: Text
+aiResultPayload =
+  decodeUtf8 . Aeson.encode $
+    Aeson.object
+      [ "type" Aeson..= ("workflow-result" :: Text)
+      , "result" Aeson..= expectedAiResult
       ]
 
 happyPayloads :: [Text]
@@ -266,6 +278,21 @@ workflowSpec = describe "analyzeWithWorkflow" $ do
 
   itWithTempDir' "fails when the dependency-usage run returns a crypto result" $ \tmpDir -> do
     cmd <- writeFakeFicus tmpDir [workflowStartedPayload, cryptoResultPayload] 0
+    expectFatal' $ runWorkflowWith DependencyUsageAnalyzer cmd tmpDir Nothing Nothing
+
+  itWithTempDir' "records the AI result under its own debug key" $ \tmpDir -> do
+    cmd <- writeFakeFicus tmpDir [workflowStartedPayload, aiResultPayload] 0
+    (scope, result) <- runDebug $ runWorkflowWith AiAnalyzer cmd tmpDir Nothing Nothing
+    result `shouldBe'` expectedAiResult
+    Map.lookup (workflowResultJson AiAnalyzer) (scopeMetadata scope) `shouldBe'` Just expectedAiResult
+    Map.lookup (workflowResultJson CryptoAnalyzer) (scopeMetadata scope) `shouldBe'` Nothing
+
+  itWithTempDir' "fails when the AI run returns another analyzer's result" $ \tmpDir -> do
+    cmd <- writeFakeFicus tmpDir [workflowStartedPayload, cryptoResultPayload] 0
+    expectFatal' $ runWorkflowWith AiAnalyzer cmd tmpDir Nothing Nothing
+
+  itWithTempDir' "fails when the dependency-usage run returns an AI result" $ \tmpDir -> do
+    cmd <- writeFakeFicus tmpDir [workflowStartedPayload, aiResultPayload] 0
     expectFatal' $ runWorkflowWith DependencyUsageAnalyzer cmd tmpDir Nothing Nothing
 
   itWithTempDir' "writes the crypto run's debug logs under their own basename" $ \tmpDir -> do
