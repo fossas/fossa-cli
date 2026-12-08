@@ -16,6 +16,7 @@ module Effect.Exec (
   execThrow,
   execReturningStderr,
   Command (..),
+  commandEnvironment,
   CmdFailure (..),
   CmdSuccess (..),
   AllowErr (..),
@@ -522,6 +523,17 @@ argsLabeledWith :: (a -> Text) -> Text -> [a] -> [Text]
 argsLabeledWith render label (arg : args) = [label, render arg] ++ argsLabeledWith render label args
 argsLabeledWith _ _ [] = []
 
+-- | The environment a command's process runs with: its 'cmdEnvVars' over the
+-- inherited environment, or 'Nothing' (inherit unchanged) when it sets none.
+-- Every way of spawning a 'Command' must apply this, or its variables are lost.
+commandEnvironment :: Command -> IO (Maybe [(String, String)])
+commandEnvironment cmd
+  | Map.null (cmdEnvVars cmd) = pure Nothing
+  | otherwise = do
+      currentEnv <- getEnvironment
+      let extraEnv = map (bimap toString toString) $ Map.toList (cmdEnvVars cmd)
+      pure . Just $ extraEnv ++ filter (\(k, _) -> k `notElem` map fst extraEnv) currentEnv
+
 type ExecIOC = SimpleC ExecF
 
 runExecIO :: Has (Lift IO) sig m => ExecIOC m a -> m a
@@ -542,14 +554,7 @@ runExecIO = interpret $ \case
         ioExceptionToCmdFailure = mkFailure (ExitFailure 1) "" . fromString . show
 
     let baseProcess = setWorkingDir (fromAbsDir absolute) (proc cmdName' cmdArgs')
-    process <-
-      if Map.null (cmdEnvVars cmd)
-        then pure baseProcess
-        else do
-          currentEnv <- getEnvironment
-          let extraEnv = map (bimap toString toString) $ Map.toList (cmdEnvVars cmd)
-              mergedEnv = extraEnv ++ filter (\(k, _) -> k `notElem` map fst extraEnv) currentEnv
-          pure $ setEnv mergedEnv baseProcess
+    process <- maybe baseProcess (`setEnv` baseProcess) <$> commandEnvironment cmd
     processResult <- try . readProcess $ case stdin of
       Just stdin' -> setStdin (fromString . toString $ stdin') process
       Nothing -> process

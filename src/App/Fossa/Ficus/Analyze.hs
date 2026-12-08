@@ -60,7 +60,7 @@ import Data.Text qualified as Text
 import Data.Text.Encoding qualified as Text.Encoding
 import Data.Time (getCurrentTime)
 import Data.Time.Format (defaultTimeLocale, formatTime)
-import Effect.Exec (AllowErr (Never), Command (..), ExitCode (ExitSuccess), renderCommand)
+import Effect.Exec (AllowErr (Never), Command (..), ExitCode (ExitSuccess), commandEnvironment, renderCommand)
 import Effect.Logger (Logger, logDebug, logInfo)
 import Fossa.API.Types (ApiKey (..), ApiOpts (..))
 import Path (Abs, Dir, Path, toFilePath)
@@ -74,6 +74,7 @@ import System.Process.Typed (
   getStderr,
   getStdout,
   proc,
+  setEnv,
   setStderr,
   setStdin,
   setStdout,
@@ -269,8 +270,10 @@ execFicusStreaming ::
   m (b, ExitCode, [Text])
 execFicusStreaming workingDir cmd stdinPayload maybeDebugDir debugLogBasename step seed = do
   logDebugWithTime "Creating process configuration..."
+  environment <- sendIO $ commandEnvironment cmd
   let processConfig =
         maybe id (setStdin . byteStringInput . BL.fromStrict) stdinPayload
+          . maybe id setEnv environment
           . setWorkingDir (toFilePath workingDir)
           . setStdout createPipe
           . setStderr createPipe

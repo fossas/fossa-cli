@@ -6,6 +6,7 @@ module App.Fossa.Ficus.Workflow (
   writeFindingsDoc,
   -- Also exported for testing.
   runWorkflowWith,
+  workflowCommand,
 ) where
 
 import App.Fossa.EmbeddedBinary (toPath, withFicusBinary)
@@ -63,7 +64,8 @@ analyzeWithWorkflow program target maybeDebugDir findings =
 
 -- | @--config -@ puts the run artifact on stdin, so it never lands on the
 -- process table. ficus passes its environment through to the program, so a
--- program's own variables ride on this command.
+-- program's own variables ride on this command ('execFicusStreaming' applies
+-- them; the process spec pins that).
 workflowCommand :: WorkflowProgram -> Text -> Command
 workflowCommand program ficus =
   Command

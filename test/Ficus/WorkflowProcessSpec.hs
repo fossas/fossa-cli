@@ -18,7 +18,7 @@ import App.Fossa.Ficus.Types (
   workflowResultJson,
   workflowRunArtifact,
  )
-import App.Fossa.Ficus.Workflow (findingsFileName, runWorkflowWith)
+import App.Fossa.Ficus.Workflow (findingsFileName, runWorkflowWith, workflowCommand)
 import Control.Carrier.Debug (Scope (scopeMetadata), runDebug)
 import Control.Effect.Exception (SomeException, try)
 import Control.Effect.Lift (Has, Lift, sendIO)
@@ -181,6 +181,31 @@ streamingSpec = describe "execFicusStreaming" $ do
     decodedEvents messages
       `shouldBe'` [WorkflowStepCompleted "module-discovery", WorkflowResult expectedResult]
     stdErrLines `shouldSatisfy'` any (Text.isInfixOf (decodeUtf8 runArtifactBytes))
+    exitCode `shouldBe'` ExitSuccess
+
+  itWithTempDir' "runs ficus with the workflow command's own environment over the inherited one" $ \tmpDir -> do
+    -- The guard runs in the spawned process: it sees the crypto budget the
+    -- command carries, and still inherits the parent's HOME.
+    script <-
+      writeFakeFicusScript
+        tmpDir
+        ( fakeFicusGuarded
+            "[ \"$CRYPTO_USAGE_TIME_BUDGET_SECONDS\" = 1620 ] || exit 9; [ -n \"$HOME\" ] || exit 10"
+            happyPayloads
+        )
+    let cmd = workflowCommand CryptoAnalyzer (cmdName script)
+    (_, exitCode, _) <-
+      execFicusStreaming tmpDir cmd (Just runArtifactBytes) Nothing "fossa.ficus-workflow" collectMessages ([] :: [FicusMessage])
+    exitCode `shouldBe'` ExitSuccess
+
+  itWithTempDir' "leaves the environment alone for a workflow that sets none" $ \tmpDir -> do
+    script <-
+      writeFakeFicusScript
+        tmpDir
+        (fakeFicusGuarded "[ -z \"$CRYPTO_USAGE_TIME_BUDGET_SECONDS\" ] || exit 9; [ -n \"$HOME\" ] || exit 10" happyPayloads)
+    let cmd = workflowCommand DependencyUsageAnalyzer (cmdName script)
+    (_, exitCode, _) <-
+      execFicusStreaming tmpDir cmd (Just runArtifactBytes) Nothing "fossa.ficus-workflow" collectMessages ([] :: [FicusMessage])
     exitCode `shouldBe'` ExitSuccess
 
   itWithTempDir' "reports a non-zero exit rather than swallowing it" $ \tmpDir -> do
