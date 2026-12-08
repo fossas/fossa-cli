@@ -210,6 +210,19 @@ streamingSpec = describe "execFicusStreaming" $ do
       execFicusStreaming tmpDir cmd (Just runArtifactBytes) Nothing "fossa.ficus-workflow" collectMessages ([] :: [FicusMessage])
     exitCode `shouldBe'` ExitSuccess
 
+  itWithTempDir' "runs ficus with the AI workflow's own budget, not the crypto one" $ \tmpDir -> do
+    script <-
+      writeFakeFicusScript
+        tmpDir
+        ( fakeFicusGuarded
+            "[ \"$AI_INVENTORY_TIME_BUDGET_SECONDS\" = 1620 ] || exit 9; [ -z \"$CRYPTO_USAGE_TIME_BUDGET_SECONDS\" ] || exit 11; [ -n \"$HOME\" ] || exit 10"
+            happyPayloads
+        )
+    let cmd = workflowCommand AiAnalyzer (cmdName script)
+    (_, exitCode, _) <-
+      execFicusStreaming tmpDir cmd (Just runArtifactBytes) Nothing "fossa.ficus-workflow" collectMessages ([] :: [FicusMessage])
+    exitCode `shouldBe'` ExitSuccess
+
   itWithTempDir' "leaves the environment alone for a workflow that sets none" $ \tmpDir -> do
     script <-
       writeFakeFicusScript
