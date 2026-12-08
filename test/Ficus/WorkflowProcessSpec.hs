@@ -14,10 +14,9 @@ import App.Fossa.Ficus.Types (
   FicusMessage (FicusMessageFinding),
   WorkflowEvent (WorkflowResult, WorkflowStepCompleted),
   WorkflowProgram (CryptoAnalyzer, DependencyUsageAnalyzer),
-  WorkflowRunArtifact (WorkflowRunArtifact),
   findingToWorkflowEvent,
-  downloadedWorkflowExecutable,
   workflowResultJson,
+  workflowRunArtifact,
  )
 import App.Fossa.Ficus.Workflow (findingsFileName, runWorkflowWith)
 import Control.Carrier.Debug (Scope (scopeMetadata), runDebug)
@@ -154,8 +153,8 @@ writeFakeFicus dir payloads exitCode = writeFakeFicusScript dir (fakeFicus paylo
 runArtifactBytes :: ByteString
 runArtifactBytes =
   BL.toStrict . Aeson.encode $
-    WorkflowRunArtifact
-      (downloadedWorkflowExecutable DependencyUsageAnalyzer)
+    workflowRunArtifact
+      DependencyUsageAnalyzer
       (mustParse parseAbsDir "/abs/repo")
       (mustParse parseAbsDir "/abs/scratch")
 

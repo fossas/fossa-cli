@@ -7,16 +7,19 @@ import App.Fossa.Ficus.Types (
   FicusMessageData (FicusMessageData),
   WorkflowEvent (..),
   WorkflowProgram (..),
-  WorkflowRunArtifact (WorkflowRunArtifact),
-  downloadedWorkflowExecutable,
+  WorkflowTimeouts (WorkflowTimeouts),
   findingToWorkflowEvent,
+  workflowProgramEnv,
   workflowProgramName,
+  workflowProgramTimeouts,
   workflowResultJson,
+  workflowRunArtifact,
  )
 import App.Fossa.Ficus.Workflow (findingsFileName, writeFindingsDoc)
 import Control.Exception (throw)
 import Data.Aeson qualified as Aeson
 import Data.Either (isLeft)
+import Data.Map.Strict qualified as Map
 import Data.String.Conversion (decodeUtf8)
 import Data.Text (Text)
 import Data.Text qualified as Text
@@ -44,8 +47,8 @@ workDir = mustParse parseAbsDir "/abs/scratch"
 -- | The wire contract with @ficus x-workflow@. Every key name, the schema
 -- version and the inferred program are literal here; only the paths are
 -- rendered, so the same expectation holds on Windows.
-expectedArtifactJson :: Text -> Text
-expectedArtifactJson program =
+expectedArtifactJson :: Text -> Text -> Text
+expectedArtifactJson program extraFields =
   Text.concat
     [ "{\"version\":1"
     , ",\"executable\":{\"program\":\""
@@ -55,6 +58,7 @@ expectedArtifactJson program =
     , jsonString targetDir
     , ",\"workingDirectory\":"
     , jsonString workDir
+    , extraFields
     , "}"
     ]
   where
@@ -67,13 +71,26 @@ payloadFinding = FicusFinding . FicusMessageData "workflow"
 spec :: Spec
 spec = do
   describe "run artifact encoding" $ do
-    it "matches the JSON ficus parses" $ do
-      let artifact = WorkflowRunArtifact (downloadedWorkflowExecutable DependencyUsageAnalyzer) targetDir workDir
-      Just (Aeson.toJSON artifact) `shouldBe` Aeson.decodeStrictText (expectedArtifactJson "fossa-dependency-usage-analyzer")
+    it "matches the JSON ficus parses, with ficus's default timeouts" $ do
+      let artifact = workflowRunArtifact DependencyUsageAnalyzer targetDir workDir
+      Just (Aeson.toJSON artifact) `shouldBe` Aeson.decodeStrictText (expectedArtifactJson "fossa-dependency-usage-analyzer" "")
 
-    it "names the crypto analyzer for the crypto workflow" $ do
-      let artifact = WorkflowRunArtifact (downloadedWorkflowExecutable CryptoAnalyzer) targetDir workDir
-      Just (Aeson.toJSON artifact) `shouldBe` Aeson.decodeStrictText (expectedArtifactJson "fossa-crypto-analyzer")
+    it "names the crypto analyzer for the crypto workflow, with its own timeouts" $ do
+      let artifact = workflowRunArtifact CryptoAnalyzer targetDir workDir
+      Just (Aeson.toJSON artifact)
+        `shouldBe` Aeson.decodeStrictText
+          (expectedArtifactJson "fossa-crypto-analyzer" ",\"idleTimeoutSeconds\":600,\"totalTimeoutSeconds\":1800")
+
+  describe "per-program limits" $ do
+    it "leaves the dependency-usage analyzer on ficus's defaults and environment" $ do
+      workflowProgramTimeouts DependencyUsageAnalyzer `shouldBe` Nothing
+      workflowProgramEnv DependencyUsageAnalyzer `shouldBe` mempty
+
+    -- The analyzer's model calls are capped at 300 s each, below the idle
+    -- timeout, and it budgets itself to finish inside the total.
+    it "gives the crypto analyzer room for model calls and tells it its budget" $ do
+      workflowProgramTimeouts CryptoAnalyzer `shouldBe` Just (WorkflowTimeouts 600 1800)
+      workflowProgramEnv CryptoAnalyzer `shouldBe` Map.singleton "CRYPTO_USAGE_TIME_BUDGET_SECONDS" "1620"
 
   describe "workflow programs" $ do
     -- ficus accepts exactly these names (WorkflowProgram in

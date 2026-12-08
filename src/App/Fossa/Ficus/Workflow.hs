@@ -14,12 +14,12 @@ import App.Fossa.Ficus.Types (
   FicusMessage (FicusMessageFinding),
   WorkflowEvent (..),
   WorkflowProgram (..),
-  WorkflowRunArtifact (..),
-  downloadedWorkflowExecutable,
   findingToWorkflowEvent,
   resultMatchesProgram,
+  workflowProgramEnv,
   workflowProgramName,
   workflowResultJson,
+  workflowRunArtifact,
  )
 import Control.Carrier.Diagnostics qualified as Diag
 import Control.Effect.Debug (Debug, debugMetadata)
@@ -31,7 +31,6 @@ import Data.Aeson qualified as Aeson
 import Data.ByteString.Lazy qualified as BL
 import Data.Either (partitionEithers)
 import Data.Foldable (traverse_)
-import Data.Map qualified as Map
 import Data.Maybe (isJust, mapMaybe)
 import Data.String.Conversion (decodeUtf8, toText)
 import Data.Text (Text)
@@ -60,17 +59,18 @@ analyzeWithWorkflow ::
   m Aeson.Value
 analyzeWithWorkflow program target maybeDebugDir findings =
   withFicusBinary $ \bin ->
-    runWorkflowWith program (workflowCommand . toText $ toPath bin) target maybeDebugDir findings
+    runWorkflowWith program (workflowCommand program . toText $ toPath bin) target maybeDebugDir findings
 
 -- | @--config -@ puts the run artifact on stdin, so it never lands on the
--- process table.
-workflowCommand :: Text -> Command
-workflowCommand ficus =
+-- process table. ficus passes its environment through to the program, so a
+-- program's own variables ride on this command.
+workflowCommand :: WorkflowProgram -> Text -> Command
+workflowCommand program ficus =
   Command
     { cmdName = ficus
     , cmdArgs = ["x-workflow", "--config", "-"]
     , cmdAllowErr = Never
-    , cmdEnvVars = Map.empty
+    , cmdEnvVars = workflowProgramEnv program
     }
 
 -- | The child runs with CWD set to the run artifact's @workingDirectory@
@@ -100,7 +100,7 @@ runWorkflowWith program cmd target maybeDebugDir findings =
   -- The child writes a step cache and a per-run temp directory relative to its
   -- working directory, so it must not be the repository under analysis.
   withSystemTempDir "fossa-workflow" $ \scratch -> do
-    let artifact = WorkflowRunArtifact (downloadedWorkflowExecutable program) target scratch
+    let artifact = workflowRunArtifact program target scratch
         artifactBytes = BL.toStrict $ Aeson.encode artifact
     logDebug $ "Workflow run artifact: " <> pretty (decodeUtf8 artifactBytes :: Text)
     writeOutcome <- Diag.errorBoundaryIO $ writeFindingsDoc scratch findings

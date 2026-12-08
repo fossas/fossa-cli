@@ -26,9 +26,13 @@ module App.Fossa.Ficus.Types (
   FicusVendoredDependencyScanResults (..),
   WorkflowExecutable (..),
   WorkflowRunArtifact (..),
+  WorkflowTimeouts (..),
   WorkflowEvent (..),
   WorkflowProgram (..),
   downloadedWorkflowExecutable,
+  workflowRunArtifact,
+  workflowProgramTimeouts,
+  workflowProgramEnv,
   findingToWorkflowEvent,
   workflowProgramName,
   workflowResultJson,
@@ -39,7 +43,9 @@ import App.Types (ProjectRevision)
 import Data.Aeson (FromJSON (parseJSON), ToJSON (toJSON), Value (Object), decodeStrictText, object, withObject, withText, (.=))
 import Data.Aeson.KeyMap qualified as KeyMap
 import Data.Aeson.Types (Parser, (.:), (.:?))
-import Data.String.Conversion (toString)
+import Data.Map.Strict (Map)
+import Data.Map.Strict qualified as Map
+import Data.String.Conversion (toString, toText)
 import Data.Text (Text)
 import Data.Text qualified as Text
 import Fossa.API.Types
@@ -304,25 +310,68 @@ instance ToJSON WorkflowExecutable where
       , "args" .= workflowExecutableArgs
       ]
 
+-- | ficus's limits on one workflow run: seconds without any output from the
+-- child, and seconds in all, before ficus reaps it.
+data WorkflowTimeouts = WorkflowTimeouts
+  { workflowIdleTimeoutSeconds :: Int
+  , workflowTotalTimeoutSeconds :: Int
+  }
+  deriving (Eq, Ord, Show, Generic)
+
 -- | The run artifact handed to @ficus x-workflow@ on stdin.
 data WorkflowRunArtifact = WorkflowRunArtifact
   { workflowArtifactExecutable :: WorkflowExecutable
   , workflowArtifactTarget :: Path Abs Dir
   , workflowArtifactWorkingDirectory :: Path Abs Dir
+  , workflowArtifactTimeouts :: Maybe WorkflowTimeouts
   }
   deriving (Eq, Ord, Show, Generic)
 
 -- | @version@ must be exactly 1: ficus rejects any other value rather than
 -- defaulting. @idleTimeoutSeconds@ and @totalTimeoutSeconds@ carry serde
--- defaults on the ficus side and are deliberately omitted.
+-- defaults on the ficus side, so they are written only for a program that
+-- needs other limits; every other program's artifact stays as it was.
 instance ToJSON WorkflowRunArtifact where
   toJSON WorkflowRunArtifact{..} =
-    object
+    object $
       [ "version" .= (1 :: Int)
       , "executable" .= workflowArtifactExecutable
       , "target" .= toFilePath workflowArtifactTarget
       , "workingDirectory" .= toFilePath workflowArtifactWorkingDirectory
       ]
+        <> foldMap timeoutFields workflowArtifactTimeouts
+    where
+      timeoutFields WorkflowTimeouts{..} =
+        [ "idleTimeoutSeconds" .= workflowIdleTimeoutSeconds
+        , "totalTimeoutSeconds" .= workflowTotalTimeoutSeconds
+        ]
+
+-- | The run artifact for @program@ over @target@, run from @scratch@.
+workflowRunArtifact :: WorkflowProgram -> Path Abs Dir -> Path Abs Dir -> WorkflowRunArtifact
+workflowRunArtifact program target scratch =
+  WorkflowRunArtifact (downloadedWorkflowExecutable program) target scratch (workflowProgramTimeouts program)
+
+-- | ficus's limits for @program@, or 'Nothing' for its defaults (120 seconds
+-- without output, 900 in all).
+--
+-- The crypto analyzer's model calls each run up to 300 seconds, a bound it
+-- enforces itself, and report progress when they finish, so two minutes of
+-- quiet is not a hang there. It budgets the whole run to finish inside the
+-- total (see 'workflowProgramEnv').
+workflowProgramTimeouts :: WorkflowProgram -> Maybe WorkflowTimeouts
+workflowProgramTimeouts = \case
+  DependencyUsageAnalyzer -> Nothing
+  CryptoAnalyzer -> Just (WorkflowTimeouts 600 1800)
+
+-- | Environment variables ficus passes through to @program@, on top of the
+-- inherited environment. The crypto analyzer is told its time budget: the
+-- total timeout less three minutes to assemble, verify and report what it has.
+workflowProgramEnv :: WorkflowProgram -> Map Text Text
+workflowProgramEnv program = case (program, workflowProgramTimeouts program) of
+  (CryptoAnalyzer, Just timeouts) ->
+    Map.singleton "CRYPTO_USAGE_TIME_BUDGET_SECONDS" . toText . show $
+      workflowTotalTimeoutSeconds timeouts - 180
+  _ -> Map.empty
 
 -- | The analyzers @ficus x-workflow@ downloads and runs. Each is its own
 -- executable in the analyzer release; ficus picks the release asset by the
