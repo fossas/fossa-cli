@@ -2,7 +2,7 @@
 
 ## Unreleased
 
-- Python: `setup.py` files whose `name` is not a plain package name no longer fail analysis.
+- Python: `setup.py` files whose `name` is not a plain package name no longer fail analysis. ([#1889](https://github.com/fossas/fossa-cli/pull/1889))
 
 ## 3.24.0
 
