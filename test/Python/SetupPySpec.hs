@@ -189,6 +189,14 @@ spec = do
       setupPyWithCommentBeforeReq `shouldParseInto` ([mkReq "PyYAML", mkReq "numpy"], Nothing)
       setupPyWithAllComments `shouldParseInto` ([], Just "foo")
 
+    -- nose's test fixtures declare `name='Some plugin'`; the space used to fail the whole
+    -- file with `unexpected space, expecting ''' or alphanumeric character`, losing its
+    -- install_requires. The name is dropped instead, whichever side of install_requires it is on.
+    it "should parse setup.py whose name is not a distribution name" $ do
+      let shouldParseInto = parseMatch installRequiresParser
+      setupPyWithSpaceInName `shouldParseInto` ([mkReq "PyYAML", mkReq "pandas"], Nothing)
+      setupPyWithSpaceInNameAfterRequires `shouldParseInto` ([mkReq "PyYAML", mkReq "pandas"], Nothing)
+
   describe "analyze" $ do
     it "should produce expected output" $ do
       let result = buildGraphSetupFile Nothing Nothing setupPyInput Nothing []
@@ -342,6 +350,32 @@ setup(
         # 'pandas==0.23.3',
         # 'numpy>=1.14.5'
     ],
+)
+|]
+
+setupPyWithSpaceInName :: Text
+setupPyWithSpaceInName =
+  [r|from setuptools import setup
+setup(
+    name='Some plugin',
+    version='0.1',
+    install_requires=[
+        'PyYAML',
+        'pandas',
+    ],
+)
+|]
+
+setupPyWithSpaceInNameAfterRequires :: Text
+setupPyWithSpaceInNameAfterRequires =
+  [r|from setuptools import setup
+setup(
+    install_requires=[
+        'PyYAML',
+        'pandas',
+    ],
+    name="Some plugin",
+    version="0.1",
 )
 |]
 
