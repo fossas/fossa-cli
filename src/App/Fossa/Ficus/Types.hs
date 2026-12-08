@@ -354,24 +354,31 @@ workflowRunArtifact program target scratch =
 -- | ficus's limits for @program@, or 'Nothing' for its defaults (120 seconds
 -- without output, 900 in all).
 --
--- The crypto analyzer's model calls each run up to 300 seconds, a bound it
--- enforces itself, and report progress when they finish, so two minutes of
--- quiet is not a hang there. It budgets the whole run to finish inside the
--- total (see 'workflowProgramEnv').
+-- The crypto and AI analyzers' model calls (work units, and verification
+-- batches) each run up to 300 seconds, a bound each analyzer enforces itself,
+-- and report progress when they finish, so two minutes of quiet is not a hang
+-- there. Each budgets its whole run to finish inside the total (see
+-- 'workflowProgramEnv').
 workflowProgramTimeouts :: WorkflowProgram -> Maybe WorkflowTimeouts
 workflowProgramTimeouts = \case
   DependencyUsageAnalyzer -> Nothing
   CryptoAnalyzer -> Just (WorkflowTimeouts 600 1800)
+  AiAnalyzer -> Just (WorkflowTimeouts 600 1800)
 
 -- | Environment variables ficus passes through to @program@, on top of the
--- inherited environment. The crypto analyzer is told its time budget: the
--- total timeout less three minutes to assemble, verify and report what it has.
+-- inherited environment. The crypto and AI analyzers are each told their time
+-- budget, in their own variable: the total timeout less three minutes to
+-- assemble, verify and report what they have.
 workflowProgramEnv :: WorkflowProgram -> Map Text Text
 workflowProgramEnv program = case (program, workflowProgramTimeouts program) of
-  (CryptoAnalyzer, Just timeouts) ->
-    Map.singleton "CRYPTO_USAGE_TIME_BUDGET_SECONDS" . toText . show $
-      workflowTotalTimeoutSeconds timeouts - 180
+  (CryptoAnalyzer, Just timeouts) -> budget "CRYPTO_USAGE_TIME_BUDGET_SECONDS" timeouts
+  (AiAnalyzer, Just timeouts) -> budget "AI_INVENTORY_TIME_BUDGET_SECONDS" timeouts
   _ -> Map.empty
+  where
+    budget :: Text -> WorkflowTimeouts -> Map Text Text
+    budget variable timeouts =
+      Map.singleton variable . toText . show $
+        workflowTotalTimeoutSeconds timeouts - 180
 
 -- | The analyzers @ficus x-workflow@ downloads and runs. Each is its own
 -- executable in the analyzer release; ficus picks the release asset by the

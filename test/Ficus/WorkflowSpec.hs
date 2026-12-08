@@ -81,6 +81,12 @@ spec = do
         `shouldBe` Aeson.decodeStrictText
           (expectedArtifactJson "fossa-crypto-analyzer" ",\"idleTimeoutSeconds\":600,\"totalTimeoutSeconds\":1800")
 
+    it "names the AI analyzer for the AI workflow, with its own timeouts" $ do
+      let artifact = workflowRunArtifact AiAnalyzer targetDir workDir
+      Just (Aeson.toJSON artifact)
+        `shouldBe` Aeson.decodeStrictText
+          (expectedArtifactJson "fossa-ai-analyzer" ",\"idleTimeoutSeconds\":600,\"totalTimeoutSeconds\":1800")
+
   describe "per-program limits" $ do
     it "leaves the dependency-usage analyzer on ficus's defaults and environment" $ do
       workflowProgramTimeouts DependencyUsageAnalyzer `shouldBe` Nothing
@@ -92,9 +98,11 @@ spec = do
       workflowProgramTimeouts CryptoAnalyzer `shouldBe` Just (WorkflowTimeouts 600 1800)
       workflowProgramEnv CryptoAnalyzer `shouldBe` Map.singleton "CRYPTO_USAGE_TIME_BUDGET_SECONDS" "1620"
 
-    it "names the AI analyzer for the AI workflow" $ do
-      let artifact = WorkflowRunArtifact (downloadedWorkflowExecutable AiAnalyzer) targetDir workDir
-      Just (Aeson.toJSON artifact) `shouldBe` Aeson.decodeStrictText (expectedArtifactJson "fossa-ai-analyzer")
+    -- Like the crypto analyzer, its model calls are capped at 300 s each and it
+    -- budgets itself to finish inside the total, in its own variable.
+    it "gives the AI analyzer room for model calls and tells it its budget" $ do
+      workflowProgramTimeouts AiAnalyzer `shouldBe` Just (WorkflowTimeouts 600 1800)
+      workflowProgramEnv AiAnalyzer `shouldBe` Map.singleton "AI_INVENTORY_TIME_BUDGET_SECONDS" "1620"
 
   describe "workflow programs" $ do
     -- ficus accepts exactly these names (WorkflowProgram in
