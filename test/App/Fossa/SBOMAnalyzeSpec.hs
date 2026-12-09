@@ -113,7 +113,19 @@ spec = do
   describe "SBOM Analyze with binscan" $ do
     currDir <- runIO getCurrentDir
     let revision = ProjectRevision "firmware" "1.2.3" Nothing Nothing
-        config input cli = SBOMAnalyzeConfig (BaseDir currDir) Fixtures.apiOpts (SBOMFile input) DependencyRebuildReuseCache Nothing (toFlag' False) revision Nothing SevInfo (Just binscanDefaults{binscanCli = cli})
+        config input cli =
+          SBOMAnalyzeConfig
+            { sbomBaseDir = BaseDir currDir
+            , sbomApiOpts = Fixtures.apiOpts
+            , sbomPath = SBOMFile input
+            , sbomRebuild = DependencyRebuildReuseCache
+            , sbomTeam = Nothing
+            , sbomOutputJson = toFlag' False
+            , sbomRevision = revision
+            , debugDir = Nothing
+            , severity = SevInfo
+            , sbomBinscan = Just binscanDefaults{binscanCli = cli}
+            }
 
     when runsShellScripts $ do
       it' "should upload the SBOM binscan builds" $ do

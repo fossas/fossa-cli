@@ -132,12 +132,21 @@ cliParser =
 -- would be dropped, and the binary uploaded to FOSSA as if it were an SBOM.
 binscanParser :: Parser BinscanSettings
 binscanParser =
-  BinscanSettings "binscan-cli"
+  settings
     <$ flag' () (applyFossaStyle <> long "experimental-binscan" <> stringToHelpDoc "Treat the argument as a binary, or a directory of binaries, instead of an SBOM: binscan builds the SBOM on this machine, and only that SBOM is uploaded to FOSSA. Needs `binscan-cli` on PATH, or its location in the BINSCAN_CLI environment variable.")
     <*> limit "binscan-max-seconds" 300 "Fail if binscan is still scanning after this many seconds"
     <*> limit "binscan-max-rss-mb" 1536 "Fail if binscan needs more than this many megabytes of memory"
     <*> flagOpt BinscanLocard (applyFossaStyle <> long "binscan-locard" <> stringToHelpDoc "Also have Locard, a FOSSA service, identify the components binscan cannot. This uploads the binary to Locard. Without this flag, the binary never leaves this machine. Locard credentials are read from the environment (LOCARD_URL, LOCARD_TOKEN, LOCARD_TENANT).")
   where
+    settings :: Int -> Int -> Flag BinscanLocard -> BinscanSettings
+    settings maxSeconds maxRssMb locard =
+      BinscanSettings
+        { binscanCli = "binscan-cli"
+        , binscanMaxSeconds = maxSeconds
+        , binscanMaxRssMb = maxRssMb
+        , binscanLocard = locard
+        }
+
     limit :: String -> Int -> Doc AnsiStyle -> Parser Int
     limit name def description =
       option limitValue $
