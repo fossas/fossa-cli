@@ -224,14 +224,31 @@ instance FromJSON PnpmCatalogs where
 -- > catalogs:
 -- >   react17:
 -- >     react: ^17.0.0
+--
+-- Since pnpm 12.24, the default catalog can also put its entries under
+-- @entries@, next to settings such as @mode@:
+--
+-- > catalog:
+-- >   mode: strict
+-- >   entries:
+-- >     react: ^18.0.0
 newtype WorkspaceCatalogs = WorkspaceCatalogs PnpmCatalogs
   deriving (Show, Eq, Ord)
 
 instance FromJSON WorkspaceCatalogs where
   parseJSON = withObject "Pnpm workspace catalogs" $ \o -> do
-    defaultCatalog <- o .:? "catalog"
+    defaultCatalog <- traverse defaultCatalogEntries =<< o .:? "catalog"
     namedCatalogs <- o .:? "catalogs" .!= mempty
     pure $ WorkspaceCatalogs $ PnpmCatalogs $ maybe namedCatalogs (\catalog -> Map.insert "default" catalog namedCatalogs) defaultCatalog
+    where
+      -- A package named @entries@ has a version string rather than a map, so
+      -- pnpm reads it as an ordinary entry. So does this.
+      defaultCatalogEntries :: Object -> Parser (Map Text Text)
+      defaultCatalogEntries catalog = do
+        nested <- catalog .:? "entries"
+        case nested of
+          Just (Yaml.Object entries) -> parseJSON (Yaml.Object entries)
+          _ -> parseJSON (Yaml.Object catalog)
 
 -- | Resolve a @catalog:@ or @catalog:name@ reference to the catalog's entry
 -- for the package. Any other version string is returned unchanged, as is a
