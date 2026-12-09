@@ -5,6 +5,7 @@ module Strategy.Ruby.GemfileLock (
   Spec (..),
   SpecDep (..),
   DirectDep (..),
+  DependencyOverride (..),
   Section (..),
 ) where
 
@@ -14,7 +15,7 @@ import Data.Foldable (traverse_)
 import Data.Functor (void)
 import Data.Map.Strict (Map)
 import Data.Map.Strict qualified as Map
-import Data.Maybe (fromMaybe)
+import Data.Maybe (catMaybes, fromMaybe, mapMaybe)
 import Data.Set (Set)
 import Data.Set qualified as Set
 import Data.String.Conversion (toString)
@@ -39,6 +40,7 @@ data Section
   | GemSection Remote [Spec]
   | PathSection Remote [Spec]
   | DependencySection [DirectDep]
+  | OverridesSection [DependencyOverride]
   | UnknownSection Text
   deriving (Eq, Ord, Show)
 
@@ -56,6 +58,15 @@ newtype SpecDep = SpecDep
 
 newtype DirectDep = DirectDep
   { directName :: Text
+  }
+  deriving (Eq, Ord, Show)
+
+-- | A row of OVERRIDES like @"B", with: "C", in: "A"@: the dependency of A on
+-- B is replaced by one on C, or dropped when 'overrideWith' is 'Nothing'.
+data DependencyOverride = DependencyOverride
+  { overrideTarget :: Text
+  , overrideWith :: Maybe Text
+  , overrideIn :: Text
   }
   deriving (Eq, Ord, Show)
 
@@ -106,14 +117,10 @@ buildGraph sections =
     -- Bundler::LockfileParser#parse_spec (lib/bundler/lockfile_parser.rb,
     -- Bundler 4.1.0) creates a spec only for a 4-space row under a source's
     -- @specs:@. A 6-space row below it only becomes a dependency of that spec,
-    -- so a gem named there without a row of its own is not in the bundle.
-    --
-    -- Bundler 4.1.0's @override "B", with: nil, in: "A"@ leaves B listed under
-    -- A's row as published while B has no row of its own, and @with: "C"@
-    -- locks C with no row naming it. A dependency on @bundler@ also has no
-    -- spec row. DEPENDENCIES rows are kept as they are: an override never
-    -- changes them, and gems from a PLUGIN SOURCE, which this parser skips,
-    -- have their spec row there.
+    -- so a gem named there without a row of its own is not in the bundle, such
+    -- as @bundler@ itself. DEPENDENCIES rows are kept as they are: an override
+    -- never changes them, and gems from a PLUGIN SOURCE, which this parser
+    -- skips, have their spec row there.
     lockedNames :: Set Text
     lockedNames = Set.fromList $ concatMap (map specName . sectionSpecs) sections
 
@@ -122,7 +129,24 @@ buildGraph sections =
     sectionSpecs (GemSection _ specs) = specs
     sectionSpecs (PathSection _ specs) = specs
     sectionSpecs DependencySection{} = []
+    sectionSpecs OverridesSection{} = []
     sectionSpecs UnknownSection{} = []
+
+    -- The lockfile keeps each spec's dependencies as published, so Bundler
+    -- 4.1.0's @override "B", with: nil, in: "A"@ leaves B under A's row, with
+    -- no row of its own, and @with: "C"@ locks C with no row naming it.
+    -- Bundler applies OVERRIDES with Bundler::Override.rewrite_dependencies
+    -- (lib/bundler/override.rb): the first override whose @in:@ is A and whose
+    -- target is B replaces A's dependency on B with C, or drops it.
+    rewrites :: Map (Text, Text) (Maybe Text)
+    rewrites = Map.fromListWith (\_ first -> first) $ concatMap sectionRewrites sections
+
+    sectionRewrites :: Section -> [((Text, Text), Maybe Text)]
+    sectionRewrites (OverridesSection overrides) = map (\o -> ((overrideIn o, overrideTarget o), overrideWith o)) overrides
+    sectionRewrites _ = []
+
+    rewrite :: Text -> Text -> Maybe Text
+    rewrite from dep = Map.findWithDefault (Just dep) (from, dep) rewrites
 
     addSection :: Has GemfileGrapher sig m => Section -> m ()
     addSection (DependencySection deps) = traverse_ (direct . GemfilePkg . directName) deps
@@ -132,15 +156,14 @@ buildGraph sections =
       traverse_ (addSpec (OtherRemote remote)) specs
     addSection (GemSection remote specs) =
       traverse_ (addSpec (OtherRemote remote)) specs
+    addSection OverridesSection{} = pure ()
     addSection UnknownSection{} = pure ()
 
     addSpec :: Has GemfileGrapher sig m => GemfileLabel -> Spec -> m ()
     addSpec remoteLabel spec = do
       let pkg = GemfilePkg (specName spec)
-      -- Every spec row is a package, even one that no row depends on, such
-      -- as the C of @override "B", with: "C", in: "A"@.
-      deep pkg
-      traverse_ (edge pkg . GemfilePkg) . filter (`Set.member` lockedNames) $ map depName (specDeps spec)
+          deps = mapMaybe (rewrite (specName spec) . depName) (specDeps spec)
+      traverse_ (edge pkg . GemfilePkg) $ filter (`Set.member` lockedNames) deps
       -- add a label for version
       label pkg (GemfileVersion (specVersion spec))
       -- add a label for remote
@@ -149,7 +172,7 @@ buildGraph sections =
 type Parser = Parsec Void Text
 
 findSections :: Parser [Section]
-findSections = manyTill (try gitSectionParser <|> try gemSectionParser <|> try pathSectionParser <|> try dependenciesSectionParser <|> unknownSection) eof
+findSections = manyTill (try gitSectionParser <|> try gemSectionParser <|> try pathSectionParser <|> try dependenciesSectionParser <|> try overridesSectionParser <|> unknownSection) eof
 
 unknownSection :: Parser Section
 unknownSection = UnknownSection <$ scn <*> restOfLine
@@ -292,3 +315,47 @@ findDependency = do
   dep <- findDep
   _ <- ignored
   pure $ DirectDep $ fromMaybe dep $ Text.stripSuffix "!" dep
+
+-- | OVERRIDES, which Bundler::Override#to_lock writes one per line:
+--
+-- > OVERRIDES
+-- >   "em-websocket", with: nil, in: "jekyll"
+-- >   "grpc", with: "grpc-lite", in: "google-cloud-pubsub", version: ">= 1.0"
+-- >   "rack", version: "< 3"
+-- >   :all, ruby: :ignore_upper
+--
+-- Only rows with @in:@ change which gems depend on which. The others change
+-- version requirements, which the locked versions already reflect, so they're
+-- parsed and dropped.
+overridesSectionParser :: Parser Section
+overridesSectionParser = L.nonIndented scn $
+  L.indentBlock scn $ do
+    _ <- chunk "OVERRIDES"
+    pure $ L.IndentMany Nothing (pure . OverridesSection . catMaybes) overrideParser
+
+data LockValue
+  = LockString Text
+  | LockSymbol Text
+  | LockNil
+  deriving (Eq, Ord, Show)
+
+overrideParser :: Parser (Maybe DependencyOverride)
+overrideParser = do
+  target <- (Nothing <$ chunk ":all") <|> (Just <$> quoted)
+  fields <- some ((,) <$> (chunk ", " *> fieldName <* chunk ": ") <*> lockValue)
+  pure $ case (target, lookup "with" fields, lookup "in" fields) of
+    (Just name, Just (LockString with), Just (LockString from)) -> Just (DependencyOverride name (Just with) from)
+    (Just name, Just LockNil, Just (LockString from)) -> Just (DependencyOverride name Nothing from)
+    _ -> Nothing
+  where
+    fieldName :: Parser Text
+    fieldName = takeWhile1P (Just "field name") (\c -> C.isAsciiLower c || c == '_')
+
+    lockValue :: Parser LockValue
+    lockValue =
+      LockString <$> quoted
+        <|> LockSymbol <$> (char ':' *> fieldName)
+        <|> LockNil <$ chunk "nil"
+
+    quoted :: Parser Text
+    quoted = between (char '"') (char '"') (takeWhileP (Just "quoted text") (/= '"'))

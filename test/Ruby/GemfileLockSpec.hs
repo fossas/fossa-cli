@@ -7,6 +7,7 @@ module Ruby.GemfileLockSpec (
 import Data.Map.Strict qualified as Map
 import Data.Set qualified as Set
 import Data.Text (Text)
+import Data.Text qualified as Text
 import Data.Text.IO qualified as TIO
 import DepTypes
 import GraphUtil
@@ -121,6 +122,17 @@ bundlerOverrideSpecs =
   , ("terminal-table", "3.0.2")
   ]
 
+-- | Rows in the form Bundler::Override#to_lock writes at Bundler 4.1.0.
+overridesLock :: Text
+overridesLock =
+  Text.unlines
+    [ "OVERRIDES"
+    , "  \"em-websocket\", with: nil, in: \"jekyll\""
+    , "  \"grpc\", with: \"grpc-lite\", in: \"google-cloud-pubsub\", version: \">= 1.0\""
+    , "  \"rack\", version: \"< 3\""
+    , "  :all, ruby: :ignore_upper"
+    ]
+
 overrideSpec :: T.Spec
 overrideSpec =
   T.describe "gemfile lock with Bundler 4.1.0 dependency overrides" $
@@ -133,8 +145,13 @@ overrideSpec =
             _ -> False
       Set.fromList (map dependencyName deps) `shouldBe'` Set.fromList (map fst bundlerOverrideSpecs)
       filter (not . lockedVersion) deps `shouldBe'` []
-      Graphing.edgesList graph
-        `shouldBe'` [(gem "localgem" "0.1.0" "localgem", gem "kramdown-parser-gfm" "1.1.0" "https://rubygems.org/")]
+      -- Bundler::Override.rewrite_dependencies makes terminal-table depend on
+      -- colorize, and drops kramdown-parser-gfm's dependency on kramdown.
+      Set.fromList (Graphing.edgesList graph)
+        `shouldBe'` Set.fromList
+          [ (gem "localgem" "0.1.0" "localgem", gem "kramdown-parser-gfm" "1.1.0" "https://rubygems.org/")
+          , (gem "terminal-table" "3.0.2" "https://rubygems.org/", gem "colorize" "1.1.0" "https://rubygems.org/")
+          ]
   where
     gem :: Text -> Text -> Text -> Dependency
     gem name version remote =
@@ -164,6 +181,16 @@ spec = do
         , (dependencyTwo, dependencyThree)
         ]
         graph
+
+  T.describe "gemfile lock OVERRIDES parser" $
+    T.it "keeps the overrides that rewrite a dependency" $
+      runParser findSections "" overridesLock
+        `T.shouldBe` Right
+          [ OverridesSection
+              [ DependencyOverride{overrideTarget = "em-websocket", overrideWith = Nothing, overrideIn = "jekyll"}
+              , DependencyOverride{overrideTarget = "grpc", overrideWith = Just "grpc-lite", overrideIn = "google-cloud-pubsub"}
+              ]
+          ]
 
   T.describe "gemfile lock parser" $ do
     T.it "parses error messages into an empty list" $ do
