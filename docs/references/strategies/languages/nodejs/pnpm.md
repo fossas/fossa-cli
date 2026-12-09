@@ -154,6 +154,17 @@ CLI will infer the package name and version using `/${dependencyName}/${dependen
         dev: false
 ```
 
+* A package resolved through a [named registry](https://github.com/pnpm/pnpm/releases/tag/v11.20.0) (pnpm 11.20 and later), such as
+`"is-positive": "npmjs:^1.0.0"`, is keyed `${dependencyName}@${registryName}:${dependencyVersion}` and referred to as
+`${registryName}:${dependencyVersion}`. CLI reports it as an npm dependency of that name and version, without the registry name.
+
+```yaml
+    # Resolves to npm dependency: is-positive with 1.0.0 version
+    is-positive@npmjs:1.0.0:
+        resolution: {integrity: sha512-xxzPGZ4P2uN6rROUa5N9Z7zTX6ERuE0hs6GUOc/cKBLF2NqKc16UwqHMt3tFg4CO6EBTE5UecUasg+3jZx3Ckg==}
+        engines: {node: '>=0.10.0'}
+```
+
 * Peer dependencies will be included in the analysis (they are treated like any other dependency).
 * Pnpm workspaces are supported.
 * Development dependencies (`dev: true`) are ignored by default from analysis. To include them in the analysis, execute CLI with `--include-unused` flag e.g. `fossa analyze --include-unused`.

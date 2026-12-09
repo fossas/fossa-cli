@@ -1,5 +1,9 @@
 # FOSSA CLI Changelog
 
+## Unreleased
+
+- pnpm: packages resolved through a named registry (`npmjs:`, `gh:` or one declared in `namedRegistries`, written by pnpm 11.20 and later) are now reported under their own version, such as `is-positive@1.0.0`, instead of `npmjs:1.0.0`.
+
 ## 3.24.0
 
 - Buildroot: Added native analysis support for Buildroot projects ([#1878](https://github.com/fossas/fossa-cli/pull/1878))

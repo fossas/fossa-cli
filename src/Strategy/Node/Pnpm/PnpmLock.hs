@@ -57,6 +57,7 @@ import Strategy.Node.Pnpm.Types (
   ProjectMapDepMetadata (..),
   Resolution (..),
   TarballResolution (..),
+  registryQualifiedVersion,
   resolveCatalogVersion,
   withoutPeerDepSuffix,
  )
@@ -84,7 +85,12 @@ toDependency ::
   PackageData ->
   Dependency
 toDependency toEnv name maybeVersion (PackageData isDev _ (RegistryResolve _) _ _) =
-  toDep toEnv NodeJSType name (withoutPeerDepSuffix . withoutSymConstraint <$> maybeVersion) isDev
+  toDep toEnv NodeJSType name (reportedVersion <$> maybeVersion) isDev
+  where
+    -- A named-registry version (@work:1.0.0@) is read before the cuts below:
+    -- its registry name may contain the underscore 'withoutSymConstraint'
+    -- cuts at.
+    reportedVersion version = fromMaybe (withoutPeerDepSuffix (withoutSymConstraint version)) (registryQualifiedVersion version)
 toDependency toEnv _ _ (PackageData isDev _ (GitResolve (GitResolution url rev)) _ _) =
   toDep toEnv GitType url (Just rev) isDev
 toDependency toEnv _ _ (PackageData isDev _ (TarballResolve (TarballResolution url)) _ _) =
