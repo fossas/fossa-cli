@@ -178,6 +178,7 @@ spec = do
   spec_buildGraph
   spec_parse
   spec_ignoreCarriageReturn
+  spec_ignorePunctuationPath
 
 spec_buildGraph :: Spec
 spec_buildGraph =
@@ -556,3 +557,20 @@ ignoreCrGomod =
     , modLocalReplaces = mempty
     , modExcludes = []
     }
+
+-- Go 1.25.0's lexer (readToken in modfile/read.go) reads each of "()[]{},"
+-- as a token of its own, and parseLine/parseStmt pass it to the "ignore" case
+-- of (*File).add as the one argument; parseString accepts it because it has no
+-- quote. So `go mod edit -json` accepts each file below, lists
+-- x.org/y v1.0.0 and reports the punctuation character as the ignored path.
+spec_ignorePunctuationPath :: Spec
+spec_ignorePunctuationPath =
+  describe "ignore directive whose path is a punctuation token" $ do
+    it "parses `ignore ,`" $
+      runParser gomodParser "" "module m\nignore ,\nrequire x.org/y v1.0.0\n" `shouldParse` ignoreCrGomod
+    it "parses `ignore )`" $
+      runParser gomodParser "" "module m\nignore )\nrequire x.org/y v1.0.0\n" `shouldParse` ignoreCrGomod
+    it "parses `ignore [`, `ignore ]`, `ignore {` and `ignore }`" $
+      runParser gomodParser "" "module m\nignore [\nignore ]\nignore {\nignore }\nrequire x.org/y v1.0.0\n" `shouldParse` ignoreCrGomod
+    it "parses an ignore block with `(`, `,`, `[`, `]`, `{` and `}` lines" $
+      runParser gomodParser "" "module m\nignore (\n\t(\n\t,\n\t[\n\t]\n\t{\n\t}\n)\nrequire x.org/y v1.0.0\n" `shouldParse` ignoreCrGomod
