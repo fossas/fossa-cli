@@ -6,6 +6,7 @@ module Pnpm.PnpmLockSpec (
 
 import Data.ByteString qualified as BS
 import Data.ByteString.Char8 qualified as BS8
+import Data.Map.Strict qualified as Map
 import Data.Set qualified as Set
 import Data.String.Conversion (toString)
 import Data.Text (Text)
@@ -29,6 +30,7 @@ import Path (Abs, File, Path, mkRelFile, (</>))
 import Path.IO (getCurrentDir)
 import Strategy.Node.Pnpm.PnpmLock (buildGraph, parsePnpmLockfile, resolveImporterKey)
 import Strategy.Node.Pnpm.Types (RegistryResolution (..), Resolution (..))
+import Strategy.Node.Pnpm.V13 (Implied (..), impliedVersion, linkPath)
 import Strategy.Node.Pnpm.V4_8 (getPkgNameVersionV5, getPkgNameVersionV6)
 import Strategy.Node.Pnpm.V9 (getPkgNameVersionV9)
 import Test.Hspec (Expectation, Spec, describe, expectationFailure, it, runIO, shouldBe, shouldContain, shouldNotContain)
@@ -160,6 +162,12 @@ spec = do
     describe "variations resolution" $ checkGraph pnpmLockV11Runtime (pnpmLockV11RuntimeSpec "node")
     describe "binary resolution" $ checkGraph pnpmLockV11RuntimeBinary (pnpmLockV11RuntimeSpec "bun")
     resolutionSpec
+
+  -- Written by pnpm 12.19.0 for a workspace that sets `lockfile: {format: v13}`
+  -- and a config dependency, whose env document pnpm still writes as 9.0.
+  let pnpmLockV13 = currentDir </> $(mkRelFile "test/Pnpm/testdata/pnpm-13-workspace/pnpm-lock.yaml")
+  describe "works with the v13 lockfile format" $ checkGraph pnpmLockV13 pnpmLockV13Spec
+  impliedVersionSpec
 
   parsePnpmLockfileSpec
   packageKeySpec
@@ -405,6 +413,11 @@ parsePnpmLockfileSpec = describe "parsePnpmLockfile" $ do
       Left err -> toString err `shouldContain` "inconsistent lockfileVersions"
       Right _ -> expectationFailure "expected an inconsistent-version error"
 
+  it "accepts a 9.0 env document beside a 13.0 project document" $
+    case parsePnpmLockfile (BS8.pack nextFormatDocs) of
+      Left err -> expectationFailure (toString err)
+      Right lockfiles -> expectDirect [mkProdDep "a@1.0.0", mkProdDep "b@2.0.0"] (buildGraph Nothing lockfiles)
+
   it "rejects versions that share a constructor but differ in raw version" $
     case parsePnpmLockfile (BS8.pack sameConstructorVersionMismatchDocs) of
       Left err -> toString err `shouldContain` "inconsistent lockfileVersions"
@@ -414,6 +427,77 @@ parsePnpmLockfileSpec = describe "parsePnpmLockfile" $ do
     case parsePnpmLockfile (BS8.pack threeDocumentDocs) of
       Left err -> toString err `shouldContain` "more than two YAML documents"
       Right _ -> expectationFailure "expected a too-many-documents error"
+
+pnpmLockV13Spec :: Graphing Dependency -> Spec
+pnpmLockV13Spec graph = do
+  let prodPackages = Set.fromList . map nameVersion . filter (\dep -> dependencyType dep == NodeJSType && EnvProduction `Set.member` dependencyEnvironments dep) $ Graphing.vertexList graph
+      nameVersion dep = (dependencyName dep, dependencyVersion dep)
+  it "reports the registry packages `pnpm list --prod` lists as production" $
+    -- Copied from `pnpm list --recursive --depth Infinity --json --prod`.
+    prodPackages
+      `shouldBe` Set.fromList
+        ( map
+            (\(name, version) -> (name, Just (CEq version)))
+            [ ("is-buffer", "1.1.6")
+            , ("is-even", "1.0.0")
+            , ("is-number", "3.0.0")
+            , ("is-number", "4.0.0")
+            , ("is-number", "6.0.0")
+            , ("is-number", "7.0.0")
+            , ("is-odd", "0.1.2")
+            , ("is-odd", "2.0.0")
+            , ("is-odd", "3.0.1")
+            , ("is-plain-object", "5.0.0")
+            , ("is-positive", "3.1.0")
+            , ("is-windows", "1.0.2")
+            , ("js-tokens", "4.0.0")
+            , ("kind-of", "3.2.2")
+            , ("loose-envify", "1.4.0")
+            , ("react", "18.2.0")
+            , ("use-sync-external-store", "1.2.0")
+            ]
+        )
+  it "keeps each peer snapshot's environment to the referrers that pick it" $ do
+    -- use-sync-external-store has a snapshot for each react; only the dev
+    -- dependencies of packages/a pick the react 17 one.
+    expectDep (mkDevDep "react@17.0.2") graph
+    expectDep (mkDevDep "object-assign@4.1.1") graph
+    expectDep (mkDevDep "zustand@4.5.2") graph
+    expectEdge graph (mkBothEnvDep "use-sync-external-store@1.2.0") (mkDevDep "react@17.0.2")
+    expectEdge graph (mkBothEnvDep "use-sync-external-store@1.2.0") (mkBothEnvDep "react@18.2.0")
+  it "reports git and tarball packages and the env document's config dependency" $ do
+    let gitPkg = filter ((== GitType) . dependencyType) (Graphing.vertexList graph)
+    map dependencyVersion gitPkg `shouldBe` [Just (CEq "dfc39581fff46ba2aff73b7e81b5d61a62e2f45a")]
+    expectDep (Dependency URLType "file:tar-pkg-0.0.7.tgz" Nothing mempty (Set.singleton EnvProduction) mempty) graph
+    Graphing.directList graph `shouldContain` [mkProdDep "is-positive@3.1.0"]
+    expectEdge graph (head gitPkg) (mkProdDep "is-number@4.0.0")
+
+-- | The versions pnpm's next format leaves out, where a specifier implies one.
+impliedVersionSpec :: Spec
+impliedVersionSpec = describe "impliedVersion" $ do
+  let implied =
+        Implied
+          { impliedCatalogs = Map.singleton "default" (Map.fromList [("react", ("18.2.0", "18.2.0")), ("odd", ("npm:is-odd@^3", "3.0.1"))])
+          , impliedInjected = Map.singleton "inj" "packages/inj"
+          , impliedLinked = Map.fromList [("b", "packages/b"), ("inj", "packages/inj2")]
+          }
+      version = impliedVersion implied "packages/a"
+  it "reads exact versions and npm aliases" $ do
+    version "is-odd" "3.0.1" `shouldBe` Just "3.0.1"
+    version "odd" "npm:is-odd@3.0.1" `shouldBe` Just "is-odd@3.0.1"
+  it "reads catalog entries" $ do
+    version "react" "catalog:" `shouldBe` Just "18.2.0"
+    version "odd" "catalog:default" `shouldBe` Just "is-odd@3.0.1"
+    version "react" "catalog:other" `shouldBe` Nothing
+  it "reads linked and injected workspace packages" $ do
+    version "b" "workspace:*" `shouldBe` Just "link:../b"
+    version "alias" "workspace:b@^1.0.0" `shouldBe` Just "link:../b"
+    impliedVersion implied{impliedLinked = mempty} "." "inj" "workspace:*" `shouldBe` Just "file:packages/inj"
+    impliedVersion implied{impliedLinked = mempty} "." "alias" "workspace:inj@*" `shouldBe` Just "inj@file:packages/inj"
+    version "inj" "workspace:*" `shouldBe` Nothing
+  it "builds link paths between importers" $ do
+    linkPath "." "packages/a" `shouldBe` "packages/a"
+    linkPath "packages/a" "." `shouldBe` "../.."
 
 -- | The name and version each lockfile format's key parser reads from a
 -- @packages@ key: every reported pnpm dependency gets both from there.
@@ -506,6 +590,22 @@ mixedVersionDocs =
     , "packages:"
     , "  a@1.0.0:"
     , "    resolution: {integrity: sha512-b==}"
+    ]
+
+nextFormatDocs :: String
+nextFormatDocs =
+  unlines
+    [ "---"
+    , "lockfileVersion: '9.0'"
+    , "importers:"
+    , "  .:"
+    , "    configDependencies:"
+    , "      a: {specifier: 1.0.0, version: 1.0.0}"
+    , "packages:"
+    , "  a@1.0.0:"
+    , "    resolution: {integrity: sha512-a==}"
+    , "---"
+    , "{\"lockfileVersion\": \"13.0\", \"projects\": {\".\": {\"dependencies\": {\"b\": \"2.0.0\",},},}, \"packages\": {\"b@2.0.0\": {\"integrity\": \"sha512-b==\",},},}"
     ]
 
 -- Both documents classify as the same variant (LockfileV678), but the raw

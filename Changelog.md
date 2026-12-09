@@ -1,5 +1,9 @@
 # FOSSA CLI Changelog
 
+## Unreleased
+
+- pnpm: `pnpm-lock.yaml` files in the experimental 13.0 format, which pnpm 12.19 writes with `lockfile: {format: v13}`, are now analyzed instead of failing with `key "resolution" not found`.
+
 ## 3.24.0
 
 - Buildroot: Added native analysis support for Buildroot projects ([#1878](https://github.com/fossas/fossa-cli/pull/1878))

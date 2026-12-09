@@ -502,6 +502,7 @@ library
     Strategy.Node.PackageJson
     Strategy.Node.Pnpm.PnpmLock
     Strategy.Node.Pnpm.Types
+    Strategy.Node.Pnpm.V13
     Strategy.Node.Pnpm.V4_8
     Strategy.Node.Pnpm.V9
     Strategy.Node.Pnpm.Workspace

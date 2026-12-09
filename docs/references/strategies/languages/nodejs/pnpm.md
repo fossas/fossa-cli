@@ -158,7 +158,8 @@ CLI will infer the package name and version using `/${dependencyName}/${dependen
 * Pnpm workspaces are supported.
 * Development dependencies (`dev: true`) are ignored by default from analysis. To include them in the analysis, execute CLI with `--include-unused` flag e.g. `fossa analyze --include-unused`.
 * Optional dependencies are included in the analysis by default. They can be ignored in FOSSA UI.
-* `fossa-cli` supports lockFileVersion: 4.x, 5.x, 6.x, 7.x, 8.x, and 9.x.
+* `fossa-cli` supports lockFileVersion: 4.x, 5.x, 6.x, 7.x, 8.x, 9.x, and 13.0.
+* lockFileVersion 13.0 is the experimental format pnpm 12.19 and later write when `pnpm-workspace.yaml` sets `lockfile: {format: v13}`. Its `projects` and `packages` are read as pnpm reads them: a dependency written as its specifier alone gets the version that specifier implies (an exact version, an `npm:` alias, a `link:` or `file:` path, a `catalog:` entry, or a `workspace:` package), and a package installed with several sets of peers is a separate node for each, picked by the peers of the package or project that depends on it.
 
 ### Workspace Build Targets
 

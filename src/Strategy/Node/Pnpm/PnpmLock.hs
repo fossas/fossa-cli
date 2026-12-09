@@ -10,7 +10,7 @@ module Strategy.Node.Pnpm.PnpmLock (
 import Control.Applicative ((<|>))
 import Control.Effect.Diagnostics (Diagnostics, Has, context, errSupport, fatal)
 import Control.Monad (when)
-import Data.Aeson.Types (Value, parseEither, parseJSON)
+import Data.Aeson.Types (Parser, Value, parseEither, parseJSON)
 import Data.ByteString (ByteString)
 import Data.Foldable (for_)
 import Data.HashMap.Strict qualified as HashMap
@@ -60,6 +60,7 @@ import Strategy.Node.Pnpm.Types (
   resolveCatalogVersion,
   withoutPeerDepSuffix,
  )
+import Strategy.Node.Pnpm.V13 (declaresNextFormat, lockfileMajor, parseNextLockfile)
 import Strategy.Node.Pnpm.V4_8 (
   buildGraphConfigV4or5,
   buildGraphConfigV678,
@@ -380,14 +381,14 @@ buildGraphOne selection lockfile = case lockfile of
 parsePnpmLockfile :: ByteString -> Either Text (NonEmpty PnpmLockfile)
 parsePnpmLockfile contents = case decodeAllEither' contents of
   Left err -> Left . toText $ prettyPrintParseException err
-  Right (docs :: [Value]) -> case traverse (parseEither parseJSON) docs of
+  Right (docs :: [Value]) -> case traverse (parseEither parseDocument) docs of
     Left err -> Left . toText $ "malformed lockfile document: " <> err
     Right [] -> Left "no YAML documents found"
     Right [one] -> Right (one :| [])
     Right [one, two] ->
-      -- Both documents of one stream declare the same lockfileVersion
-      -- (https://pnpm.io/lockfile); disagreement is not pnpm output.
-      if lockfileVersion one == lockfileVersion two
+      -- Documents whose versions disagree otherwise than 'versionsAgree'
+      -- allows are not pnpm output.
+      if versionsAgree (lockfileVersion one) (lockfileVersion two)
         then Right (one :| [two])
         else Left "multi-document lockfile with inconsistent lockfileVersions across documents"
     Right _ ->
@@ -395,8 +396,22 @@ parsePnpmLockfile contents = case decodeAllEither' contents of
       -- lockfile (https://pnpm.io/lockfile) — so more is not pnpm output.
       Left "pnpm-lock.yaml contains more than two YAML documents; pnpm writes at most two, an env lockfile and a project lockfile (see https://pnpm.io/lockfile)"
 
--- Both documents of one stream declare the same lockfileVersion
--- (https://pnpm.io/lockfile); disagreement is not pnpm output.
+-- | A document in pnpm's next format ('Strategy.Node.Pnpm.V13') is read into
+-- the v9 shape, as pnpm itself reads it; any other by its 'FromJSON' instance.
+parseDocument :: Value -> Parser PnpmLockfile
+parseDocument value =
+  if declaresNextFormat value
+    then LockfileV9 <$> parseNextLockfile value
+    else parseJSON value
+
+-- | Both documents of one stream declare the same lockfileVersion
+-- (https://pnpm.io/lockfile), except that the env document's format follows
+-- the pnpm major the project pins, not the project document's: pnpm 12 writes
+-- a 9.0 env document beside a 13.0 project document (pnpm's
+-- @EnvDocumentFormat::for_pnpm@), and from pnpm 14 on a 13.0 one beside either.
+versionsAgree :: Text -> Text -> Bool
+versionsAgree one two = one == two || Set.fromList (map lockfileMajor [one, two]) == Set.fromList [Just 9, Just 13]
+
 lockfileVersion :: PnpmLockfile -> Text
 lockfileVersion (LockfileV4Or5 (PnpmLockfileV4Or5 b)) = lockfileRawVersion b
 lockfileVersion (LockfileV678 (PnpmLockfileV678 b)) = lockfileRawVersion b
