@@ -2,7 +2,7 @@
 
 ## Unreleased
 
-- Go modules: `go.mod` files with Go 1.25 `ignore` directives no longer fail analysis.
+- Go modules: `go.mod` files with Go 1.25 `ignore` directives, or with a carriage return between the parts of a directive, no longer fail analysis.
 
 ## 3.24.0
 

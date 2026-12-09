@@ -177,6 +177,7 @@ spec :: Spec
 spec = do
   spec_buildGraph
   spec_parse
+  spec_ignoreCarriageReturn
 
 spec_buildGraph :: Spec
 spec_buildGraph =
@@ -255,14 +256,13 @@ spec_parse = do
       runParser gomodParser "" goModWithIgnoreEdgeCases `shouldParse` gomodWithIgnoreEdgeCases
 
     -- Go 1.25.0 rejects each of these with "ignore directive expects exactly one
-    -- argument" or "invalid quoted string".
+    -- argument", "invalid quoted string" or "unexpected newline in string".
     it "fails on ignore directives Go rejects" $ do
       runParser gomodParser "" `shouldFailOn` "module m\nignore a b\n"
       runParser gomodParser "" `shouldFailOn` "module m\nignore\n"
       runParser gomodParser "" `shouldFailOn` "module m\nignore `a`\n"
       runParser gomodParser "" `shouldFailOn` "module m\nignore a'b\n"
       runParser gomodParser "" `shouldFailOn` "module m\nignore \"a\n"
-      runParser gomodParser "" `shouldFailOn` "module m\nignore \"\\q\"\n"
 
 gomodWithRetract :: Gomod
 gomodWithRetract =
@@ -526,6 +526,29 @@ require x.org/y v1.0.0
 
 gomodWithIgnoreEdgeCases :: Gomod
 gomodWithIgnoreEdgeCases =
+  Gomod
+    { modName = "m"
+    , modRequires = [Require "x.org/y" (semver 1 0 0)]
+    , modReplaces = mempty
+    , modLocalReplaces = mempty
+    , modExcludes = []
+    }
+
+-- Go 1.25.0's lexer (readToken in modfile/read.go) skips '\r' like a space
+-- between tokens, so `go mod edit -json` accepts each file below and lists
+-- x.org/y v1.0.0 for it.
+spec_ignoreCarriageReturn :: Spec
+spec_ignoreCarriageReturn =
+  describe "ignore directive with a carriage return between tokens" $ do
+    it "parses `ignore\\r./a`" $
+      runParser gomodParser "" "module m\nignore\r./a\nrequire x.org/y v1.0.0\n" `shouldParse` ignoreCrGomod
+    it "parses `ignore\\r(` blocks" $
+      runParser gomodParser "" "module m\nignore\r(\n./a\n)\nrequire x.org/y v1.0.0\n" `shouldParse` ignoreCrGomod
+    it "parses `require\\rx.org/y`" $
+      runParser gomodParser "" "module m\nrequire\rx.org/y v1.0.0\n" `shouldParse` ignoreCrGomod
+
+ignoreCrGomod :: Gomod
+ignoreCrGomod =
   Gomod
     { modName = "m"
     , modRequires = [Require "x.org/y" (semver 1 0 0)]
