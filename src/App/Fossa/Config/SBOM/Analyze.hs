@@ -5,6 +5,7 @@ module App.Fossa.Config.SBOM.Analyze (
   JsonOutput (..),
   SBOMAnalyzeConfig (..),
   BinscanSettings (..),
+  BinscanLocard (..),
   SBOMAnalyzeOptions (..),
   SBOMScanDestination (..),
   cliParser,
@@ -81,16 +82,19 @@ instance ToJSON SBOMAnalyzeConfig where
   toEncoding = genericToEncoding defaultOptions
 
 -- | The argument is a binary, not an SBOM: binscan builds the SBOM on this machine and only
--- that SBOM goes to FOSSA.
+-- that SBOM goes to FOSSA. The binary itself leaves the machine only with 'BinscanLocard'.
 data BinscanSettings = BinscanSettings
   { binscanCli :: FilePath
   , binscanMaxSeconds :: Int
   , binscanMaxRssMb :: Int
+  , binscanLocard :: Flag BinscanLocard
   }
   deriving (Eq, Ord, Show, Generic)
 
 instance ToJSON BinscanSettings where
   toEncoding = genericToEncoding defaultOptions
+
+data BinscanLocard = BinscanLocard deriving (Generic)
 
 data SBOMAnalyzeOptions = SBOMAnalyzeOptions
   { analyzeCommons :: App.Fossa.Config.Common.CommonOpts
@@ -124,14 +128,15 @@ cliParser =
     <*> sbomFileArg
     <*> optional binscanParser
 
--- | The limits parse only next to @--experimental-binscan@. Alone they would be dropped,
--- and the binary uploaded to FOSSA as if it were an SBOM.
+-- | The limits and the Locard switch parse only next to @--experimental-binscan@. Alone they
+-- would be dropped, and the binary uploaded to FOSSA as if it were an SBOM.
 binscanParser :: Parser BinscanSettings
 binscanParser =
   BinscanSettings "binscan-cli"
     <$ flag' () (applyFossaStyle <> long "experimental-binscan" <> stringToHelpDoc "Treat the argument as a binary, or a directory of binaries, instead of an SBOM: binscan builds the SBOM on this machine, and only that SBOM is uploaded to FOSSA. Needs `binscan-cli` on PATH, or its location in the BINSCAN_CLI environment variable.")
     <*> limit "binscan-max-seconds" 300 "Fail if binscan is still scanning after this many seconds"
     <*> limit "binscan-max-rss-mb" 1536 "Fail if binscan needs more than this many megabytes of memory"
+    <*> flagOpt BinscanLocard (applyFossaStyle <> long "binscan-locard" <> stringToHelpDoc "Also have Locard, a FOSSA service, identify the components binscan cannot. This uploads the binary to Locard. Without this flag, the binary never leaves this machine. Locard credentials are read from the environment (LOCARD_URL, LOCARD_TOKEN, LOCARD_TENANT).")
   where
     limit :: String -> Int -> Doc AnsiStyle -> Parser Int
     limit name def description =

@@ -11,7 +11,7 @@ module App.Fossa.SBOM.Analyze (
 import App.Fossa.API.BuildLink (getFossaBuildUrl)
 import App.Fossa.Analyze.Upload (buildProjectSummary)
 import App.Fossa.Config.SBOM
-import App.Fossa.Config.SBOM.Analyze (BinscanSettings (..), JsonOutput (JsonOutput))
+import App.Fossa.Config.SBOM.Analyze (BinscanLocard (BinscanLocard), BinscanSettings (..), JsonOutput (JsonOutput))
 import App.Fossa.PreflightChecks (PreflightCommandChecks (..), preflightChecks)
 import App.Types (ComponentUploadFileType (..), ProjectMetadata (..), ProjectRevision (..))
 import Control.Carrier.Debug (Debug)
@@ -167,6 +167,7 @@ runBinscan ::
   m ()
 runBinscan settings input dir = do
   logSticky $ "Building the SBOM of '" <> toText input <> "' with binscan"
+  when useLocard . logInfo . pretty $ "binscan uploads the binaries in '" <> toText input <> "' to Locard (--binscan-locard)"
   result <- sendIO $
     withFile (toFilePath $ dir </> binscanSBOM) WriteMode $ \out ->
       withFile (toFilePath $ dir </> binscanNotices) WriteMode $ \err ->
@@ -197,14 +198,24 @@ runBinscan settings input dir = do
             . Diag.fatalText
             $ "binscan did not finish within " <> toText (show backstopSeconds) <> " seconds"
   where
-    backstopSeconds :: Int
-    backstopSeconds = binscanMaxSeconds settings + 30
+    useLocard :: Bool
+    useLocard = fromFlag BinscanLocard $ binscanLocard settings
 
+    backstopSeconds :: Int
+    backstopSeconds = binscanMaxSeconds settings + 30 + (if useLocard then locardSeconds else 0)
+
+-- | How long binscan waits for Locard once its own scan is done. It is passed to binscan
+-- rather than left to its default, so that the backstop in 'runBinscan' can allow for it.
+locardSeconds :: Int
+locardSeconds = 900
+
+-- | Locard is asked only with 'BinscanLocard': without @--locard@, binscan makes no request.
 binscanArgs :: BinscanSettings -> FilePath -> [String]
 binscanArgs settings input =
   ["--format", "cyclonedx", "--compact"]
     <> ["--max-seconds", show $ binscanMaxSeconds settings]
     <> ["--max-rss", show $ binscanMaxRssMb settings * 1024 * 1024]
+    <> (if fromFlag BinscanLocard (binscanLocard settings) then ["--locard", "--locard-timeout", show locardSeconds] else [])
     <> ["--", input]
 
 -- | The limit binscan stopped at, if its stderr says it stopped at one. binscan still exits 0

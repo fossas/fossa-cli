@@ -77,16 +77,16 @@ spec = do
       opts <- parseArgString cliParser "test/App/Fossa/SBOM/testdata/sampleCycloneDX.json"
       binscanOpts opts `shouldBe'` Nothing
 
-    it' "should default the binscan limits" $ do
+    it' "should default the binscan limits, with Locard off" $ do
       opts <- parseArgString cliParser "--experimental-binscan firmware.bin"
       binscanOpts opts `shouldBe'` Just binscanDefaults
 
-    it' "should parse the binscan limits" $ do
-      opts <- parseArgString cliParser "--experimental-binscan --binscan-max-seconds 60 --binscan-max-rss-mb 512 firmware.bin"
-      binscanOpts opts `shouldBe'` Just binscanDefaults{binscanMaxSeconds = 60, binscanMaxRssMb = 512}
+    it' "should parse the binscan limits and --binscan-locard" $ do
+      opts <- parseArgString cliParser "--experimental-binscan --binscan-max-seconds 60 --binscan-max-rss-mb 512 --binscan-locard firmware.bin"
+      binscanOpts opts `shouldBe'` Just binscanDefaults{binscanMaxSeconds = 60, binscanMaxRssMb = 512, binscanLocard = toFlag' True}
 
     it' "should reject binscan options without --experimental-binscan" $
-      for_ ["--binscan-max-seconds 60", "--binscan-max-rss-mb 512"] $ \option ->
+      for_ ["--binscan-locard", "--binscan-max-seconds 60", "--binscan-max-rss-mb 512"] $ \option ->
         parses (option <> " firmware.bin") `shouldBe'` False
 
     it' "should reject a binscan limit that is not above zero" $
@@ -121,9 +121,11 @@ spec = do
       expectFatal' . analyzeInternal $
         config "firmware.bin" "test/App/Fossa/SBOM/testdata/no-such-binscan-cli"
 
-    it' "should pass the limits to binscan" $
+    it' "should ask Locard only with --binscan-locard" $ do
       binscanArgs binscanDefaults "firmware.bin"
         `shouldBe'` ["--format", "cyclonedx", "--compact", "--max-seconds", "300", "--max-rss", "1610612736", "--", "firmware.bin"]
+      binscanArgs binscanDefaults{binscanLocard = toFlag' True} "firmware.bin"
+        `shouldBe'` ["--format", "cyclonedx", "--compact", "--max-seconds", "300", "--max-rss", "1610612736", "--locard", "--locard-timeout", "900", "--", "firmware.bin"]
 
     it' "should find the limit binscan stopped at" $ do
       binscanLimitHit
@@ -135,8 +137,10 @@ spec = do
         `shouldBe'` Just "time (300 s)"
       binscanLimitHit "binscan: stopped early at a limit: memory (1536 MB); results are partial\n" `shouldBe'` Just "memory (1536 MB)"
 
-    it' "should not read another binscan warning as a limit" $
+    it' "should not read another binscan warning as a limit" $ do
       binscanLimitHit "binscan: app.tar is a container image whose manifest or a layer cannot be read; it was not scanned\n"
+        `shouldBe'` Nothing
+      binscanLimitHit "binscan: the Locard lookup failed (LOCARD_TOKEN is not set); the findings below are binscan's own, with nothing from Locard\n"
         `shouldBe'` Nothing
 
 parses :: String -> Bool
@@ -160,6 +164,7 @@ binscanDefaults =
     { binscanCli = "binscan-cli"
     , binscanMaxSeconds = 300
     , binscanMaxRssMb = 1536
+    , binscanLocard = toFlag' False
     }
 
 expectOrganization :: Has MockApi sig m => m ()
