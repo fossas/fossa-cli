@@ -2,7 +2,7 @@
 
 ## Unreleased
 
-- Go modules: `go.mod` files with Go 1.25 `ignore` directives, or with a carriage return between the parts of a directive, no longer fail analysis.
+- Go modules: `go.mod` files with Go 1.25 `ignore` directives, or with a carriage return between the parts of a directive, no longer fail analysis. ([#1896](https://github.com/fossas/fossa-cli/pull/1896))
 
 ## 3.24.0
 
