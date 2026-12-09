@@ -359,7 +359,7 @@ nameOrder :: Text -> (Maybe Text, Text)
 nameOrder name = fromMaybe (Nothing, name) $ parseMaybe scoped name
   where
     scoped :: TextParser (Maybe Text, Text)
-    scoped = (,) <$> (Just <$> (char '@' *> takeWhileP Nothing (/= '/') <* char '/')) <*> takeRest
+    scoped = (,) . Just <$> (char '@' *> takeWhileP Nothing (/= '/') <* char '/') <*> takeRest
 
 data Walk = Walk {walkParent :: Map Sid Referrer, walkVisited :: Set Sid, walkStack :: [Sid]}
 
