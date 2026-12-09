@@ -174,9 +174,11 @@ spec = do
   -- Infinity --json` prints for each project.
   let pnpmLockV11NamedRegistries = currentDir </> $(mkRelFile "test/Pnpm/testdata/pnpm-11-named-registries/pnpm-lock.yaml")
   let pnpmLockV11NamedRegistriesTransitive = currentDir </> $(mkRelFile "test/Pnpm/testdata/pnpm-11-named-registries-transitive/pnpm-lock.yaml")
+  let pnpmLockV11NamedRegistryTarball = currentDir </> $(mkRelFile "test/Pnpm/testdata/pnpm-11-named-registry-tarball/pnpm-lock.yaml")
   describe "named-registry packages" $ do
     checkGraph pnpmLockV11NamedRegistries pnpmLockV11NamedRegistriesSpec
     checkGraph pnpmLockV11NamedRegistriesTransitive pnpmLockV11NamedRegistriesTransitiveSpec
+    checkGraph pnpmLockV11NamedRegistryTarball pnpmLockV11NamedRegistryTarballSpec
 
   parsePnpmLockfileSpec
   packageKeySpec
@@ -951,6 +953,18 @@ pnpmLockV11NamedRegistriesSpec graph =
       graph
     expectEdge graph (mkProdDep "is-odd@3.0.1") (mkProdDep "is-number@6.0.0")
     expectEdge graph (mkProdDep "is-even@1.0.0") (mkProdDep "is-odd@0.1.2")
+
+-- pnpm 11.20.0 wrote this lockfile with @namedRegistries: {work: https://registry.yarnpkg.com/}@.
+-- The tarball is on another host, so pnpm writes its URL next to the integrity hash, as it
+-- always does for @gh:@ packages. @pnpm list@ reports is-positive 1.0.0.
+pnpmLockV11NamedRegistryTarballSpec :: Graphing Dependency -> Spec
+pnpmLockV11NamedRegistryTarballSpec graph =
+  it "reports a named-registry package with a tarball URL as an npm package" $
+    expectDirect
+      [ mkProdDep "is-odd@3.0.1"
+      , mkProdDep "is-positive@1.0.0"
+      ]
+      graph
 
 pnpmLockV11NamedRegistriesTransitiveSpec :: Graphing Dependency -> Spec
 pnpmLockV11NamedRegistriesTransitiveSpec graph =

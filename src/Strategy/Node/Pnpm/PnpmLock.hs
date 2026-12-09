@@ -93,6 +93,12 @@ toDependency toEnv name maybeVersion (PackageData isDev _ (RegistryResolve _) _ 
     reportedVersion version = fromMaybe (withoutPeerDepSuffix (withoutSymConstraint version)) (registryQualifiedVersion version)
 toDependency toEnv _ _ (PackageData isDev _ (GitResolve (GitResolution url rev)) _ _) =
   toDep toEnv GitType url (Just rev) isDev
+-- pnpm writes a tarball URL next to the integrity hash when it can't derive the URL from the
+-- registry, as for every @gh:@ package. When the key has a named-registry version
+-- (@is-positive\@gh:1.0.0@), the package still came from that registry.
+toDependency toEnv name (Just version) (PackageData isDev _ (TarballResolve _) _ _)
+  | Just registryVersion <- registryQualifiedVersion version =
+      toDep toEnv NodeJSType name (Just registryVersion) isDev
 toDependency toEnv _ _ (PackageData isDev _ (TarballResolve (TarballResolution url)) _ _) =
   toDep toEnv URLType url Nothing isDev
 toDependency toEnv _ _ (PackageData isDev (Just name) (DirectoryResolve _) _ _) =

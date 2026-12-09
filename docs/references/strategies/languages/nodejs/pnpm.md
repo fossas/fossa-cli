@@ -112,7 +112,10 @@ FOSSA will use provided `repo` and `commit` attribute to analyze this dependency
 ```
 
 * If the dependency was resolved using tarball (`resolution` will have `tarball` attribute)
-FOSSA will use provided URL address to download and analyze this dependency.
+FOSSA will use provided URL address to download and analyze this dependency. The exception is a
+package from a named registry. Its key has the registry name before the version, such as
+`is-positive@gh:1.0.0`. pnpm writes a tarball URL for every `gh:` package. FOSSA reports such a
+package as an npm dependency of that name and version.
 
 ```yaml
     # FOSSA will analyze lodash from the tarball URL.
