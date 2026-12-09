@@ -27,6 +27,7 @@ import Strategy.Node.Pnpm.Types (
   RegistryResolution (..),
   Resolution (..),
   TarballResolution (..),
+  WorkspaceCatalogs (..),
   withoutPeerDepSuffix,
  )
 import Test.Hspec (Spec, describe, it, shouldBe, shouldSatisfy)
@@ -46,8 +47,25 @@ baseOf (LockfileV4Or5 (PnpmLockfileV4Or5 b)) = b
 baseOf (LockfileV678 (PnpmLockfileV678 b)) = b
 baseOf (LockfileV9 v9) = lockfileBase v9
 
+decodeWorkspaceCatalogs :: Text -> Either String (Map.Map Text (Map.Map Text Text))
+decodeWorkspaceCatalogs = fmap (\(WorkspaceCatalogs catalogs) -> catalogEntries catalogs) . first show . Yaml.decodeEither' . encodeUtf8
+
 spec :: Spec
 spec = do
+  describe "pnpm-workspace.yaml catalogs" $ do
+    let expected = Map.fromList [("default", Map.fromList [("react", "^18.0.0")]), ("react17", Map.fromList [("react", "^17.0.0")])]
+    it "reads a default catalog whose entries are at the top level" $
+      decodeWorkspaceCatalogs (Text.unlines ["catalog:", "  react: ^18.0.0", "catalogs:", "  react17:", "    react: ^17.0.0"])
+        `shouldBe` Right expected
+
+    it "reads a default catalog whose entries are under `entries`, next to its settings" $
+      decodeWorkspaceCatalogs (Text.unlines ["catalog:", "  mode: strict", "  unused: prune", "  entries:", "    react: ^18.0.0", "catalogs:", "  react17:", "    react: ^17.0.0"])
+        `shouldBe` Right expected
+
+    it "reads a package named `entries` as an ordinary entry" $
+      decodeWorkspaceCatalogs (Text.unlines ["catalog:", "  entries: ^1.0.0"])
+        `shouldBe` Right (Map.singleton "default" (Map.singleton "entries" "^1.0.0"))
+
   describe "lockfileVersion dispatch"
     $ for_
       [ ("1", "v4or5")

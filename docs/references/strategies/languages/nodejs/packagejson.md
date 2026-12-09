@@ -33,9 +33,10 @@ file. This also works when the scan starts inside a workspace member.
 
 The default `catalog` and named `catalogs` mappings supply the declared version
 or range. For example, `"left-pad": "catalog:"` with `left-pad: ^1.3.0` in the
-default catalog is reported just like `"left-pad": "^1.3.0"`. This is a partial
-graph of declared dependencies; an exact installed version and transitive
-dependencies still require lockfile analysis.
+default catalog is reported just like `"left-pad": "^1.3.0"`. The default
+catalog's entries can also be under `catalog.entries`, as pnpm 12.24 and later
+allow. This is a partial graph of declared dependencies; an exact installed
+version and transitive dependencies still require lockfile analysis.
 
 An unresolved catalog reference (missing or unreadable workspace file, missing
 catalog, or missing package entry) is skipped with a warning naming it. FOSSA

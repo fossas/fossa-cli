@@ -1,5 +1,9 @@
 # FOSSA CLI Changelog
 
+## Unreleased
+
+- pnpm: without a lockfile, `catalog:` references now resolve when the default catalog in `pnpm-workspace.yaml` puts its entries under `entries`, as pnpm 12.24 allows. Before, fossa-cli skipped every `catalog:` reference in such a workspace. ([#1894](https://github.com/fossas/fossa-cli/pull/1894))
+
 ## 3.24.0
 
 - Buildroot: Added native analysis support for Buildroot projects ([#1878](https://github.com/fossas/fossa-cli/pull/1878))
