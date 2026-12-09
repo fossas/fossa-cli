@@ -1,5 +1,9 @@
 # FOSSA CLI Changelog
 
+## Unreleased
+
+- Bundler: A gem that `Gemfile.lock` names only as another gem's dependency, with no locked spec of its own, is no longer reported, such as the gem that `override "B", with: nil, in: "A"` drops in Bundler 4.1. A locked gem that no other gem depends on, such as the C of `override "B", with: "C", in: "A"`, is now reported.
+
 ## 3.24.0
 
 - Buildroot: Added native analysis support for Buildroot projects ([#1878](https://github.com/fossas/fossa-cli/pull/1878))

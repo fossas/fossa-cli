@@ -16,6 +16,7 @@ import Data.Map.Strict (Map)
 import Data.Map.Strict qualified as Map
 import Data.Maybe (fromMaybe)
 import Data.Set (Set)
+import Data.Set qualified as Set
 import Data.String.Conversion (toString)
 import Data.Text (Text)
 import Data.Text qualified as Text
@@ -102,6 +103,27 @@ buildGraph sections =
   run . withLabeling toDependency $
     traverse_ addSection sections
   where
+    -- Bundler::LockfileParser#parse_spec (lib/bundler/lockfile_parser.rb,
+    -- Bundler 4.1.0) creates a spec only for a 4-space row under a source's
+    -- @specs:@. A 6-space row below it only becomes a dependency of that spec,
+    -- so a gem named there without a row of its own is not in the bundle.
+    --
+    -- Bundler 4.1.0's @override "B", with: nil, in: "A"@ leaves B listed under
+    -- A's row as published while B has no row of its own, and @with: "C"@
+    -- locks C with no row naming it. A dependency on @bundler@ also has no
+    -- spec row. DEPENDENCIES rows are kept as they are: an override never
+    -- changes them, and gems from a PLUGIN SOURCE, which this parser skips,
+    -- have their spec row there.
+    lockedNames :: Set Text
+    lockedNames = Set.fromList $ concatMap (map specName . sectionSpecs) sections
+
+    sectionSpecs :: Section -> [Spec]
+    sectionSpecs (GitSection _ _ _ specs) = specs
+    sectionSpecs (GemSection _ specs) = specs
+    sectionSpecs (PathSection _ specs) = specs
+    sectionSpecs DependencySection{} = []
+    sectionSpecs UnknownSection{} = []
+
     addSection :: Has GemfileGrapher sig m => Section -> m ()
     addSection (DependencySection deps) = traverse_ (direct . GemfilePkg . directName) deps
     addSection (GitSection remote revision branch specs) =
@@ -115,8 +137,10 @@ buildGraph sections =
     addSpec :: Has GemfileGrapher sig m => GemfileLabel -> Spec -> m ()
     addSpec remoteLabel spec = do
       let pkg = GemfilePkg (specName spec)
-      -- add edges between spec and specdeps
-      traverse_ (edge pkg . GemfilePkg . depName) (specDeps spec)
+      -- Every spec row is a package, even one that no row depends on, such
+      -- as the C of @override "B", with: "C", in: "A"@.
+      deep pkg
+      traverse_ (edge pkg . GemfilePkg) . filter (`Set.member` lockedNames) $ map depName (specDeps spec)
       -- add a label for version
       label pkg (GemfileVersion (specVersion spec))
       -- add a label for remote

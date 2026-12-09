@@ -1,12 +1,20 @@
+{-# LANGUAGE TemplateHaskell #-}
+
 module Ruby.GemfileLockSpec (
   spec,
 ) where
 
 import Data.Map.Strict qualified as Map
+import Data.Set qualified as Set
+import Data.Text (Text)
 import Data.Text.IO qualified as TIO
 import DepTypes
 import GraphUtil
+import Graphing qualified
+import Path (mkRelFile, (</>))
+import Path.IO (getCurrentDir)
 import Strategy.Ruby.GemfileLock
+import Test.Effect (it', shouldBe')
 import Test.Hspec qualified as T
 import Text.Megaparsec
 
@@ -85,8 +93,63 @@ dependencySection =
 gemfileLockSection :: [Section]
 gemfileLockSection = [gitSection, gemSection, dependencySection]
 
+-- | The rows that Bundler 4.1.0 prints for test/Ruby/testdata/override, whose
+-- Gemfile.lock @bundle _4.1.0_ lock@ wrote. Copied from:
+--
+-- > ruby -e 'gem "bundler", "4.1.0"; require "bundler"
+-- >   Bundler::LockfileParser.new(File.read("Gemfile.lock")).specs.each { |s|
+-- >     puts [s.name, s.platform.to_s == "ruby" ? s.version.to_s : "#{s.version}-#{s.platform}"].join("\t") }'
+--
+-- The Gemfile overrides away terminal-table's unicode-display_width with
+-- colorize and kramdown-parser-gfm's kramdown with nothing.
+bundlerOverrideSpecs :: [(Text, Text)]
+bundlerOverrideSpecs =
+  [ ("colorize", "1.1.0")
+  , ("ffi", "1.17.4")
+  , ("ffi", "1.17.4-aarch64-linux-gnu")
+  , ("ffi", "1.17.4-aarch64-linux-musl")
+  , ("ffi", "1.17.4-arm-linux-gnu")
+  , ("ffi", "1.17.4-arm-linux-musl")
+  , ("ffi", "1.17.4-arm64-darwin")
+  , ("ffi", "1.17.4-x86-linux-gnu")
+  , ("ffi", "1.17.4-x86-linux-musl")
+  , ("ffi", "1.17.4-x86_64-darwin")
+  , ("ffi", "1.17.4-x86_64-linux-gnu")
+  , ("ffi", "1.17.4-x86_64-linux-musl")
+  , ("kramdown-parser-gfm", "1.1.0")
+  , ("localgem", "0.1.0")
+  , ("terminal-table", "3.0.2")
+  ]
+
+overrideSpec :: T.Spec
+overrideSpec =
+  T.describe "gemfile lock with Bundler 4.1.0 dependency overrides" $
+    it' "reports only the gems Bundler locks a spec for" $ do
+      cwd <- getCurrentDir
+      graph <- analyze' (cwd </> $(mkRelFile "test/Ruby/testdata/override/Gemfile.lock"))
+      let deps = Graphing.vertexList graph
+          lockedVersion dep = case dependencyVersion dep of
+            Just (CEq v) -> (dependencyName dep, v) `elem` bundlerOverrideSpecs
+            _ -> False
+      Set.fromList (map dependencyName deps) `shouldBe'` Set.fromList (map fst bundlerOverrideSpecs)
+      filter (not . lockedVersion) deps `shouldBe'` []
+      Graphing.edgesList graph
+        `shouldBe'` [(gem "localgem" "0.1.0" "localgem", gem "kramdown-parser-gfm" "1.1.0" "https://rubygems.org/")]
+  where
+    gem :: Text -> Text -> Text -> Dependency
+    gem name version remote =
+      Dependency
+        { dependencyType = GemType
+        , dependencyName = name
+        , dependencyVersion = Just (CEq version)
+        , dependencyLocations = [remote]
+        , dependencyEnvironments = mempty
+        , dependencyTags = Map.empty
+        }
+
 spec :: T.Spec
 spec = do
+  overrideSpec
   gemfileLock <- T.runIO (TIO.readFile "test/Ruby/testdata/gemfileLock")
 
   T.describe "gemfile lock analyzer" $
