@@ -18,10 +18,11 @@ import App.Fossa.Config.Common (
   collectApiOpts,
   collectRevisionOverride,
   commonOpts,
+  validateExists,
  )
 import App.Fossa.Config.ConfigFile
 import App.Fossa.Config.EnvironmentVars (EnvVars)
-import App.Fossa.Config.SBOM.Common (SBOMFile, getProjectRevision, sbomFileArg)
+import App.Fossa.Config.SBOM.Common (SBOMFile (..), getProjectRevision, sbomFileArg)
 import App.Fossa.Subcommand (GetSeverity, getSeverity)
 import App.Types (
   BaseDir (BaseDir),
@@ -32,19 +33,25 @@ import App.Types (
 import Control.Applicative (optional)
 import Control.Effect.Diagnostics (Diagnostics, Has)
 import Control.Effect.Lift (Lift, sendIO)
+import Control.Monad (mfilter)
 import Data.Aeson (ToJSON, defaultOptions, genericToEncoding)
 import Data.Aeson.Types (ToJSON (toEncoding))
 import Data.Flag (Flag, flagOpt, fromFlag)
+import Data.Maybe (fromMaybe)
+import Data.String.Conversion (toString, toText)
 import Data.Text (Text)
-import Effect.Logger (Severity (SevDebug, SevInfo))
+import Effect.Logger (Severity (SevDebug, SevInfo), vsep)
 import Effect.ReadFS (ReadFS, getCurrentDir)
 import Fossa.API.Types (ApiOpts)
 import GHC.Generics (Generic)
-import System.Environment (lookupEnv)
-import Data.Maybe (fromMaybe)
-import Options.Applicative (CommandFields, Mod, Parser, auto, command, info, long, option, short)
+import Options.Applicative (CommandFields, Mod, Parser, ReadM, command, eitherReader, flag', helpDoc, info, long, option, short, value)
 import Options.Applicative.Builder (progDescDoc, strOption)
-import Style (applyFossaStyle, formatStringToDoc, stringToHelpDoc)
+import Prettyprinter (Doc, pretty)
+import Prettyprinter.Render.Terminal (AnsiStyle)
+import Style (applyFossaStyle, boldItalicized, formatDoc, formatStringToDoc, stringToHelpDoc)
+import System.Environment (lookupEnv)
+import System.FilePath (dropTrailingPathSeparator)
+import Text.Read (readMaybe)
 
 data NoUpload = NoUpload
 data JsonOutput = JsonOutput deriving (Generic)
@@ -73,8 +80,8 @@ data SBOMAnalyzeConfig = SBOMAnalyzeConfig
 instance ToJSON SBOMAnalyzeConfig where
   toEncoding = genericToEncoding defaultOptions
 
--- | Experimental (hack week): the argument is a binary, not an SBOM. binscan builds the SBOM locally, inside
--- hard time and memory limits, so the binary itself never leaves the machine.
+-- | The argument is a binary, not an SBOM: binscan builds the SBOM on this machine and only
+-- that SBOM goes to FOSSA.
 data BinscanSettings = BinscanSettings
   { binscanCli :: FilePath
   , binscanMaxSeconds :: Int
@@ -85,17 +92,13 @@ data BinscanSettings = BinscanSettings
 instance ToJSON BinscanSettings where
   toEncoding = genericToEncoding defaultOptions
 
-data ExperimentalBinscan = ExperimentalBinscan deriving (Generic)
-
 data SBOMAnalyzeOptions = SBOMAnalyzeOptions
   { analyzeCommons :: App.Fossa.Config.Common.CommonOpts
   , team :: Maybe Text
   , forceRescan :: Flag ForceRescan
   , jsonOutput :: Flag JsonOutput
   , sbomFile :: SBOMFile
-  , experimentalBinscan :: Flag ExperimentalBinscan
-  , binscanSeconds :: Maybe Int
-  , binscanRssMb :: Maybe Int
+  , binscanOpts :: Maybe BinscanSettings
   }
 
 instance GetSeverity SBOMAnalyzeOptions where
@@ -119,9 +122,28 @@ cliParser =
     <*> flagOpt ForceRescan (applyFossaStyle <> long "force-rescan" <> stringToHelpDoc "Force sbom file to be rescanned even if the revision has been previously analyzed by FOSSA.")
     <*> flagOpt JsonOutput (applyFossaStyle <> long "json" <> stringToHelpDoc "Output project metadata as JSON to the console. This is useful for communicating with the FOSSA API.")
     <*> sbomFileArg
-    <*> flagOpt ExperimentalBinscan (applyFossaStyle <> long "experimental-binscan" <> stringToHelpDoc "Treat the argument as a binary: build its SBOM locally with binscan (BINSCAN_CLI, default binscan-cli on PATH) inside hard limits, then upload that SBOM")
-    <*> optional (option auto (applyFossaStyle <> long "binscan-max-seconds" <> stringToHelpDoc "binscan's wall-clock limit (default 300)"))
-    <*> optional (option auto (applyFossaStyle <> long "binscan-max-rss-mb" <> stringToHelpDoc "binscan's memory limit in MB (default 1536)"))
+    <*> optional binscanParser
+
+-- | The limits parse only next to @--experimental-binscan@. Alone they would be dropped,
+-- and the binary uploaded to FOSSA as if it were an SBOM.
+binscanParser :: Parser BinscanSettings
+binscanParser =
+  BinscanSettings "binscan-cli"
+    <$ flag' () (applyFossaStyle <> long "experimental-binscan" <> stringToHelpDoc "Treat the argument as a binary, or a directory of binaries, instead of an SBOM: binscan builds the SBOM on this machine, and only that SBOM is uploaded to FOSSA. Needs `binscan-cli` on PATH, or its location in the BINSCAN_CLI environment variable.")
+    <*> limit "binscan-max-seconds" 300 "Fail if binscan is still scanning after this many seconds"
+    <*> limit "binscan-max-rss-mb" 1536 "Fail if binscan needs more than this many megabytes of memory"
+  where
+    limit :: String -> Int -> Doc AnsiStyle -> Parser Int
+    limit name def description =
+      option positive $
+        applyFossaStyle
+          <> long name
+          <> value def
+          <> helpDoc (Just . formatDoc $ vsep [description, boldItalicized "Default: " <> pretty def])
+
+    positive :: ReadM Int
+    positive = eitherReader $ \arg ->
+      maybe (Left $ "expected a number above zero, but got: " <> arg) Right . mfilter (> 0) $ readMaybe arg
 
 mergeOpts ::
   ( Has Diagnostics sig m
@@ -135,8 +157,18 @@ mergeOpts ::
   m SBOMAnalyzeConfig
 mergeOpts maybeDebugDir cfgfile envvars cliOpts@SBOMAnalyzeOptions{..} = do
   baseDir <- getCurrentDir
+  (fileLoc, binscan) <- case binscanOpts of
+    Nothing -> pure (sbomFile, Nothing)
+    Just settings -> do
+      -- binscan takes a file or a directory at any path, such as @.@ or @../out/firmware.bin@.
+      -- The project name is read off the end of the path, so a directory loses its separator.
+      input <- validateExists . toString $ unSBOMFile sbomFile
+      cli <- sendIO $ lookupEnv "BINSCAN_CLI"
+      pure
+        ( SBOMFile . toText . dropTrailingPathSeparator . toString $ toText input
+        , Just settings{binscanCli = fromMaybe (binscanCli settings) $ mfilter (not . null) cli}
+        )
   let severity = getSeverity cliOpts
-      fileLoc = sbomFile
 
       revOverride =
         collectRevisionOverride cfgfile $
@@ -148,11 +180,6 @@ mergeOpts maybeDebugDir cfgfile envvars cliOpts@SBOMAnalyzeOptions{..} = do
       forceRescans = if fromFlag ForceRescan forceRescan then DependencyRebuildInvalidateCache else DependencyRebuildReuseCache
   apiOpts <- App.Fossa.Config.Common.collectApiOpts cfgfile envvars analyzeCommons
   revision <- getProjectRevision fileLoc revOverride WriteOnly
-  cli <- sendIO $ lookupEnv "BINSCAN_CLI"
-  let binscan =
-        if fromFlag ExperimentalBinscan experimentalBinscan
-          then Just $ BinscanSettings (fromMaybe "binscan-cli" cli) (fromMaybe 300 binscanSeconds) (fromMaybe 1536 binscanRssMb)
-          else Nothing
   pure $
     SBOMAnalyzeConfig
       { sbomBaseDir = (BaseDir baseDir)
