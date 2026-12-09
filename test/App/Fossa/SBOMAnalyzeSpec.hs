@@ -3,7 +3,8 @@
 module App.Fossa.SBOMAnalyzeSpec (spec) where
 
 import App.Fossa.Analyze.Upload (buildProjectSummary)
-import App.Fossa.Config.SBOM.Analyze (BinscanSettings (..), JsonOutput (JsonOutput), SBOMAnalyzeConfig (..), SBOMAnalyzeOptions (..), cliParser)
+import App.Fossa.Config.EnvironmentVars (EnvVars (..))
+import App.Fossa.Config.SBOM.Analyze (BinscanSettings (..), JsonOutput (JsonOutput), SBOMAnalyzeConfig (..), SBOMAnalyzeOptions (..), cliParser, mergeOpts)
 import App.Fossa.Config.SBOM.Common (SBOMFile (..))
 import App.Fossa.Config.Utils (parseArgString)
 import App.Fossa.SBOM.Analyze (analyzeInternal, binscanArgs, binscanLimitHit)
@@ -89,9 +90,25 @@ spec = do
       for_ ["--binscan-locard", "--binscan-max-seconds 60", "--binscan-max-rss-mb 512"] $ \option ->
         parses (option <> " firmware.bin") `shouldBe'` False
 
-    it' "should reject a binscan limit that is not above zero" $
-      for_ ["--binscan-max-seconds 0", "--binscan-max-rss-mb 0"] $ \option ->
+    it' "should reject a binscan limit that is zero or too large to count in microseconds or bytes" $
+      for_ ["--binscan-max-seconds 0", "--binscan-max-rss-mb 0", "--binscan-max-seconds 1000001", "--binscan-max-rss-mb 99999999999999999999"] $ \option ->
         parses ("--experimental-binscan " <> option <> " firmware.bin") `shouldBe'` False
+
+  describe "SBOM Analyze mergeOpts with binscan" $ do
+    it' "should name the project after a directory, with or without its trailing separator" $
+      for_ ["test/App/Fossa/SBOM/testdata", "test/App/Fossa/SBOM/testdata/"] $ \input -> do
+        opts <- parseArgString cliParser $ "--experimental-binscan " <> input
+        config <- mergeOpts Nothing Nothing envVars opts
+        projectName (sbomRevision config) `shouldBe'` "testdata"
+
+    it' "should take a path that goes through a parent directory" $ do
+      opts <- parseArgString cliParser "--experimental-binscan test/../test/App/Fossa/SBOM/testdata/fake-binscan-cli"
+      config <- mergeOpts Nothing Nothing envVars opts
+      projectName (sbomRevision config) `shouldBe'` "fake-binscan-cli"
+
+    it' "should fail when the binary does not exist" $ do
+      opts <- parseArgString cliParser "--experimental-binscan test/App/Fossa/SBOM/testdata/no-such-binary"
+      expectFatal' $ mergeOpts Nothing Nothing envVars opts
 
   describe "SBOM Analyze with binscan" $ do
     currDir <- runIO getCurrentDir
@@ -116,6 +133,10 @@ spec = do
       it' "should fail without uploading when binscan fails" $
         expectFatal' . analyzeInternal $
           config "unreadable.bin" fakeBinscanCli
+
+      it' "should fail without uploading when binscan prints something other than an SBOM" $
+        expectFatal' . analyzeInternal $
+          config "not-an-sbom.bin" fakeBinscanCli
 
     it' "should fail without uploading when binscan-cli cannot be run" $
       expectFatal' . analyzeInternal $
@@ -142,6 +163,17 @@ spec = do
         `shouldBe'` Nothing
       binscanLimitHit "binscan: the Locard lookup failed (LOCARD_TOKEN is not set); the findings below are binscan's own, with nothing from Locard\n"
         `shouldBe'` Nothing
+
+envVars :: EnvVars
+envVars =
+  EnvVars
+    { envApiKey = Just "api-key"
+    , envConfigDebug = False
+    , envTelemetryDebug = False
+    , envTelemetryScope = Nothing
+    , envDockerHost = Nothing
+    , envCmdOverrides = mempty
+    }
 
 parses :: String -> Bool
 parses = isJust . getParseResult . execParserPure (prefs mempty) (info cliParser mempty) . words

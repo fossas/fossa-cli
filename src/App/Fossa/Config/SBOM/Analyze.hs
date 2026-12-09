@@ -140,15 +140,18 @@ binscanParser =
   where
     limit :: String -> Int -> Doc AnsiStyle -> Parser Int
     limit name def description =
-      option positive $
+      option limitValue $
         applyFossaStyle
           <> long name
           <> value def
           <> helpDoc (Just . formatDoc $ vsep [description, boldItalicized "Default: " <> pretty def])
 
-    positive :: ReadM Int
-    positive = eitherReader $ \arg ->
-      maybe (Left $ "expected a number above zero, but got: " <> arg) Right . mfilter (> 0) $ readMaybe arg
+    -- The upper bound keeps a limit clear of overflow once it is in microseconds or bytes.
+    limitValue :: ReadM Int
+    limitValue = eitherReader $ \arg ->
+      maybe (Left $ "expected a number from 1 to 1000000, but got: " <> arg) (Right . fromInteger)
+        . mfilter (\n -> n >= 1 && n <= 1000000)
+        $ readMaybe arg
 
 mergeOpts ::
   ( Has Diagnostics sig m

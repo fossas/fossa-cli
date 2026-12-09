@@ -10,5 +10,9 @@ case "$input" in
     echo "binscan: $input: not a regular file" >&2
     exit 2
     ;;
+  *not-an-sbom*)
+    echo "usage: binscan [-h] path"
+    exit 0
+    ;;
 esac
 echo '{"bomFormat": "CycloneDX", "specVersion": "1.5", "version": 1, "components": []}'

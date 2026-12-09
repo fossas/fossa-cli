@@ -26,6 +26,7 @@ import Control.Effect.Telemetry (Telemetry, trackUsage)
 import Control.Exception (IOException, bracket, try)
 import Control.Monad (void, when)
 import Control.Timeout (timeoutIO)
+import Data.Aeson (FromJSON (parseJSON), withObject, (.:))
 import Data.Aeson qualified as Aeson
 import Data.Flag (fromFlag)
 import Data.Foldable (asum, for_, traverse_)
@@ -34,7 +35,7 @@ import Data.Text (Text)
 import Data.Text qualified as Text
 import Data.Void (Void)
 import Effect.Logger (Logger, logDebug, logInfo, logStdout, logWarn)
-import Effect.ReadFS (ReadFS, readContentsText)
+import Effect.ReadFS (ReadFS, readContentsBS, readContentsText)
 import Fossa.API.Types
 import Path (Abs, Dir, File, Path, Rel, mkRelFile, toFilePath, (</>))
 import Prettyprinter (Pretty (pretty))
@@ -42,7 +43,7 @@ import Srclib.Types (Locator (..))
 import System.Exit (ExitCode (..))
 import System.IO (IOMode (WriteMode), withFile)
 import System.Process.Typed (proc, setStderr, setStdout, startProcess, stopProcess, useHandleOpen, waitExitCode)
-import Text.Megaparsec (Parsec, chunk, parseMaybe, takeRest, takeWhile1P)
+import Text.Megaparsec (Parsec, anySingle, chunk, parseMaybe, skipManyTill, takeRest, takeWhile1P)
 
 analyze ::
   ( Has Diag.Diagnostics sig m
@@ -192,6 +193,10 @@ runBinscan settings input dir = do
             Diag.errHelp ("--binscan-max-seconds and --binscan-max-rss-mb raise the time and memory limits" :: Text)
               . Diag.fatalText
               $ "binscan stopped at a limit before it read the whole input: " <> limit
+          sbom <- readContentsBS $ dir </> binscanSBOM
+          case Aeson.eitherDecodeStrict sbom of
+            Right (BomFormat "CycloneDX") -> pure ()
+            _ -> Diag.fatalText $ "`" <> toText (binscanCli settings) <> "` did not print a CycloneDX SBOM"
         Nothing -> do
           traverse_ (logWarn . pretty) $ Text.lines notices
           Diag.errHelp ("--binscan-max-seconds gives binscan more time" :: Text)
@@ -218,12 +223,18 @@ binscanArgs settings input =
     <> (if fromFlag BinscanLocard (binscanLocard settings) then ["--locard", "--locard-timeout", show locardSeconds] else [])
     <> ["--", input]
 
--- | The limit binscan stopped at, if its stderr says it stopped at one. binscan still exits 0
--- then, with an SBOM of what it had read:
+-- | The limit binscan stopped at, if a line of its stderr says it stopped at one. binscan
+-- still exits 0 then, with an SBOM of what it had read:
 --
 -- > binscan: stopped early at a limit: time (300 s); results are partial
 binscanLimitHit :: Text -> Maybe Text
 binscanLimitHit = asum . fmap (parseMaybe notice) . Text.lines
   where
     notice :: Parsec Void Text Text
-    notice = chunk "binscan: stopped early at a limit: " *> takeWhile1P (Just "limit") (/= ';') <* takeRest
+    notice = skipManyTill anySingle (chunk "stopped early at a limit: ") *> takeWhile1P (Just "limit") (/= ';') <* takeRest
+
+-- | The field that tells a CycloneDX SBOM from anything else a program may print.
+newtype BomFormat = BomFormat Text
+
+instance FromJSON BomFormat where
+  parseJSON = withObject "SBOM" $ \sbom -> BomFormat <$> sbom .: "bomFormat"
