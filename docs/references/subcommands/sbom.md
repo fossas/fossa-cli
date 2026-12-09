@@ -34,6 +34,19 @@ When using `fossa sbom analyze`, the command respects team-scoped permissions:
 - If you only have team-scoped permissions, you must use the `--team` flag to specify a team of which you are a member
 - The behavior matches that of `fossa analyze --team`
 
+### Experimental Options
+
+_Important: For support and other general information, refer to the [experimental options overview](../experimental/README.md) before using experimental options._
+
+In addition to the flags above, the `sbom analyze` command supports the following experimental flags:
+
+| Name                        | Description |
+| --------------------------- | ----------- |
+| `--experimental-binscan`    | Treat the argument as a binary, or a directory of binaries, instead of an SBOM. `binscan`, a separate binary scanner, builds the SBOM on your machine, and only that SBOM is uploaded to FOSSA. FOSSA CLI does not include `binscan`: put `binscan-cli` on your `PATH`, or set the `BINSCAN_CLI` environment variable to its location. |
+| `--binscan-max-seconds 300` | Fail if `binscan` is still scanning after this many seconds. Defaults to 300. Requires `--experimental-binscan`. |
+| `--binscan-max-rss-mb 1536` | Fail if `binscan` needs more than this many megabytes of memory. Defaults to 1536. Requires `--experimental-binscan`. |
+| `--binscan-locard`          | Also have Locard, a FOSSA service, identify the components `binscan` cannot. **This uploads the binary to Locard.** Without this flag, the binary never leaves your machine. Locard credentials are read from the `LOCARD_URL`, `LOCARD_TOKEN`, and `LOCARD_TENANT` environment variables. If Locard can't be reached, the SBOM is uploaded with what `binscan` found on its own. Requires `--experimental-binscan`. |
+
 ## `fossa sbom test <path to sbom file>`
 
 The `sbom test` command checks whether the most-recent scan of your FOSSA project raised license-policy or vulnerability issues. This command is usually run immediately after `fossa sbom analyze`.

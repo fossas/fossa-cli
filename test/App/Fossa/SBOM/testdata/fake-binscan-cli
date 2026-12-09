@@ -1,0 +1,18 @@
+#!/bin/sh
+# Stands in for binscan-cli in SBOMAnalyzeSpec. What it does depends on the name of the
+# file it is asked to scan, which is its last argument.
+for input; do :; done
+case "$input" in
+  *stopped-at-limit*)
+    echo "binscan: stopped early at a limit: time (300 s); results are partial" >&2
+    ;;
+  *unreadable*)
+    echo "binscan: $input: not a regular file" >&2
+    exit 2
+    ;;
+  *not-an-sbom*)
+    echo "usage: binscan [-h] path"
+    exit 0
+    ;;
+esac
+echo '{"bomFormat": "CycloneDX", "specVersion": "1.5", "version": 1, "components": []}'

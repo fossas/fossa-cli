@@ -1,5 +1,9 @@
 # FOSSA CLI Changelog
 
+## Unreleased
+
+- SBOM: `fossa sbom analyze --experimental-binscan` builds the SBOM of a binary on your machine with `binscan` and uploads only that SBOM. ([#1890](https://github.com/fossas/fossa-cli/pull/1890))
+
 ## 3.24.0
 
 - Buildroot: Added native analysis support for Buildroot projects ([#1878](https://github.com/fossas/fossa-cli/pull/1878))
