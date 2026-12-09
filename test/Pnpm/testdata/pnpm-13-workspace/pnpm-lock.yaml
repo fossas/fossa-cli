@@ -40,7 +40,7 @@ snapshots:
 			"dependencies": {
 				"a": "workspace:*",
 				"c": "workspace:*",
-				"git-pkg": {"specifier": "git+file:///tmp/claude-0/-home-user/7114086b-f112-5dc6-a975-97d361a9d00b/scratchpad/gitrepo#main", "version": "git+file:///tmp/claude-0/-home-user/7114086b-f112-5dc6-a975-97d361a9d00b/scratchpad/gitrepo#dfc39581fff46ba2aff73b7e81b5d61a62e2f45a"},
+				"git-pkg": {"specifier": "git+file:///tmp/gitrepo#main", "version": "git+file:///tmp/gitrepo#dfc39581fff46ba2aff73b7e81b5d61a62e2f45a"},
 				"is-buffer": "catalog:old",
 				"is-even": "catalog:",
 				"is-odd": "3.0.1",
@@ -96,8 +96,8 @@ snapshots:
 	},
 
 	"packages": {
-		"git-pkg@git+file:///tmp/claude-0/-home-user/7114086b-f112-5dc6-a975-97d361a9d00b/scratchpad/gitrepo#dfc39581fff46ba2aff73b7e81b5d61a62e2f45a": {
-			"resolution": {"commit": "dfc39581fff46ba2aff73b7e81b5d61a62e2f45a", "repo": "file:///tmp/claude-0/-home-user/7114086b-f112-5dc6-a975-97d361a9d00b/scratchpad/gitrepo", "type": "git"},
+		"git-pkg@git+file:///tmp/gitrepo#dfc39581fff46ba2aff73b7e81b5d61a62e2f45a": {
+			"resolution": {"commit": "dfc39581fff46ba2aff73b7e81b5d61a62e2f45a", "repo": "file:///tmp/gitrepo", "type": "git"},
 			"version": "4.5.6",
 			"dependencies": {
 				"is-number": "4.0.0",

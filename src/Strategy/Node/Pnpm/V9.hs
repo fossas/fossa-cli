@@ -14,9 +14,12 @@ module Strategy.Node.Pnpm.V9 (
   buildGraphConfigV9,
 ) where
 
+import Control.Applicative (optional)
 import Data.HashMap.Strict qualified as HashMap
 import Data.Set qualified as Set
 import Data.Text (Text)
+import Data.Text qualified as Text
+import Data.Void (Void)
 import DepTypes (DepEnvironment)
 import Strategy.Node.Pnpm.Types (
   BuildGraphConfig (..),
@@ -24,17 +27,26 @@ import Strategy.Node.Pnpm.Types (
   PnpmLockFileSnapshots (snapshots),
   PnpmLockfileV9 (..),
  )
-import Strategy.Node.Pnpm.V4_8 (parseAtKey)
+import Text.Megaparsec (Parsec, anySingle, parseMaybe, takeWhile1P, takeWhileP)
+import Text.Megaparsec.Char (char)
 
 --
 -- Key parsers
 --
 
--- | Parse a v9-style key: @name@version@ (slash optional).
+-- | Parse a v9-style key: @name@version@ (slash optional). As pnpm's
+-- @PkgNameSuffix::from_str@ does, it splits at the first @\@@ after the
+-- first character, so a version may hold one: @x\@file:libs/\@acme/x@.
 --
 -- >> getPkgNameVersionV9 "@angular/core@1.0.0(babel@1.0.0)" = Just ("@angular/core", "1.0.0(babel@1.0.0)")
 getPkgNameVersionV9 :: Text -> Maybe (Text, Text)
-getPkgNameVersionV9 = parseAtKey False
+getPkgNameVersionV9 = parseMaybe key
+  where
+    key :: Parsec Void Text (Text, Text)
+    key = do
+      _ <- optional (char '/')
+      name <- Text.cons <$> anySingle <*> takeWhileP Nothing (/= '@')
+      (name,) <$> (char '@' *> takeWhile1P Nothing (const True))
 
 --
 -- Key builders

@@ -1,0 +1,29 @@
+{
+	"lockfileVersion": "13.0",
+
+	"settings": {
+		"autoInstallPeers": true,
+		"excludeLinksFromLockfile": false,
+	},
+
+	"projects": {
+		".": {
+			"dependencies": {
+				"x": {"specifier": "file:./libs/@acme/x", "version": "file:libs/@acme/x"},
+			},
+		},
+	},
+
+	"packages": {
+		"is-number@6.0.0": {
+			"integrity": "sha512-Wu1VHeILBK8KAWJUAiSZQX94GmOE45Rg6/538fKwiloUu21KncEkYGPqob2oSZ5mUT73vLGrHQjKw3KMPwfDzg==",
+			"engines": {"node": ">=0.10.0"},
+		},
+
+		"x@file:libs/@acme/x": {
+			"dependencies": {
+				"is-number": "6.0.0",
+			},
+		},
+	},
+}

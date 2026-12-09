@@ -405,12 +405,11 @@ parseDocument value =
     else parseJSON value
 
 -- | Both documents of one stream declare the same lockfileVersion
--- (https://pnpm.io/lockfile), except that the env document's format follows
--- the pnpm major the project pins, not the project document's: pnpm 12 writes
--- a 9.0 env document beside a 13.0 project document (pnpm's
--- @EnvDocumentFormat::for_pnpm@), and from pnpm 14 on a 13.0 one beside either.
+-- (https://pnpm.io/lockfile), except that pnpm 12 writes the env document,
+-- which comes first, as 9.0 beside a 13.0 project document (pnpm's
+-- @EnvDocumentFormat::for_pnpm@).
 versionsAgree :: Text -> Text -> Bool
-versionsAgree one two = one == two || Set.fromList (map lockfileMajor [one, two]) == Set.fromList [Just 9, Just 13]
+versionsAgree env project = env == project || (lockfileMajor env, lockfileMajor project) == (Just 9, Just 13)
 
 lockfileVersion :: PnpmLockfile -> Text
 lockfileVersion (LockfileV4Or5 (PnpmLockfileV4Or5 b)) = lockfileRawVersion b
@@ -432,7 +431,8 @@ analyze selectedImporters file = context "Analyzing Pnpm Lockfile" $ do
 
   -- Warn about unsupported versions (v1-v3).
   -- parsePnpmLockfile rejects streams whose documents disagree on
-  -- lockfileVersion, so checking the first document suffices.
+  -- lockfileVersion, other than a 9.0 env document beside a 13.0 project
+  -- document, so checking the first document suffices.
   let (lockfile :| _) = lockfiles
   case lockfile of
     LockfileV4Or5 (PnpmLockfileV4Or5 base) ->

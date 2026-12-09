@@ -394,12 +394,7 @@ parseNextLockfile = withObject "pnpm next lockfile" $ \o -> do
   catalogs <- Map.traverseWithKey (Map.traverseWithKey . catalogEntry) =<< settings .:? "catalogs" .!= mempty
   importers <- fromMaybe mempty <$> ((<|>) <$> o .:? "projects" <*> o .:? "importers")
   packages <- Map.traverseWithKey parsePackage =<< o .:? "packages" .!= mempty
-  let implied =
-        Implied
-          { impliedCatalogs = catalogs
-          , impliedInjected = unique $ mapMaybe injected (Map.keys packages)
-          , impliedLinked = unique $ mapMaybe (\(importerId, importer) -> (,importerId) <$> importerName importer) (Map.toList importers)
-          }
+  let implied = Implied catalogs (unique $ mapMaybe injected (Map.keys packages)) (unique $ mapMaybe (\(importerId, importer) -> (,importerId) <$> importerName importer) (Map.toList importers))
   resolved <- Map.traverseWithKey (\importerId -> groupsWithKey (resolveDep implied importerId) . importerGroups) importers
   let snapshots = Map.fromList . concatMap (\(key, (_, list)) -> zipWith (\index snapshot -> ((key, index), snapshot)) [0 ..] list) $ Map.toList packages
       graph = Graph snapshots (length . snd <$> packages) (allGroups <$> resolved)

@@ -2,7 +2,7 @@
 
 ## Unreleased
 
-- pnpm: `pnpm-lock.yaml` files in the experimental 13.0 format, which pnpm 12.19 writes with `lockfile: {format: v13}`, are now analyzed instead of failing with `key "resolution" not found`.
+- pnpm: `pnpm-lock.yaml` files in the experimental 13.0 format, which pnpm 12.19 writes with `lockfile: {format: v13}`, are now analyzed instead of failing with `key "resolution" not found`, and the dependencies of a `file:` directory whose path contains an `@` (such as `libs/@acme/x`) are now reported in 9.0 lockfiles too.
 
 ## 3.24.0
 

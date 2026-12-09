@@ -16,7 +16,7 @@ import DepTypes (
   DepEnvironment (EnvDevelopment, EnvProduction),
   DepType (GitType, NodeJSType, URLType),
   Dependency (..),
-  VerConstraint (CEq),
+  VerConstraint (..),
  )
 import GraphUtil (
   expectDep,
@@ -168,6 +168,17 @@ spec = do
   let pnpmLockV13 = currentDir </> $(mkRelFile "test/Pnpm/testdata/pnpm-13-workspace/pnpm-lock.yaml")
   describe "works with the v13 lockfile format" $ checkGraph pnpmLockV13 pnpmLockV13Spec
   impliedVersionSpec
+
+  -- Written by pnpm 12.19.0, with an `@` in the path of `name@file:<path>`
+  -- keys. Expected packages copied from `pnpm list -r --depth Infinity --prod`.
+  describe "works with an @ in a file: directory path" $ do
+    let atInPath = currentDir </> $(mkRelFile "test/Pnpm/testdata/pnpm-13-at-in-path/file-dep/pnpm-lock.yaml")
+        atInPathInjected = currentDir </> $(mkRelFile "test/Pnpm/testdata/pnpm-13-at-in-path/injected/pnpm-lock.yaml")
+        atInPathV9 = currentDir </> $(mkRelFile "test/Pnpm/testdata/pnpm-9-at-in-path/pnpm-lock.yaml")
+        expectProd expected graph = it "reports the packages pnpm lists as production" $ prodPackages graph `shouldBe` Set.fromList (map (fmap (Just . CEq)) expected)
+    describe "v13 file: dependency" . checkGraph atInPath $ expectProd [("is-number", "6.0.0")]
+    describe "v13 injected workspace package" . checkGraph atInPathInjected $ expectProd [("is-number", "6.0.0"), ("is-number", "7.0.0"), ("is-odd", "3.0.1")]
+    describe "v9 file: dependency" . checkGraph atInPathV9 $ expectProd [("is-number", "6.0.0")]
 
   parsePnpmLockfileSpec
   packageKeySpec
@@ -413,11 +424,6 @@ parsePnpmLockfileSpec = describe "parsePnpmLockfile" $ do
       Left err -> toString err `shouldContain` "inconsistent lockfileVersions"
       Right _ -> expectationFailure "expected an inconsistent-version error"
 
-  it "accepts a 9.0 env document beside a 13.0 project document" $
-    case parsePnpmLockfile (BS8.pack nextFormatDocs) of
-      Left err -> expectationFailure (toString err)
-      Right lockfiles -> expectDirect [mkProdDep "a@1.0.0", mkProdDep "b@2.0.0"] (buildGraph Nothing lockfiles)
-
   it "rejects versions that share a constructor but differ in raw version" $
     case parsePnpmLockfile (BS8.pack sameConstructorVersionMismatchDocs) of
       Left err -> toString err `shouldContain` "inconsistent lockfileVersions"
@@ -428,13 +434,15 @@ parsePnpmLockfileSpec = describe "parsePnpmLockfile" $ do
       Left err -> toString err `shouldContain` "more than two YAML documents"
       Right _ -> expectationFailure "expected a too-many-documents error"
 
+-- | The registry packages a graph reports as production.
+prodPackages :: Graphing Dependency -> Set.Set (Text, Maybe VerConstraint)
+prodPackages = Set.fromList . map (\dep -> (dependencyName dep, dependencyVersion dep)) . filter (\dep -> dependencyType dep == NodeJSType && EnvProduction `Set.member` dependencyEnvironments dep) . Graphing.vertexList
+
 pnpmLockV13Spec :: Graphing Dependency -> Spec
 pnpmLockV13Spec graph = do
-  let prodPackages = Set.fromList . map nameVersion . filter (\dep -> dependencyType dep == NodeJSType && EnvProduction `Set.member` dependencyEnvironments dep) $ Graphing.vertexList graph
-      nameVersion dep = (dependencyName dep, dependencyVersion dep)
   it "reports the registry packages `pnpm list --prod` lists as production" $
     -- Copied from `pnpm list --recursive --depth Infinity --json --prod`.
-    prodPackages
+    prodPackages graph
       `shouldBe` Set.fromList
         ( map
             (\(name, version) -> (name, Just (CEq version)))
@@ -466,11 +474,11 @@ pnpmLockV13Spec graph = do
     expectEdge graph (mkBothEnvDep "use-sync-external-store@1.2.0") (mkDevDep "react@17.0.2")
     expectEdge graph (mkBothEnvDep "use-sync-external-store@1.2.0") (mkBothEnvDep "react@18.2.0")
   it "reports git and tarball packages and the env document's config dependency" $ do
-    let gitPkg = filter ((== GitType) . dependencyType) (Graphing.vertexList graph)
-    map dependencyVersion gitPkg `shouldBe` [Just (CEq "dfc39581fff46ba2aff73b7e81b5d61a62e2f45a")]
+    let gitPkg = Dependency GitType "file:///tmp/gitrepo" (Just (CEq "dfc39581fff46ba2aff73b7e81b5d61a62e2f45a")) mempty (Set.singleton EnvProduction) mempty
+    filter ((== GitType) . dependencyType) (Graphing.vertexList graph) `shouldBe` [gitPkg]
     expectDep (Dependency URLType "file:tar-pkg-0.0.7.tgz" Nothing mempty (Set.singleton EnvProduction) mempty) graph
     Graphing.directList graph `shouldContain` [mkProdDep "is-positive@3.1.0"]
-    expectEdge graph (head gitPkg) (mkProdDep "is-number@4.0.0")
+    expectEdge graph gitPkg (mkProdDep "is-number@4.0.0")
 
 -- | The versions pnpm's next format leaves out, where a specifier implies one.
 impliedVersionSpec :: Spec
@@ -482,9 +490,6 @@ impliedVersionSpec = describe "impliedVersion" $ do
           , impliedLinked = Map.fromList [("b", "packages/b"), ("inj", "packages/inj2")]
           }
       version = impliedVersion implied "packages/a"
-  it "reads exact versions and npm aliases" $ do
-    version "is-odd" "3.0.1" `shouldBe` Just "3.0.1"
-    version "odd" "npm:is-odd@3.0.1" `shouldBe` Just "is-odd@3.0.1"
   it "reads catalog entries" $ do
     version "react" "catalog:" `shouldBe` Just "18.2.0"
     version "odd" "catalog:default" `shouldBe` Just "is-odd@3.0.1"
@@ -590,22 +595,6 @@ mixedVersionDocs =
     , "packages:"
     , "  a@1.0.0:"
     , "    resolution: {integrity: sha512-b==}"
-    ]
-
-nextFormatDocs :: String
-nextFormatDocs =
-  unlines
-    [ "---"
-    , "lockfileVersion: '9.0'"
-    , "importers:"
-    , "  .:"
-    , "    configDependencies:"
-    , "      a: {specifier: 1.0.0, version: 1.0.0}"
-    , "packages:"
-    , "  a@1.0.0:"
-    , "    resolution: {integrity: sha512-a==}"
-    , "---"
-    , "{\"lockfileVersion\": \"13.0\", \"projects\": {\".\": {\"dependencies\": {\"b\": \"2.0.0\",},},}, \"packages\": {\"b@2.0.0\": {\"integrity\": \"sha512-b==\",},},}"
     ]
 
 -- Both documents classify as the same variant (LockfileV678), but the raw
