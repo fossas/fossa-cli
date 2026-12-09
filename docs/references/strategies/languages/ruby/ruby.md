@@ -21,8 +21,9 @@ parse a lockfile or run the `bundle` cli to determine dependencies.
 The lockfile strategy attempts to parse Bundler's `Gemfile.lock` lockfile. This file is created by bundler itself after a build is completed and can be distributed in order to maintain reproducible builds. It contains the following information about a Ruby project:
 - The location for each dependency. These locations are each separate sections and the ones of note are `GIT`, `PATH`, and `GEM` which provide their remote in the `remote: <location>` line.
   - `GIT` and `GEM` type dependencies are supported. `PATH` and any others are not and will show up as `GEM` type dependencies.
+  - A gem from a `PLUGIN SOURCE` comes from a source plugin rather than a gem server, so it isn't reported. The gems it depends on are, and take its place as direct dependencies if it was one.
 - Each dependencies required dependencies. These required dependencies are listed in the remote sections directly following each dependency from that remote.
-  - A gem is reported only if it has its own row under a source's `specs:`, as in Bundler. A required dependency with no row of its own, such as `bundler`, is not.
+  - A gem is reported only if it has its own row under a source's `specs:`, as in Bundler. A required or direct dependency with no row of its own is not, such as `bundler`, or a gem limited to a platform the lockfile doesn't list, like `gem "wdm", platforms: [:windows]` locked for Linux only.
 - Dependency overrides, listed in the `OVERRIDES` section (Bundler 4.1 and later). The lockfile keeps each gem's required dependencies as published, so the strategy applies them the way Bundler does: `"B", with: nil, in: "A"` drops A's dependency on B, and `"B", with: "C", in: "A"` makes A depend on C instead. Overrides without `in:` only loosen version requirements and don't change the graph.
 - All direct dependencies, listed in the `DEPENDENCIES` section.
 - Platforms that this ruby project is compatible with, listed in the `PLATFORMS` sections.

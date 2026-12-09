@@ -14,10 +14,13 @@ import GraphUtil
 import Graphing qualified
 import Path (mkRelFile, (</>))
 import Path.IO (getCurrentDir)
+import Srclib.Converter (toSourceUnit)
+import Srclib.Types (Locator (..), SourceUnit (sourceUnitBuild), SourceUnitBuild (buildDependencies, buildImports), SourceUnitDependency (sourceDepLocator))
 import Strategy.Ruby.GemfileLock
 import Test.Effect (it', shouldBe')
 import Test.Hspec qualified as T
 import Text.Megaparsec
+import Types (DiscoveredProjectType (BundlerProjectType), GraphBreadth (Complete))
 
 dependencyOne :: Dependency
 dependencyOne =
@@ -164,9 +167,39 @@ overrideSpec =
         , dependencyTags = Map.empty
         }
 
+-- | The rows that Bundler 4.1.0 prints for
+-- test/Ruby/testdata/unlocked-dependencies, whose Gemfile.lock
+-- @bundle _4.1.0_ lock@ wrote, copied from the same command as
+-- 'bundlerOverrideSpecs' with the specs kept to those from GEM and PATH
+-- sections. The Gemfile names @bundler@, which gets no spec row, @wdm@ for
+-- Windows only, which gets no spec row on the locked platforms, and
+-- pluginsourcegem from a PLUGIN SOURCE, which depends on rack.
+bundlerUnlockedSpecs :: [(Text, Text)]
+bundlerUnlockedSpecs =
+  [ ("bundler-source-mpath", "1.0")
+  , ("rack", "3.1.8")
+  , ("rake", "13.4.2")
+  ]
+
+unlockedDependenciesSpec :: T.Spec
+unlockedDependenciesSpec =
+  T.describe "gemfile lock with DEPENDENCIES rows that have no spec row" $
+    it' "reports only the gems Bundler locks a spec for" $ do
+      cwd <- getCurrentDir
+      graph <- analyze' (cwd </> $(mkRelFile "test/Ruby/testdata/unlocked-dependencies/Gemfile.lock"))
+      let sourceUnitBuild' = sourceUnitBuild (toSourceUnit False "Gemfile.lock" graph BundlerProjectType Complete [])
+          gem (name, version) = Locator{locatorFetcher = "gem", locatorProject = name, locatorRevision = Just version}
+      fmap (Set.fromList . map sourceDepLocator . buildDependencies) sourceUnitBuild'
+        `shouldBe'` Just (Set.fromList (map gem bundlerUnlockedSpecs))
+      -- pluginsourcegem isn't reported, so rack, which it depends on, takes
+      -- its place as a direct dependency.
+      fmap (Set.fromList . buildImports) sourceUnitBuild'
+        `shouldBe'` Just (Set.fromList (map gem bundlerUnlockedSpecs))
+
 spec :: T.Spec
 spec = do
   overrideSpec
+  unlockedDependenciesSpec
   gemfileLock <- T.runIO (TIO.readFile "test/Ruby/testdata/gemfileLock")
 
   T.describe "gemfile lock analyzer" $

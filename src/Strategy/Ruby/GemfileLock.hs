@@ -26,6 +26,7 @@ import DepTypes
 import Effect.Grapher
 import Effect.ReadFS
 import Graphing (Graphing)
+import Graphing qualified
 import Path
 import Text.Megaparsec hiding (label)
 import Text.Megaparsec.Char
@@ -39,6 +40,7 @@ data Section
   = GitSection Remote (Maybe Revision) (Maybe Branch) [Spec]
   | GemSection Remote [Spec]
   | PathSection Remote [Spec]
+  | PluginSection Remote [Spec]
   | DependencySection [DirectDep]
   | OverridesSection [DependencyOverride]
   | UnknownSection Text
@@ -111,26 +113,44 @@ toDependency pkg = foldr applyLabel start
 
 buildGraph :: [Section] -> Graphing Dependency
 buildGraph sections =
-  run . withLabeling toDependency $
+  Graphing.shrink (not . isPluginGem) . run . withLabeling toDependency $
     traverse_ addSection sections
   where
     -- Bundler::LockfileParser#parse_spec (lib/bundler/lockfile_parser.rb,
     -- Bundler 4.1.0) creates a spec only for a 4-space row under a source's
     -- @specs:@. A 6-space row below it only becomes a dependency of that spec,
-    -- so a gem named there without a row of its own is not in the bundle, such
-    -- as @bundler@ itself. DEPENDENCIES rows are kept as they are: an override
-    -- never changes them, and gems from a PLUGIN SOURCE, which this parser
-    -- skips, have their spec row there.
+    -- and #parse_dependency only records a DEPENDENCIES row as a dependency.
+    -- So a gem named in either place without a row of its own is not in the
+    -- bundle: @bundler@ itself, or a gem for a platform that isn't locked,
+    -- like @gem "wdm", platforms: [:windows]@ on Linux.
     lockedNames :: Set Text
-    lockedNames = Set.fromList $ concatMap (map specName . sectionSpecs) sections
+    lockedNames = Set.union (specNames sourceSpecs) (specNames pluginSpecs)
 
-    sectionSpecs :: Section -> [Spec]
-    sectionSpecs (GitSection _ _ _ specs) = specs
-    sectionSpecs (GemSection _ specs) = specs
-    sectionSpecs (PathSection _ specs) = specs
-    sectionSpecs DependencySection{} = []
-    sectionSpecs OverridesSection{} = []
-    sectionSpecs UnknownSection{} = []
+    -- A PLUGIN SOURCE spec comes from a source plugin, not a gem server, so it
+    -- isn't reported as a gem. Its row is still read, so that the gems it
+    -- depends on are reported, as direct dependencies if it was one.
+    pluginNames :: Set Text
+    pluginNames = Set.difference (specNames pluginSpecs) (specNames sourceSpecs)
+
+    isPluginGem :: Dependency -> Bool
+    isPluginGem dep = dependencyType dep == GemType && dependencyName dep `Set.member` pluginNames
+
+    specNames :: (Section -> [Spec]) -> Set Text
+    specNames specsOf = Set.fromList $ concatMap (map specName . specsOf) sections
+
+    pluginSpecs :: Section -> [Spec]
+    pluginSpecs (PluginSection _ specs) = specs
+    pluginSpecs _ = []
+
+    -- The specs of GIT, GEM and PATH sections.
+    sourceSpecs :: Section -> [Spec]
+    sourceSpecs (GitSection _ _ _ specs) = specs
+    sourceSpecs (GemSection _ specs) = specs
+    sourceSpecs (PathSection _ specs) = specs
+    sourceSpecs PluginSection{} = []
+    sourceSpecs DependencySection{} = []
+    sourceSpecs OverridesSection{} = []
+    sourceSpecs UnknownSection{} = []
 
     -- The lockfile keeps each spec's dependencies as published, so Bundler
     -- 4.1.0's @override "B", with: nil, in: "A"@ leaves B under A's row, with
@@ -149,12 +169,15 @@ buildGraph sections =
     rewrite from dep = Map.findWithDefault (Just dep) (from, dep) rewrites
 
     addSection :: Has GemfileGrapher sig m => Section -> m ()
-    addSection (DependencySection deps) = traverse_ (direct . GemfilePkg . directName) deps
+    addSection (DependencySection deps) =
+      traverse_ (direct . GemfilePkg) . filter (`Set.member` lockedNames) $ map directName deps
     addSection (GitSection remote revision branch specs) =
       traverse_ (addSpec (GitRemote remote (revision <|> branch))) specs
     addSection (PathSection remote specs) =
       traverse_ (addSpec (OtherRemote remote)) specs
     addSection (GemSection remote specs) =
+      traverse_ (addSpec (OtherRemote remote)) specs
+    addSection (PluginSection remote specs) =
       traverse_ (addSpec (OtherRemote remote)) specs
     addSection OverridesSection{} = pure ()
     addSection UnknownSection{} = pure ()
@@ -172,7 +195,7 @@ buildGraph sections =
 type Parser = Parsec Void Text
 
 findSections :: Parser [Section]
-findSections = manyTill (try gitSectionParser <|> try gemSectionParser <|> try pathSectionParser <|> try dependenciesSectionParser <|> try overridesSectionParser <|> unknownSection) eof
+findSections = manyTill (try gitSectionParser <|> try gemSectionParser <|> try pathSectionParser <|> try pluginSectionParser <|> try dependenciesSectionParser <|> try overridesSectionParser <|> unknownSection) eof
 
 unknownSection :: Parser Section
 unknownSection = UnknownSection <$ scn <*> restOfLine
@@ -197,6 +220,13 @@ pathSectionParser = mkSectionParser "PATH" $ \propertyMap -> do
   remote <- lookupRawText "remote" propertyMap
   specs <- lookupRawSpecs "specs" propertyMap
   pure $ PathSection remote specs
+
+-- | A source plugin writes its own options next to @remote:@, such as @type:@.
+pluginSectionParser :: Parser Section
+pluginSectionParser = mkSectionParser "PLUGIN SOURCE" $ \propertyMap -> do
+  remote <- lookupRawText "remote" propertyMap
+  specs <- lookupRawSpecs "specs" propertyMap
+  pure $ PluginSection remote specs
 
 gemSectionParser :: Parser Section
 gemSectionParser = mkSectionParser "GEM" $ \propertyMap -> do

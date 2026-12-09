@@ -2,7 +2,7 @@
 
 ## Unreleased
 
-- Bundler: `Gemfile.lock` dependency overrides from Bundler 4.1 are applied. The gem that `override "B", with: nil, in: "A"` drops is no longer reported, and the C of `override "B", with: "C", in: "A"` is reported as a dependency of A. A dependency with no locked spec of its own, such as `bundler`, is no longer reported.
+- Bundler: `Gemfile.lock` dependency overrides from Bundler 4.1 are applied. The gem that `override "B", with: nil, in: "A"` drops is no longer reported, and the C of `override "B", with: "C", in: "A"` is reported as a dependency of A. A gem the lockfile names without a spec row of its own, such as `bundler` or a gem for a platform that isn't locked, is no longer reported, and neither is a gem from a `PLUGIN SOURCE`, though the gems it depends on now are.
 
 ## 3.24.0
 
