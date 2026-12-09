@@ -38,7 +38,9 @@ type Branch = Text
 
 data Section
   = GitSection Remote (Maybe Revision) (Maybe Branch) [Spec]
-  | GemSection Remote [Spec]
+  | -- | A lockfile locked without a source, as with @bundle lock --local@ and
+    -- no @source@ in the Gemfile, writes GEM with no @remote:@ row.
+    GemSection (Maybe Remote) [Spec]
   | PathSection Remote [Spec]
   | PluginSection Remote [Spec]
   | DependencySection [DirectDep]
@@ -172,17 +174,17 @@ buildGraph sections =
     addSection (DependencySection deps) =
       traverse_ (direct . GemfilePkg) . filter (`Set.member` lockedNames) $ map directName deps
     addSection (GitSection remote revision branch specs) =
-      traverse_ (addSpec (GitRemote remote (revision <|> branch))) specs
+      traverse_ (addSpec (Just $ GitRemote remote (revision <|> branch))) specs
     addSection (PathSection remote specs) =
-      traverse_ (addSpec (OtherRemote remote)) specs
+      traverse_ (addSpec (Just $ OtherRemote remote)) specs
     addSection (GemSection remote specs) =
-      traverse_ (addSpec (OtherRemote remote)) specs
+      traverse_ (addSpec (OtherRemote <$> remote)) specs
     addSection (PluginSection remote specs) =
-      traverse_ (addSpec (OtherRemote remote)) specs
+      traverse_ (addSpec (Just $ OtherRemote remote)) specs
     addSection OverridesSection{} = pure ()
     addSection UnknownSection{} = pure ()
 
-    addSpec :: Has GemfileGrapher sig m => GemfileLabel -> Spec -> m ()
+    addSpec :: Has GemfileGrapher sig m => Maybe GemfileLabel -> Spec -> m ()
     addSpec remoteLabel spec = do
       let pkg = GemfilePkg (specName spec)
           deps = mapMaybe (rewrite (specName spec) . depName) (specDeps spec)
@@ -190,7 +192,7 @@ buildGraph sections =
       -- add a label for version
       label pkg (GemfileVersion (specVersion spec))
       -- add a label for remote
-      label pkg remoteLabel
+      traverse_ (label pkg) remoteLabel
 
 type Parser = Parsec Void Text
 
@@ -230,7 +232,7 @@ pluginSectionParser = mkSectionParser "PLUGIN SOURCE" $ \propertyMap -> do
 
 gemSectionParser :: Parser Section
 gemSectionParser = mkSectionParser "GEM" $ \propertyMap -> do
-  remote <- lookupRawText "remote" propertyMap
+  let remote = eitherToMaybe $ lookupRawText "remote" propertyMap
   specs <- lookupRawSpecs "specs" propertyMap
   pure $ GemSection remote specs
 

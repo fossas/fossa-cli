@@ -74,7 +74,7 @@ gitSection =
 gemSection :: Section
 gemSection =
   GemSection
-    "remote"
+    (Just "remote")
     [ Spec
         { specVersion = "2.0.0"
         , specName = "dep-two"
@@ -196,10 +196,23 @@ unlockedDependenciesSpec =
       fmap (Set.fromList . buildImports) sourceUnitBuild'
         `shouldBe'` Just (Set.fromList (map gem bundlerUnlockedSpecs))
 
+-- | test/Ruby/testdata/no-remote/Gemfile has no @source@, so
+-- @bundle _4.1.0_ lock --local@ wrote a GEM section with no @remote:@ row.
+-- Bundler 4.1.0 still locks rake 13.1.0 from it.
+noRemoteSpec :: T.Spec
+noRemoteSpec =
+  T.describe "gemfile lock with a GEM section that has no remote" $
+    it' "reports the gems of that section" $ do
+      cwd <- getCurrentDir
+      graph <- analyze' (cwd </> $(mkRelFile "test/Ruby/testdata/no-remote/Gemfile.lock"))
+      map (\dep -> (dependencyName dep, dependencyVersion dep)) (Graphing.directList graph)
+        `shouldBe'` [("rake", Just (CEq "13.1.0"))]
+
 spec :: T.Spec
 spec = do
   overrideSpec
   unlockedDependenciesSpec
+  noRemoteSpec
   gemfileLock <- T.runIO (TIO.readFile "test/Ruby/testdata/gemfileLock")
 
   T.describe "gemfile lock analyzer" $

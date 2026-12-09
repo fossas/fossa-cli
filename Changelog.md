@@ -2,7 +2,7 @@
 
 ## Unreleased
 
-- Bundler: `Gemfile.lock` dependency overrides from Bundler 4.1 are applied. The gem that `override "B", with: nil, in: "A"` drops is no longer reported, and the C of `override "B", with: "C", in: "A"` is reported as a dependency of A. A gem the lockfile names without a spec row of its own, such as `bundler` or a gem for a platform that isn't locked, is no longer reported, and neither is a gem from a `PLUGIN SOURCE`, though the gems it depends on now are. ([#1891](https://github.com/fossas/fossa-cli/pull/1891))
+- Bundler: `Gemfile.lock` dependency overrides from Bundler 4.1 are applied. `override "B", with: nil, in: "A"` drops A's dependency on B, so B is no longer reported unless another gem depends on it, and the C of `override "B", with: "C", in: "A"` is reported as a dependency of A. A gem the lockfile names without a spec row of its own, such as `bundler` or a gem for a platform that isn't locked, is no longer reported, and neither is a gem from a `PLUGIN SOURCE`, though the gems it depends on now are. ([#1891](https://github.com/fossas/fossa-cli/pull/1891))
 
 ## 3.24.0
 
