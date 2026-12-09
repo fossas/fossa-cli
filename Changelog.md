@@ -1,5 +1,9 @@
 # FOSSA CLI Changelog
 
+## Unreleased
+
+- Go modules: `go.mod` files with Go 1.25 `ignore` directives no longer fail analysis.
+
 ## 3.24.0
 
 - Buildroot: Added native analysis support for Buildroot projects ([#1878](https://github.com/fossas/fossa-cli/pull/1878))

@@ -193,11 +193,18 @@ spec_buildGraph =
       let result = buildGraph localReplaceGomod & graphingGolang & run
       result `shouldBe` localReplaceGraph
 
+    -- The packages `go mod edit -json` (Go 1.25.0) lists for go.mod.ignore.
+    it "reports the requirements of a go.mod with ignore directives" $ do
+      let result = buildGraph gomodWithIgnore & graphingGolang & run
+      result `shouldBe` ignoreGraph
+
 spec_parse :: Spec
 spec_parse = do
   trivialInput <- runIO (TIO.readFile "test/Go/testdata/go.mod.trivial")
   edgecaseInput <- runIO (TIO.readFile "test/Go/testdata/go.mod.edgecases")
   versionsInput <- runIO (TIO.readFile "test/Go/testdata/go.mod.versions")
+  -- Written by `go mod edit -fmt` (Go 1.25.0).
+  ignoreInput <- runIO (TIO.readFile "test/Go/testdata/go.mod.ignore")
 
   describe "gomod parser" $ do
     it "parses a trivial example" $ do
@@ -241,6 +248,21 @@ spec_parse = do
     -- as sourcehut paths do; these used to fail with `unexpected '~'`.
     it "parses module paths containing a tilde" $ do
       runParser gomodParser "" goModWithTildePaths `shouldParse` gomodWithTildePaths
+
+    -- Go 1.25 added the ignore directive; it used to fail with `unexpected 'i'`.
+    it "parses ignore directives" $ do
+      runParser gomodParser "" ignoreInput `shouldParse` gomodWithIgnore
+      runParser gomodParser "" goModWithIgnoreEdgeCases `shouldParse` gomodWithIgnoreEdgeCases
+
+    -- Go 1.25.0 rejects each of these with "ignore directive expects exactly one
+    -- argument" or "invalid quoted string".
+    it "fails on ignore directives Go rejects" $ do
+      runParser gomodParser "" `shouldFailOn` "module m\nignore a b\n"
+      runParser gomodParser "" `shouldFailOn` "module m\nignore\n"
+      runParser gomodParser "" `shouldFailOn` "module m\nignore `a`\n"
+      runParser gomodParser "" `shouldFailOn` "module m\nignore a'b\n"
+      runParser gomodParser "" `shouldFailOn` "module m\nignore \"a\n"
+      runParser gomodParser "" `shouldFailOn` "module m\nignore \"\\q\"\n"
 
 gomodWithRetract :: Gomod
 gomodWithRetract =
@@ -461,6 +483,53 @@ gomodWithTildePaths =
             }
         ]
     , modReplaces = Map.fromList [("git.sr.ht/~sbinet/gg", Require "git.sr.ht/~someone/gg" (Semantic (version 0 7 1 [] [])))]
+    , modLocalReplaces = mempty
+    , modExcludes = []
+    }
+
+gomodWithIgnore :: Gomod
+gomodWithIgnore =
+  Gomod
+    { modName = "example.com/ignored"
+    , modRequires =
+        [ Require "github.com/google/uuid" (semver 1 6 0)
+        , Require "golang.org/x/text" (semver 0 3 7)
+        ]
+    , modReplaces = Map.fromList [("golang.org/x/text", Require "golang.org/x/text" (semver 0 14 0))]
+    , modLocalReplaces = mempty
+    , modExcludes = []
+    }
+
+ignoreGraph :: Graphing Dependency
+ignoreGraph = run . evalGrapher $ do
+  direct $ dep "github.com/google/uuid" "v1.6.0"
+  direct $ dep "golang.org/x/text" "v0.14.0"
+
+-- Go 1.25.0 reads these ignore paths as "./a", "./b c", "c", "d<TAB>e", "./e",
+-- "x\"y" and "é" (`go mod edit -json`), and still lists x.org/y.
+goModWithIgnoreEdgeCases :: Text
+goModWithIgnoreEdgeCases =
+  [r|module m
+ignore ./a // c
+ignore "./b c"
+ignore ( // x
+	c
+	"d\te" // y
+
+	./e//f
+)
+ignore ()
+ignore "x\"y"
+ignore "\u00e9"
+require x.org/y v1.0.0
+|]
+
+gomodWithIgnoreEdgeCases :: Gomod
+gomodWithIgnoreEdgeCases =
+  Gomod
+    { modName = "m"
+    , modRequires = [Require "x.org/y" (semver 1 0 0)]
+    , modReplaces = mempty
     , modLocalReplaces = mempty
     , modExcludes = []
     }

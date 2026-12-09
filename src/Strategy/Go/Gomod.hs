@@ -19,9 +19,9 @@ module Strategy.Go.Gomod (
 
 import Control.Algebra (Has)
 import Control.Effect.Diagnostics (Diagnostics, context, recover, warnOnErr)
-import Data.Char (isSpace)
+import Data.Char (chr, digitToInt, isHexDigit, isOctDigit, isPrint, isSpace)
 import Data.Either (partitionEithers)
-import Data.Foldable (traverse_)
+import Data.Foldable (foldl', traverse_)
 import Data.Functor (void, ($>))
 import Data.Hashable (Hashable)
 import Data.Map.Strict (Map)
@@ -51,15 +51,17 @@ import Strategy.Go.Types (
   mkGolangPackage,
  )
 import Text.Megaparsec (
-  MonadParsec (eof, takeWhile1P, try),
+  MonadParsec (eof, notFollowedBy, takeWhile1P, try),
   Parsec,
   between,
+  choice,
   chunk,
   count,
   many,
   oneOf,
   optional,
   parse,
+  satisfy,
   sepBy,
   some,
   (<|>),
@@ -95,6 +97,10 @@ data Statement
   | -- | Specifies the default GODEBUG settings.
     -- Refer to: https://go.dev/doc/modules/gomod-ref#godebug
     GoDebugStatements Text
+  | -- | Directories the go command skips when it matches package patterns
+    -- (Go 1.25+). They do not change the module's dependencies.
+    -- Refer to: https://go.dev/ref/mod#go-mod-file-ignore
+    IgnoreStatement Text
   deriving (Eq, Ord, Show)
 
 type PackageName = Text
@@ -246,6 +252,7 @@ gomodParser = do
         <|> replaceStatements
         <|> excludeStatements
         <|> retractStatements
+        <|> ignoreStatements
 
     -- go version statement
     -- e.g., go 1.12
@@ -345,6 +352,66 @@ gomodParser = do
 
     multipleRetract :: Parser Statement
     multipleRetract = squareBrackets (version `sepBy` (symbol ",")) $> RetractStatement
+
+    -- ignore statements (Go 1.25+)
+    -- e.g.:
+    --   ignore ./node_modules
+    --   ignore (
+    --       ./web/dist
+    --       "third party/assets"
+    --   )
+    --
+    -- This follows the "ignore" case of (*File).add in
+    -- golang.org/x/mod/modfile/rule.go as vendored in Go 1.25.0: every line
+    -- holds exactly one path, which parseString reads.
+    ignoreStatements :: Parser [Statement]
+    ignoreStatements = block "ignore" (IgnoreStatement <$> lexeme (quotedPath <|> unquotedPath))
+
+    -- An unquoted path is one identifier token of Go's lexer (readToken and
+    -- isIdent in modfile/read.go): it ends at whitespace, at one of "()[]{},",
+    -- or where a "//" comment starts, so "./a//b" is the path "./a". Go's
+    -- parseString then rejects quote characters in an unquoted string.
+    unquotedPath :: Parser Text
+    unquotedPath = toText <$> some (notFollowedBy (chunk "//") *> satisfy isPathChar)
+
+    isPathChar :: Char -> Bool
+    isPathChar c = isPrint c && not (isSpace c) && c `notElem` ("()[]{},\"'`" :: String)
+
+    -- A quoted path is a double-quoted Go string literal, which parseString
+    -- decodes with strconv.Unquote. Go rejects backquoted paths.
+    quotedPath :: Parser Text
+    quotedPath = toText <$> between (char '"') (char '"') (many quotedChar)
+
+    quotedChar :: Parser Char
+    quotedChar = (char '\\' *> escapedChar) <|> satisfy (\c -> c /= '"' && c /= '\\' && c /= '\n')
+
+    -- The escapes strconv.Unquote accepts in a double-quoted string. "\x" and
+    -- octal escapes are bytes in Go; we read each byte as one character.
+    escapedChar :: Parser Char
+    escapedChar =
+      choice
+        [ '\a' <$ char 'a'
+        , '\b' <$ char 'b'
+        , '\f' <$ char 'f'
+        , '\n' <$ char 'n'
+        , '\r' <$ char 'r'
+        , '\t' <$ char 't'
+        , '\v' <$ char 'v'
+        , '\\' <$ char '\\'
+        , '"' <$ char '"'
+        , char 'x' *> codePoint isHexDigit 16 2
+        , char 'u' *> codePoint isHexDigit 16 4
+        , char 'U' *> codePoint isHexDigit 16 8
+        , codePoint isOctDigit 8 3
+        ]
+
+    codePoint :: (Char -> Bool) -> Int -> Int -> Parser Char
+    codePoint isDigit base digits = do
+      value <- foldl' (\acc d -> acc * base + digitToInt d) 0 <$> count digits (satisfy isDigit)
+      -- Octal escapes stop at 0o377; \u and \U must name a Unicode scalar value.
+      if value > 0x10FFFF || (value >= 0xD800 && value <= 0xDFFF) || (base == 8 && value > 0xFF)
+        then fail "invalid escape in quoted string"
+        else pure (chr value)
 
     version :: Parser PackageVersion
     version = parsePackageVersion lexeme
