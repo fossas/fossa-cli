@@ -264,7 +264,12 @@ buildGraph gr FlatPackages{..} = convertedGraphing
     toDependency :: (Package, Set DepEnvironment) -> Maybe Dependency
     toDependency (pkg, envs) = (\dep -> dep{dependencyEnvironments = envs}) <$> packageToDependency pkg
 
+    -- A workspace's dependencies take their environments from directSet and
+    -- devSet, which come from the workspaces' own manifests. A workspace gets no
+    -- environment here, so when another workspace depends on it, its production
+    -- environment isn't copied down to its devDependencies.
     environments :: Package -> Set DepEnvironment
+    environments WorkspacePackage{} = mempty
     environments pkg =
       Set.fromList . map fst . filter (Set.member pkg . snd) $
         [(EnvProduction, unTag directSet), (EnvDevelopment, unTag devSet)]

@@ -164,6 +164,22 @@ spec = do
                            , ("left-pad", Just (CEq "1.3.0"))
                            ]
 
+    -- yarn.lock-workspace-devdeps was written by yarn 4.9.0 for a workspace root
+    -- with packages/a depending on "b": "workspace:*", and packages/b depending
+    -- on "is-odd": "3.0.1" with a devDependency on "left-pad": "1.3.0". Yarn's
+    -- lockfile lists b's devDependencies under b@workspace's dependencies, but
+    -- left-pad is still only a devDependency, as it was before the jsr: fix.
+    it' "should keep a workspace's devDependencies dev-only when another workspace depends on it" $ do
+      curdir <- getCurrentDir
+      let yarnfile = curdir </> $(mkRelFile "test/Yarn/V2/testdata/yarn.lock-workspace-devdeps")
+      graph <- analyze yarnfile workspaceDevDepsFlatDeps
+      let envs = map (\d -> (dependencyName d, dependencyEnvironments d)) $ Graphing.vertexList graph
+      envs
+        `shouldMatchList'` [ ("is-number", Set.fromList [EnvProduction])
+                           , ("is-odd", Set.fromList [EnvProduction])
+                           , ("left-pad", Set.fromList [EnvDevelopment])
+                           ]
+
 ---------- Example: lockfile
 
 exampleLockfile :: YarnLockfile
@@ -425,5 +441,18 @@ jsrPortalFlatDeps =
             , NodePackage "local" "portal:./local"
             ]
     , devDeps = applyTag @Development Set.empty
+    , manifests = mempty
+    }
+
+workspaceDevDepsFlatDeps :: FlatDeps
+workspaceDevDepsFlatDeps =
+  FlatDeps
+    { directDeps =
+        applyTag @Production $
+          Set.fromList
+            [ NodePackage "b" "workspace:*"
+            , NodePackage "is-odd" "3.0.1"
+            ]
+    , devDeps = applyTag @Development $ Set.fromList [NodePackage "left-pad" "1.3.0"]
     , manifests = mempty
     }
