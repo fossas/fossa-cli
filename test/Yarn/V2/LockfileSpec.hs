@@ -180,6 +180,23 @@ spec = do
                            , ("left-pad", Set.fromList [EnvDevelopment])
                            ]
 
+    -- yarn.lock-portal-workspace-devdeps was written by yarn 4.9.0 for a
+    -- workspace root that depends on "is-odd": "3.0.1" and on "local":
+    -- "portal:./local". local depends on "b": "workspace:*", and packages/b
+    -- depends on "is-number": "7.0.0" with a devDependency on "left-pad":
+    -- "1.3.0". The production portal must not make b's devDependency production.
+    it' "should keep a workspace's devDependencies dev-only when a portal: package depends on it" $ do
+      curdir <- getCurrentDir
+      let yarnfile = curdir </> $(mkRelFile "test/Yarn/V2/testdata/yarn.lock-portal-workspace-devdeps")
+      graph <- analyze yarnfile portalWorkspaceDevDepsFlatDeps
+      let envs = map (\d -> (dependencyName d, dependencyVersion d, dependencyEnvironments d)) $ Graphing.vertexList graph
+      envs
+        `shouldMatchList'` [ ("is-number", Just (CEq "6.0.0"), Set.fromList [EnvProduction])
+                           , ("is-number", Just (CEq "7.0.0"), Set.fromList [EnvProduction])
+                           , ("is-odd", Just (CEq "3.0.1"), Set.fromList [EnvProduction])
+                           , ("left-pad", Just (CEq "1.3.0"), Set.fromList [EnvDevelopment])
+                           ]
+
 ---------- Example: lockfile
 
 exampleLockfile :: YarnLockfile
@@ -452,6 +469,20 @@ workspaceDevDepsFlatDeps =
           Set.fromList
             [ NodePackage "b" "workspace:*"
             , NodePackage "is-odd" "3.0.1"
+            ]
+    , devDeps = applyTag @Development $ Set.fromList [NodePackage "left-pad" "1.3.0"]
+    , manifests = mempty
+    }
+
+portalWorkspaceDevDepsFlatDeps :: FlatDeps
+portalWorkspaceDevDepsFlatDeps =
+  FlatDeps
+    { directDeps =
+        applyTag @Production $
+          Set.fromList
+            [ NodePackage "local" "portal:./local"
+            , NodePackage "is-odd" "3.0.1"
+            , NodePackage "is-number" "7.0.0"
             ]
     , devDeps = applyTag @Development $ Set.fromList [NodePackage "left-pad" "1.3.0"]
     , manifests = mempty

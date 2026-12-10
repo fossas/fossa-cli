@@ -233,9 +233,17 @@ buildGraph gr FlatPackages{..} = convertedGraphing
     -- a Graphing containing only the direct deps
     directGraphing :: Graphing Package
     directGraphing = Graphing.fromList directPackages
-    -- a Graphing containing the full Package graph, but without any deps marked as direct
+    -- a Graphing containing the full Package graph, but without any deps marked as direct.
+    -- Edges into workspaces are dropped: a workspace's dependencies become direct
+    -- below, so nothing that depends on a workspace (another workspace, or a
+    -- portal: package) should copy its environment down to that workspace's
+    -- devDependencies.
     transitiveGraphing :: Graphing Package
-    transitiveGraphing = Graphing.fromAdjacencyMap gr
+    transitiveGraphing =
+      Graphing.fromAdjacencyMap $
+        AM.overlay
+          (AM.vertices (AM.vertexList gr))
+          (AM.edges (filter (not . isWorkspace . snd) (AM.edgeList gr)))
 
     -- combine direct and transitive graphs; eliminate workspaces by stripping
     -- the root (the dependencies of the workspaces become direct dependencies)
