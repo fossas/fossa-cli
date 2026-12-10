@@ -58,6 +58,7 @@ import Strategy.Node.Pnpm.Types (
   Resolution (..),
   TarballResolution (..),
   crateToolVersion,
+  registryQualifiedVersion,
   resolveCatalogVersion,
   withoutPeerDepSuffix,
  )
@@ -88,8 +89,13 @@ toDependency toEnv name maybeVersion (PackageData isDev _ (RegistryResolve _) _ 
   toRegistryDep toEnv name maybeVersion isDev
 toDependency toEnv _ _ (PackageData isDev _ (GitResolve (GitResolution url rev)) _ _) =
   toDep toEnv GitType url (Just rev) isDev
-toDependency toEnv _ _ (PackageData isDev _ (TarballResolve (TarballResolution url)) _ _) =
-  toDep toEnv URLType url Nothing isDev
+-- pnpm writes a tarball URL next to the integrity hash when it can't derive the URL from the
+-- registry, as for every @gh:@ package. When the key has a named-registry version
+-- (@is-positive\@gh:1.0.0@), the package still came from that registry.
+toDependency toEnv name maybeVersion (PackageData isDev _ (TarballResolve (TarballResolution url)) _ _) =
+  case registryQualifiedVersion =<< maybeVersion of
+    Just registryVersion -> toDep toEnv NodeJSType name (Just registryVersion) isDev
+    Nothing -> toDep toEnv URLType url Nothing isDev
 toDependency toEnv _ _ (PackageData isDev (Just name) (DirectoryResolve _) _ _) =
   toDep toEnv UserType name Nothing isDev
 toDependency toEnv name _ (PackageData isDev Nothing (DirectoryResolve _) _ _) =
@@ -128,7 +134,12 @@ toRegistryDep ::
   Bool ->
   Dependency
 toRegistryDep toEnv name maybeVersion =
-  toDep toEnv NodeJSType name (withoutPeerDepSuffix . withoutSymConstraint <$> maybeVersion)
+  toDep toEnv NodeJSType name (reportedVersion <$> maybeVersion)
+  where
+    -- A named-registry version (@work:1.0.0@) is read before the cuts below:
+    -- its registry name may contain the underscore 'withoutSymConstraint'
+    -- cuts at.
+    reportedVersion version = fromMaybe (withoutPeerDepSuffix (withoutSymConstraint version)) (registryQualifiedVersion version)
 
 -- | Construct a 'Dependency' from its components.
 toDep ::
