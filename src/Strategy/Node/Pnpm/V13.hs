@@ -121,16 +121,15 @@ instance FromJSON NextDep where
 
 -- | One entry of a package's @peerDependencies@: the declared range alone, or
 -- a map of the range, the version the peer is bound to, and @below: true@ for a
--- peer the package does not declare but passes down to a dependency. The
--- declared range is not kept: it is not a version.
-data PeerEntry = PeerEntry {peerBinding :: Maybe NextRef, peerBelow :: Bool}
+-- peer the package does not declare but passes down to a dependency.
+data PeerEntry = PeerEntry {peerRange :: Maybe Text, peerBinding :: Maybe NextRef, peerBelow :: Bool}
 
 instance FromJSON PeerEntry where
-  parseJSON (String _) = pure $ PeerEntry Nothing False
+  parseJSON (String range) = pure $ PeerEntry (Just range) Nothing False
   parseJSON value = flip (withObject "PeerEntry") value $ \o -> do
     binding <- o .:? "version"
     with <- o .:? "with"
-    PeerEntry (flip NextRef with <$> binding) <$> o .:? "below" .!= False
+    PeerEntry <$> o .:? "specifier" <*> pure (flip NextRef with <$> binding) <*> o .:? "below" .!= False
 
 -- | One peer snapshot of a package.
 data Snapshot = Snapshot
@@ -168,6 +167,7 @@ parsePackage key = withObject "NextPackage" $ \o -> do
   shared <- snapshotOf o
   listed <- o .:? "snapshots" .!= []
   snapshots <- traverse (withObject "NextSnapshot" snapshotOf) listed
+  peers <- o .:? "peerDependencies" .!= mempty
   resolution <- o .:? "resolution"
   integrity <- o .:? "integrity"
   resolved <- case (resolution, integrity) of
@@ -177,9 +177,7 @@ parsePackage key = withObject "NextPackage" $ \o -> do
       maybe (fail . toString $ "The lockfile records no resolution for " <> key) (pure . DirectoryResolve . DirectoryResolution) $
         parseMaybe (string "file:" *> takeWhile1P Nothing (const True) :: TextParser Text) . snd =<< getPkgNameVersionV9 key
   pure
-    ( -- The package's declared peer ranges are left out: a range is not a
-      -- version, and the peers each snapshot is bound to are its edges.
-      PackageData False Nothing resolved mempty mempty
+    ( PackageData False Nothing resolved mempty (Map.mapMaybe peerRange peers)
     , if null snapshots then [shared] else map (over shared) snapshots
     )
 
