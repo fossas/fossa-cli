@@ -308,8 +308,11 @@ npmLockfileV4ReviewSpec currDir = describe "NPM lockfileVersion 4 (review)" $ do
         pure
           . Set.fromList
           . map (\dep -> (dependencyName dep, dependencyVersion dep))
-          . filter ((== Set.singleton EnvProduction) . dependencyEnvironments)
-          . concatMap (Graphing.vertexList . snd)
+          . concatMap
+            ( filter ((== Set.singleton EnvProduction) . dependencyEnvironments)
+                . Graphing.vertexList
+                . snd
+            )
           $ filter ((== dir) . fst) graphs
 
   -- npm ls: my-isnum@npm:is-number@7.0.0, listed as {"name": "is-number"}.
