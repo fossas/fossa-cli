@@ -270,11 +270,6 @@ library
     App.Fossa.Project
     App.Fossa.Project.Edit
     App.Fossa.ProjectInference
-    App.Fossa.Reachability.Gradle
-    App.Fossa.Reachability.Jar
-    App.Fossa.Reachability.Maven
-    App.Fossa.Reachability.Types
-    App.Fossa.Reachability.Upload
     App.Fossa.ReleaseGroup
     App.Fossa.ReleaseGroup.AddProjects
     App.Fossa.ReleaseGroup.Common
@@ -759,10 +754,6 @@ test-suite unit-tests
     Python.UvSpec
     R.DescriptionSpec
     R.RenvSpec
-    Reachability.GradleSpec
-    Reachability.JarSpec
-    Reachability.MavenSpec
-    Reachability.UploadSpec
     ResultUtil
     RPM.SpecFileSpec
     Ruby.BundleShowSpec
@@ -838,7 +829,6 @@ test-suite integration-tests
     Analysis.SwiftSpec
     Container.AnalysisSpec
     Container.FixtureUtils
-    Reachability.UploadSpec
     SpecHook
 
   build-tool-depends: hspec-discover:hspec-discover ^>=2.10.0.1

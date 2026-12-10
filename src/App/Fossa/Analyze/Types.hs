@@ -7,14 +7,12 @@ module App.Fossa.Analyze.Types (
   AnalyzeExperimentalPreferences (..),
   DiscoveredProjectScan (..),
   DiscoveredProjectIdentifier (..),
-  SourceUnitReachabilityAttempt (..),
 ) where
 
 import App.Fossa.Analyze.Project (ProjectResult)
 import App.Fossa.Config.Analyze (StrategyConfig)
 import App.Fossa.Ficus.Types (FicusAnalysisResults)
 import App.Fossa.Lernie.Types (LernieResults)
-import App.Fossa.Reachability.Types (SourceUnitReachability (..))
 import App.Types (Mode)
 import Control.Effect.Debug (Debug)
 import Control.Effect.Diagnostics (Diagnostics, Has)
@@ -86,20 +84,6 @@ data AnalysisScanResult = AnalysisScanResult
   , dynamicLinkingResult :: Result (Maybe SourceUnit)
   , lernieResult :: Result (Maybe LernieResults)
   }
-
-data SourceUnitReachabilityAttempt
-  = SourceUnitReachabilityFound DiscoveredProjectIdentifier (Result SourceUnitReachability)
-  | SourceUnitReachabilitySkippedPartialGraph DiscoveredProjectIdentifier
-  | SourceUnitReachabilitySkippedNotSupported DiscoveredProjectIdentifier
-  | SourceUnitReachabilitySkippedMissingDependencyAnalysis DiscoveredProjectIdentifier
-  deriving (Show)
-
-instance Eq SourceUnitReachabilityAttempt where
-  (SourceUnitReachabilityFound a (Success _ resA)) == (SourceUnitReachabilityFound b (Success _ resB)) = (a == b) && (resA == resB)
-  (SourceUnitReachabilitySkippedPartialGraph a) == (SourceUnitReachabilitySkippedPartialGraph b) = compare a b == EQ
-  (SourceUnitReachabilitySkippedNotSupported a) == (SourceUnitReachabilitySkippedNotSupported b) = compare a b == EQ
-  (SourceUnitReachabilitySkippedMissingDependencyAnalysis a) == (SourceUnitReachabilitySkippedMissingDependencyAnalysis b) = compare a b == EQ
-  _ == _ = False
 
 data DiscoveredProjectScan
   = SkippedDueToProvidedFilter DiscoveredProjectIdentifier
