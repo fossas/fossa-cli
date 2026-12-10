@@ -711,7 +711,6 @@ standardAnalyzeConfig =
     , ANZ.grepOptions = grepOptions
     , ANZ.customFossaDepsFile = customFossaDepsFile
     , ANZ.allowedTacticTypes = Any
-    , ANZ.reachabilityConfig = mempty
     , ANZ.withoutDefaultFilters = toFlag WithoutDefaultFilters False
     , ANZ.mode = NonStrict
     , ANZ.snippetScan = False
