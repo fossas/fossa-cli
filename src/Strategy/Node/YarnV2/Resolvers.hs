@@ -18,6 +18,7 @@ module Strategy.Node.YarnV2.Resolvers (
   -- * Individual resolvers
   workspaceResolver,
   npmResolver,
+  jsrResolver,
   gitResolver,
   tarResolver,
   fileResolver,
@@ -79,6 +80,7 @@ allResolvers :: [Resolver]
 allResolvers =
   [ workspaceResolver
   , npmResolver
+  , jsrResolver
   , -- Ensure that tarResolver appears before gitResolver in this list.
     -- Currently there are some package locators that the git resolver matches that are actually tarballs.
     -- To get around this, the tarResolver gets to examine a locator first.
@@ -146,6 +148,54 @@ npmResolver =
     , resolverSupportsLocator = (npmProtocol `Text.isPrefixOf`) . locatorReference
     , resolverLocatorToPackage = \loc ->
         Right $ NpmPackage (locatorScope loc) (locatorName loc) (Text.takeWhile (/= ':') (dropPrefix npmProtocol (locatorReference loc)))
+    }
+
+---------- JsrResolver
+
+jsrProtocol :: Text
+jsrProtocol = "jsr:"
+
+-- | A resolver for packages from the JSR registry (@jsr:@ protocol, yarn 4.9+)
+--
+-- Yarn writes a jsr package's locator under the package's JSR name, with the
+-- npm reference behind the @jsr:@ protocol:
+--
+-- @
+--     \@std/path\@jsr:1.1.6::__archiveUrl=...
+-- @
+--
+-- The package itself comes from JSR's npm registry under an @\@jsr@-scoped
+-- name, which is how yarn fetches and lists it. We convert the locator the
+-- same way yarn does and resolve it as an npm locator:
+--
+-- @
+--     \@jsr/std__path\@npm:1.1.6::__archiveUrl=...
+-- @
+--
+-- An unscoped name keeps its name under the @\@jsr@ scope (@foo@ becomes
+-- @\@jsr/foo@). An aliased dependency (@my-path: jsr:\@std/path\@^1@) is
+-- locked under the JSR package's name, not the alias, so its locator converts
+-- the same way.
+--
+-- See: JsrResolver.resolve, convertLocatorFromJsrToNpm and
+-- structUtils.wrapIdentIntoScope at https://github.com/yarnpkg/berry/tree/%40yarnpkg/cli/4.9.0/packages/plugin-jsr/sources
+jsrResolver :: Resolver
+jsrResolver =
+  Resolver
+    { resolverName = "JsrResolver"
+    , resolverSupportsLocator = (jsrProtocol `Text.isPrefixOf`) . locatorReference
+    , resolverLocatorToPackage = resolverLocatorToPackage npmResolver . convertLocatorFromJsrToNpm
+    }
+
+-- | Yarn's convertLocatorFromJsrToNpm: wrap the ident into the @jsr@ scope
+-- (@\@scope/name@ becomes @\@jsr/scope__name@) and swap the @jsr:@ protocol
+-- for @npm:@
+convertLocatorFromJsrToNpm :: Locator -> Locator
+convertLocatorFromJsrToNpm loc =
+  Locator
+    { locatorScope = Just "jsr"
+    , locatorName = maybe (locatorName loc) (\scope -> scope <> "__" <> locatorName loc) (locatorScope loc)
+    , locatorReference = npmProtocol <> dropPrefix jsrProtocol (locatorReference loc)
     }
 
 ---------- GitResolver

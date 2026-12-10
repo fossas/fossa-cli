@@ -67,6 +67,8 @@ from every workspace package are included in the analysis.
 
 ### What Yarn Protocols are supported
 
-There are many default [Yarn protocols](https://yarnpkg.com/protocols) that Yarn allows users to fetch dependencies. The FOSSA CLI currently supports the `npm` and `git` protocols.
+There are many default [Yarn protocols](https://yarnpkg.com/protocols) that Yarn allows users to fetch dependencies. The FOSSA CLI currently supports the `npm`, `jsr` and `git` protocols.
+
+A `jsr:` dependency, such as `"@std/path": "jsr:^1.0.8"`, is reported under the npm name Yarn installs it as: `@jsr/std__path`.
 
 <!-- We also support a tar protocol resolver, but this must be related to npm or a custom protocol because I can't find an example. -->

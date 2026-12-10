@@ -113,7 +113,7 @@ spec = do
       expectDirect [underscoreFromGitDep, underscoreFromNpmDep] graph
       expectEdges [] graph
 
-  describe "analyze" $
+  describe "analyze" $ do
     it' "should work from beginning to end" $ do
       curdir <- getCurrentDir
       let yarnfile = curdir </> $(mkRelFile "test/Yarn/V2/testdata/yarn.lock-e2e")
@@ -125,6 +125,22 @@ spec = do
         , (lruCacheDep, yallistDep)
         , (onceDep, wrappyDep)
         , (semverDep, lruCacheDep)
+        ]
+        graph
+
+    -- yarn.lock-jsr was written by yarn 4.9.0 for a package.json depending on
+    -- "@std/path": "jsr:^1.0.8", "left-pad": "1.3.0" and
+    -- "my-assert": "jsr:@std/assert@^1.0.0". The packages are the ones
+    -- `yarn info --all --recursive` lists under the npm protocol.
+    it' "should report jsr: packages under their @jsr npm names" $ do
+      curdir <- getCurrentDir
+      let yarnfile = curdir </> $(mkRelFile "test/Yarn/V2/testdata/yarn.lock-jsr")
+      graph <- analyze yarnfile jsrFlatDeps
+      expectDeps' [jsrStdAssertDep, jsrStdInternalDep, jsrStdPathDep, leftPadDep] graph
+      expectDirect' [jsrStdAssertDep, jsrStdPathDep, leftPadDep] graph
+      expectEdges'
+        [ (jsrStdAssertDep, jsrStdInternalDep)
+        , (jsrStdPathDep, jsrStdInternalDep)
         ]
         graph
 
@@ -348,5 +364,33 @@ e2eFlatDeps =
   FlatDeps
     { directDeps = applyTag @Production $ Set.fromList [onceNodePkg, semverNodePkg]
     , devDeps = applyTag @Development $ Set.fromList [acornJsxNodePkg, isFqdnNodePkg]
+    , manifests = mempty
+    }
+
+-- ====================== Yarn V2 with jsr: dependencies ======================
+
+jsrStdAssertDep :: Dependency
+jsrStdAssertDep = mkDep "@jsr/std__assert" "1.0.19" [EnvProduction]
+
+jsrStdInternalDep :: Dependency
+jsrStdInternalDep = mkDep "@jsr/std__internal" "1.0.14" [EnvProduction]
+
+jsrStdPathDep :: Dependency
+jsrStdPathDep = mkDep "@jsr/std__path" "1.1.6" [EnvProduction]
+
+leftPadDep :: Dependency
+leftPadDep = mkDep "left-pad" "1.3.0" [EnvProduction]
+
+jsrFlatDeps :: FlatDeps
+jsrFlatDeps =
+  FlatDeps
+    { directDeps =
+        applyTag @Production $
+          Set.fromList
+            [ NodePackage "@std/path" "jsr:^1.0.8"
+            , NodePackage "left-pad" "1.3.0"
+            , NodePackage "my-assert" "jsr:@std/assert@^1.0.0"
+            ]
+    , devDeps = applyTag @Development Set.empty
     , manifests = mempty
     }
