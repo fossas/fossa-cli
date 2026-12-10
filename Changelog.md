@@ -2,7 +2,7 @@
 
 ## Unreleased
 
-- pnpm: Packages published with platform variants (pnpm 12.18+) are now reported instead of dropped, along with the dependencies of each platform's variant.
+- pnpm: Packages published with platform variants (pnpm 12.18 to 12.22) are now reported instead of dropped, along with the dependencies that each platform's variant installs.
 
 ## 3.24.0
 

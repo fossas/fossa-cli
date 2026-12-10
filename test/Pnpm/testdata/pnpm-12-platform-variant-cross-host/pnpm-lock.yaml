@@ -1,0 +1,62 @@
+lockfileVersion: '9.0'
+
+settings:
+  autoInstallPeers: true
+  excludeLinksFromLockfile: false
+
+importers:
+
+  .:
+    dependencies:
+      '@fixture/xhost-outer':
+        specifier: 1.0.0
+        version: 1.0.0
+
+packages:
+
+  '@fixture/xhost-inner@1.0.0':
+    resolution:
+      type: variations
+      variants:
+        - resolution: {integrity: sha512-wK5COSsCUEhp8tn0QJCb3zNedwVbQA9LEdFuKYlZMS8KoBKGHbinlnU9scVCjeeZsGZc/CBr8BTu2vLHVQivzg==}
+          targets:
+            - any: true
+        - resolution: {integrity: sha512-/OucKZCznXYLYXYjuO1AwIQJA/r0jhdP85lgRFsUh1eCm42Znp7RIQhmVFRF6kSmAkBYby7cLCvPAJGtgHYhcg==}
+          targets:
+            - cpu: arm64
+              os: darwin
+
+  '@fixture/xhost-outer@1.0.0':
+    resolution:
+      type: variations
+      variants:
+        - resolution: {integrity: sha512-W4RmrrTvnv1GzJs2FZAamNzq3oGjblGZ0YKtsUyT7GRtnAKm+ZottsiVmONe/jvvuW4dwVd9pO+i5bWV/7glmQ==}
+          targets:
+            - any: true
+        - resolution: {integrity: sha512-Ayv0x3AwbSBynbcfOBOi4XTQgnDgMnmeRBBn2L4/KXvjuHCjYlkk60rEst4d4r80kjaXGkbpWp2CQJQEOnQk5Q==}
+          targets:
+            - cpu: x64
+              os: linux
+            - cpu: x64
+              os: linux
+              libc: musl
+
+  is-negative@2.1.0:
+    resolution: {integrity: sha512-+iCKT4ZcvjRnjkHnQjZ8/qfciLLGD8BFKS0GNR5VjDU6jEiwh899R0GSMkaYcuTNd7fEKXb3Qib0webe6HczNw==}
+    engines: {node: '>=0.10.0'}
+
+snapshots:
+
+  '@fixture/xhost-inner@1.0.0': {}
+
+  '@fixture/xhost-inner@1.0.0/variants/darwin-arm64':
+    dependencies:
+      is-negative: 2.1.0
+
+  '@fixture/xhost-outer@1.0.0': {}
+
+  '@fixture/xhost-outer@1.0.0/variants/linux-x64+linux-x64-musl':
+    dependencies:
+      '@fixture/xhost-inner': 1.0.0
+
+  is-negative@2.1.0: {}

@@ -154,7 +154,7 @@ CLI will infer the package name and version using `/${dependencyName}/${dependen
         dev: false
 ```
 
-* If the dependency is a registry package published with platform variants (pnpm 12.18+ records it with a
+* If the dependency is a registry package published with platform variants (pnpm 12.18 to 12.22 record it with a
 `type: variations` resolution that lists one archive per platform), FOSSA will analyze it as the registry package
 named by the package's key, whichever platform's archive an install would use.
 
@@ -174,13 +174,13 @@ named by the package's key, whichever platform's archive an install would use.
 ```
 
 * A platform variant whose dependencies differ from those of the package's own archive has a snapshot of its own,
-keyed `<name>@<version>/variants/<tag>`. FOSSA reports one graph for every platform, so the package's dependencies are
-those of its own archive and of all its variants. A dependency that some platform installs as a production dependency
-is reported as one.
+keyed `<name>@<version>/variants/<tag>`. FOSSA picks the variant each platform installs as pnpm does, and reports every
+package that some platform installs. A dependency that some platform installs as a production dependency is reported
+as one.
 
 ```yaml
 snapshots:
-  # @fixture/variant-deps depends on both ms and is-negative
+  # @fixture/variant-deps depends on is-negative on x64 Linux (glibc or musl), and on ms elsewhere
   '@fixture/variant-deps@1.0.0':
     dependencies:
       ms: 2.1.3
@@ -188,10 +188,6 @@ snapshots:
     dependencies:
       is-negative: 2.1.0
 ```
-
-* A runtime pinned through `devEngines.runtime` (e.g. `node@runtime:24.11.1`) is not a dependency of the project and
-is not reported. pnpm records it with a `type: binary` resolution, or with a `type: variations` resolution whose
-variants are `type: binary` downloads.
 
 * Peer dependencies will be included in the analysis (they are treated like any other dependency).
 * Pnpm workspaces are supported.

@@ -101,7 +101,7 @@ buildGraphConfigV4or5 =
     , bgcMkPkgKey = mkPkgKeyV5
     , bgcToEnv = toEnvInline
     , bgcLabelingMode = LabelingOff
-    , bgcSnapshotEdges = mempty
+    , bgcSnapshotEdges = pure mempty
     , bgcCatalogs = mempty
     }
 
@@ -113,6 +113,6 @@ buildGraphConfigV678 =
     , bgcMkPkgKey = mkPkgKeyV6
     , bgcToEnv = toEnvInline
     , bgcLabelingMode = LabelingOff
-    , bgcSnapshotEdges = mempty
+    , bgcSnapshotEdges = pure mempty
     , bgcCatalogs = mempty
     }

@@ -85,7 +85,7 @@ toDependency ::
   Dependency
 toDependency toEnv name maybeVersion (PackageData isDev _ (RegistryResolve _) _ _) =
   registryDep toEnv name maybeVersion isDev
-toDependency toEnv name maybeVersion (PackageData isDev _ PlatformVariantsResolve _ _) =
+toDependency toEnv name maybeVersion (PackageData isDev _ (PlatformVariantsResolve _) _ _) =
   registryDep toEnv name maybeVersion isDev
 toDependency toEnv _ _ (PackageData isDev _ (GitResolve (GitResolution url rev)) _ _) =
   toDep toEnv GitType url (Just rev) isDev
@@ -192,15 +192,39 @@ toResolvedDependency toEnv pkgs getPkgNameVersion mkPkg depName depVersion =
 -- The first argument maps reachable importers to their environments, or is
 -- 'Nothing' to use every importer in the lockfile. See
 -- 'scopedImporters'.
+--
+-- A lockfile with platform variants' own snapshots has one set of snapshot
+-- edges for each host (see 'Strategy.Node.Pnpm.V9'). Each host's graph is
+-- built and its environments propagated on its own, then the graphs are
+-- merged: a package some host installs is reported, in every environment
+-- some host installs it in.
 buildGraphCore :: Maybe ImporterEnvironments -> BuildGraphConfig -> PnpmLockfileBase -> Graphing Dependency
-buildGraphCore selection BuildGraphConfig{bgcGetPkgNameVersion, bgcMkPkgKey, bgcToEnv, bgcLabelingMode, bgcSnapshotEdges, bgcCatalogs} base =
+buildGraphCore selection config base =
+  collapseNodes . sconcat $ buildHostGraph prune selection config base <$> bgcSnapshotEdges config
+  where
+    -- Every entry in `packages` is added as a deep node, so a scoped graph
+    -- would otherwise still carry the whole workspace's dependencies, just
+    -- with a smaller direct set, and a host's graph the packages only other
+    -- hosts install. Prune those to what the selected importers can reach on
+    -- that host. Unscoped analysis of a single graph retains every package.
+    prune = case (selection, bgcSnapshotEdges config) of
+      (Nothing, _ :| []) -> id
+      _ -> Graphing.pruneUnreachable
+
+buildHostGraph ::
+  (Graphing PnpmNode -> Graphing PnpmNode) ->
+  Maybe ImporterEnvironments ->
+  BuildGraphConfig ->
+  PnpmLockfileBase ->
+  [(Text, [(Text, Text)])] ->
+  Graphing PnpmNode
+buildHostGraph prune selection BuildGraphConfig{bgcGetPkgNameVersion, bgcMkPkgKey, bgcToEnv, bgcLabelingMode, bgcCatalogs} base snapshotEdges =
   let getPkgNameVersion = bgcGetPkgNameVersion
       mkPkgKey = bgcMkPkgKey
       -- Inline dev flags in older lockfiles describe the whole workspace.
       -- Scoped scans derive environments from the selected importers instead.
       toEnv = maybe bgcToEnv (const $ const mempty) selection
       labelingMode = maybe bgcLabelingMode (const LabelingOn) selection
-      snapshotEdges = bgcSnapshotEdges
       catalogs = bgcCatalogs
       -- v9 metadata is shared across peer contexts, but each snapshot has its
       -- own edges. Add contextual keys backed by that shared package metadata.
@@ -216,15 +240,9 @@ buildGraphCore selection BuildGraphConfig{bgcGetPkgNameVersion, bgcMkPkgKey, bgc
       snapshotPackage (key, _) = (key,) <$> Map.lookup (withoutPeerDepSuffix key) (lockfilePackages base)
       snapshotEdgesHM = HashMap.fromList snapshotEdges
       importers = maybe (lockfileImporters base) (Map.restrictKeys (lockfileImporters base) . Map.keysSet) selection
-      -- Every entry in `packages` is added as a deep node below, so a scoped
-      -- graph would otherwise still carry the whole workspace's dependencies,
-      -- just with a smaller direct set. Prune to what the selected importers
-      -- can actually reach. Unscoped analysis retains every package.
-      pruneIfScoped = maybe id (const Graphing.pruneUnreachable) selection
-   in collapseNodes
-        . Graphing.shrink ((/= UserType) . dependencyType . snd)
+   in Graphing.shrink ((/= UserType) . dependencyType . snd)
         . hydrate (dependencyEnvironments . snd) (\envs (key, dep) -> (key, dep{dependencyEnvironments = envs}))
-        . pruneIfScoped
+        . prune
         $ run . withLabeling applyLabels
         $ do
           -- Direct dependencies from each importer (workspace package).

@@ -30,7 +30,7 @@ import Graphing qualified
 import Path (Abs, File, Path, mkRelFile, (</>))
 import Path.IO (getCurrentDir)
 import Strategy.Node.Pnpm.PnpmLock (buildGraph, parsePnpmLockfile, resolveImporterKey)
-import Strategy.Node.Pnpm.Types (RegistryResolution (..), Resolution (..))
+import Strategy.Node.Pnpm.Types (Floor (Floor), Platform (..), PlatformVariant (..), RegistryResolution (..), Resolution (..))
 import Strategy.Node.Pnpm.V4_8 (getPkgNameVersionV5, getPkgNameVersionV6)
 import Strategy.Node.Pnpm.V9 (getPkgNameVersionV9)
 import Test.Hspec (Expectation, Spec, describe, expectationFailure, it, runIO, shouldBe, shouldContain, shouldNotContain, shouldSatisfy)
@@ -190,6 +190,41 @@ spec = do
     checkGraph pnpmLockV12VariantSnapshots pnpmLockV12VariantSnapshotsSpec
     checkGraph pnpmLockV12VariantSnapshotsDev pnpmLockV12VariantSnapshotsDevSpec
     checkGraph pnpmLockV12VariantSnapshotsDevPeer pnpmLockV12VariantSnapshotsDevPeerSpec
+
+  -- Written by pnpm 12.18.0. @fixture/xhost-outer@1.0.0's linux-x64 variant
+  -- depends on @fixture/xhost-inner@1.0.0; its `any` archive has no
+  -- dependencies. xhost-inner's darwin-arm64 variant depends on
+  -- is-negative@2.1.0; its `any` archive has no dependencies. Linux installs
+  -- xhost-inner's `any` archive and darwin never installs xhost-inner, so no
+  -- host installs is-negative through xhost-outer. The second project also
+  -- has is-negative@2.1.0 as a devDependency, which every host installs as
+  -- dev only.
+  let pnpmLockV12VariantCrossHost = currentDir </> $(mkRelFile "test/Pnpm/testdata/pnpm-12-platform-variant-cross-host/pnpm-lock.yaml")
+  let pnpmLockV12VariantCrossHostDev = currentDir </> $(mkRelFile "test/Pnpm/testdata/pnpm-12-platform-variant-cross-host-dev/pnpm-lock.yaml")
+  describe "works with platform variants whose dependencies no single host combines" $ do
+    checkGraph pnpmLockV12VariantCrossHost $ \graph ->
+      it "should not report a package that only a path through two hosts' variants reaches" $
+        expectDeps [xhostOuter, xhostInner] graph
+    checkGraph pnpmLockV12VariantCrossHostDev $ \graph ->
+      it "should keep a devDependency dev-only when only a path through two hosts' variants reaches it from production" $
+        expectDeps [xhostOuter, xhostInner, mkDevDep "is-negative@2.1.0"] graph
+    checkGraph pnpmLockV12VariantCrossHostDev $ \graph ->
+      it "should report the devDependency is-negative as development only" $
+        [dependencyEnvironments dep | dep <- Graphing.vertexList graph, dependencyName dep == "is-negative"]
+          `shouldBe` [Set.singleton EnvDevelopment]
+
+  -- Written by pnpm 12.18.0. @fixture/variant-floors@1.0.0's `any` archive has
+  -- no dependencies. Its linux-x64 variant depends on ms@2.1.3, and its variant
+  -- for linux-x64 with glibc 2.28 and N-API 8, or darwin-arm64 with macOS 11 and
+  -- Node.js ABI 127, depends on is-negative@2.1.0. A host that has those
+  -- versions installs the second, a Linux host that doesn't the first.
+  let pnpmLockV12VariantFloors = currentDir </> $(mkRelFile "test/Pnpm/testdata/pnpm-12-platform-variant-floors/pnpm-lock.yaml")
+  describe "works with platform variants whose targets have version floors" $
+    checkGraph pnpmLockV12VariantFloors $ \graph -> do
+      let variantFloors = Dependency NodeJSType "@fixture/variant-floors" (Just $ CEq "1.0.0") mempty (Set.singleton EnvProduction) mempty
+      it "should report the dependencies of each variant some host installs" $ do
+        expectDeps [variantFloors, mkProdDep "ms@2.1.3", mkProdDep "is-negative@2.1.0"] graph
+        expectEdges [(variantFloors, mkProdDep "ms@2.1.3"), (variantFloors, mkProdDep "is-negative@2.1.0")] graph
 
   -- Written by pnpm 12.18.0 for a project with a `file:` dependency in a
   -- directory named `variants`, whose snapshot key holds `/variants/`.
@@ -965,6 +1000,12 @@ pnpmLockV12PlatformVariantsSpec graph =
 variantDeps :: Dependency
 variantDeps = Dependency NodeJSType "@fixture/variant-deps" (Just $ CEq "1.0.0") mempty (Set.singleton EnvProduction) mempty
 
+xhostOuter :: Dependency
+xhostOuter = Dependency NodeJSType "@fixture/xhost-outer" (Just $ CEq "1.0.0") mempty (Set.singleton EnvProduction) mempty
+
+xhostInner :: Dependency
+xhostInner = Dependency NodeJSType "@fixture/xhost-inner" (Just $ CEq "1.0.0") mempty (Set.singleton EnvProduction) mempty
+
 pnpmLockV12VariantSnapshotsSpec :: Graphing Dependency -> Spec
 pnpmLockV12VariantSnapshotsSpec graph =
   describe "buildGraph with a platform variant's own snapshot" $
@@ -1012,14 +1053,29 @@ resolutionSpec =
       parseResolution "{type: variations, variants: [{resolution: {integrity: sha512-abc==}, targets: [{any: true}]}, {resolution: {type: binary, integrity: sha256-abc=, url: https://example.com/node.tar.gz}, targets: [{os: linux, cpu: x64}]}]}" `shouldBe` Right BinaryResolve
 
     it "should read a variations resolution without a binary variant as a package with platform variants" $
-      parseResolution "{type: variations, variants: [{resolution: {integrity: sha512-abc==}, targets: [{any: true}]}, {resolution: {integrity: sha512-def==}, targets: [{os: linux, cpu: x64}]}]}" `shouldBe` Right PlatformVariantsResolve
+      parseResolution "{type: variations, variants: [{resolution: {integrity: sha512-abc==}, targets: [{any: true}]}, {resolution: {integrity: sha512-def==}, targets: [{os: linux, cpu: x64}]}]}"
+        `shouldBe` Right (PlatformVariantsResolve [PlatformVariant True [], PlatformVariant False [platform "linux" "x64"]])
 
     it "should read a package's variants that are tarballs or git checkouts as a package with platform variants" $
-      parseResolution "{type: variations, revision: 2, variants: [{resolution: {tarball: https://cdn.example/widget-darwin-arm64.tgz, integrity: sha512-abc==}, targets: [{os: darwin, cpu: arm64}]}, {resolution: {type: git, repo: https://github.com/acme/widget, commit: abc123}, targets: [{os: linux, cpu: x64}]}]}" `shouldBe` Right PlatformVariantsResolve
+      parseResolution "{type: variations, revision: 2, variants: [{resolution: {tarball: https://cdn.example/widget-darwin-arm64.tgz, integrity: sha512-abc==}, targets: [{os: darwin, cpu: arm64}]}, {resolution: {type: git, repo: https://github.com/acme/widget, commit: abc123}, targets: [{os: linux, cpu: x64}]}]}"
+        `shouldBe` Right (PlatformVariantsResolve [PlatformVariant False [platform "darwin" "arm64"], PlatformVariant False [platform "linux" "x64"]])
 
     it "should read a variations resolution with no variants as a package with platform variants" $
-      parseResolution "{type: variations, variants: []}" `shouldBe` Right PlatformVariantsResolve
+      parseResolution "{type: variations, variants: []}" `shouldBe` Right (PlatformVariantsResolve [])
 
+    it "should read a variant's targets, leaving out one whose C library pnpm does not know" $
+      parseResolution "{type: variations, variants: [{resolution: {integrity: sha512-abc==}, targets: [{os: linux, cpu: x64, libcVersion: '2.28', napi: 8}, {os: darwin, cpu: arm64, osVersion: '11', nodeAbi: node-127}, {os: linux, cpu: x64, libc: musl}, {wasm32: true}, {os: linux, cpu: x64, libc: bionic}]}]}"
+        `shouldBe` Right
+          ( PlatformVariantsResolve
+              [ PlatformVariant
+                  False
+                  [ (platform "linux" "x64"){platformLibcVersion = Just (Floor 2 28), platformNapi = Just 8}
+                  , (platform "darwin" "arm64"){platformOsVersion = Just (Floor 11 0), platformNodeAbi = Just "node-127"}
+                  , (platform "linux" "x64"){platformLibc = Just "musl"}
+                  , Platform Nothing Nothing Nothing Nothing Nothing Nothing Nothing True
+                  ]
+              ]
+          )
     it "should not read a variations resolution without variants" $
       parseResolution "{type: variations}" `shouldSatisfy` isLeft
 
@@ -1028,6 +1084,9 @@ resolutionSpec =
 
     it "should still read a registry resolution" $
       parseResolution "{integrity: sha512-abc==}" `shouldBe` Right (RegistryResolve (RegistryResolution "sha512-abc=="))
+  where
+    platform :: Text -> Text -> Platform
+    platform os cpu = Platform (Just os) (Just cpu) Nothing Nothing Nothing Nothing Nothing False
 
 -- Bug 3 regression: when two workspace packages depend on different versions
 -- of the same package (one prod, one dev), each version must receive only its
