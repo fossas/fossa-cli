@@ -181,6 +181,7 @@ depTypeToFetcher = \case
   PipType -> "pip"
   PodType -> "pod"
   RPMType -> "rpm"
+  SkillType -> "skill"
   SubprojectType -> "mvn" -- FIXME. I knew SubprojectType would come back to bite us.
   URLType -> "url"
   UserType -> "user"
@@ -216,6 +217,7 @@ fetcherToDepType fetcher | depTypeToFetcher NuGetType == fetcher = Just NuGetTyp
 fetcherToDepType fetcher | depTypeToFetcher PipType == fetcher = Just PipType
 fetcherToDepType fetcher | depTypeToFetcher PodType == fetcher = Just PodType
 fetcherToDepType fetcher | depTypeToFetcher RPMType == fetcher = Just RPMType
+fetcherToDepType fetcher | depTypeToFetcher SkillType == fetcher = Just SkillType
 fetcherToDepType fetcher | depTypeToFetcher URLType == fetcher = Just URLType
 fetcherToDepType fetcher | depTypeToFetcher UserType == fetcher = Just UserType
 fetcherToDepType fetcher | depTypeToFetcher PubType == fetcher = Just PubType

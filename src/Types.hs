@@ -111,6 +111,7 @@ data DiscoveredProjectType
   | RpmProjectType
   | ScalaProjectType
   | SetuptoolsProjectType
+  | SkillsProjectType
   | SqliteDBProjectType
   | StackProjectType
   | SwiftProjectType
@@ -167,6 +168,7 @@ projectTypeToText = \case
   RpmProjectType -> "rpm"
   ScalaProjectType -> "scala"
   SetuptoolsProjectType -> "setuptools"
+  SkillsProjectType -> "skills"
   SqliteDBProjectType -> "sqlitedb"
   StackProjectType -> "stack"
   SwiftProjectType -> "swift"

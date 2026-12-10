@@ -139,6 +139,8 @@ data DepType
     CarthageType
   | -- | A Swift Package Dependency -- effectively a "git" dependency. Name is repo path and version is tag/branch/hash
     SwiftType
+  | -- | An agent skill, named by the name in its SKILL.md and the start of its content hash
+    SkillType
   | -- | Unresolved Path Type -- effectively any dependency which is referred from filesystem.
     UnresolvedPathType
   | -- | Path Type

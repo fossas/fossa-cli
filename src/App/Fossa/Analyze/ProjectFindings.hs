@@ -193,6 +193,8 @@ defaultLinking = \case
   CustomType -> LinkingUnknown
   -- per-build choice (BR2_SHARED_LIBS / BR2_STATIC_LIBS), not an ecosystem property
   BuildrootType -> LinkingUnknown
+  -- read by an agent at run time, not part of any built artifact
+  SkillType -> LinkingUnknown
 
 data IndexedGraph = IndexedGraph
   { indexedGraphNodes :: [FindingsNode]

@@ -270,6 +270,10 @@
                             "description": "For setuptools targets (python)"
                         },
                         {
+                            "const": "skills",
+                            "description": "For agent skill folders (.agents/skills, .claude/skills, ...)"
+                        },
+                        {
                             "const": "perl",
                             "description": "For perl targets (using *META.{json,yml})"
                         },

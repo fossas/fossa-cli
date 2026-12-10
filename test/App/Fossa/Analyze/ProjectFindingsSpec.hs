@@ -416,7 +416,7 @@ spec = do
     it "matches the approved per-ecosystem table for every DepType constructor" $ do
       let staticDefaults = [GoType, CargoType, SwiftType, HackageType, ConanType, PodType, PathType, UnresolvedPathType, PubType, SubprojectType]
           dynamicDefaults = [MavenType, NodeJSType, PipType, GemType, NuGetType, ComposerType, CpanType, CranType, CondaType, CarthageType, LinuxAPK, LinuxDEB, LinuxRPM, RPMType, HexType, BowerType]
-          unknownDefaults = [GitType, GooglesourceType, URLType, ArchiveType, UserType, CustomType, BuildrootType]
+          unknownDefaults = [GitType, GooglesourceType, URLType, ArchiveType, UserType, CustomType, BuildrootType, SkillType]
           approved :: Map.Map DepType FindingsLinking
           approved =
             Map.fromList $

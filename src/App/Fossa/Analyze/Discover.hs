@@ -51,6 +51,7 @@ import Strategy.R qualified as R
 import Strategy.RPM qualified as RPM
 import Strategy.Rebar3 qualified as Rebar3
 import Strategy.Scala qualified as Scala
+import Strategy.Skills qualified as Skills
 import Strategy.SwiftPM qualified as SwiftPM
 import Types (DiscoveredProject, DiscoveredProjectType (..))
 
@@ -212,6 +213,10 @@ discoverFuncsFor tactics =
       SetuptoolsProjectType
       Setuptools.discoverVisitor
       (cachedDiscover SetuptoolsProjectType Setuptools.mkProject)
+  , WalkedFunc
+      SkillsProjectType
+      Skills.discoverVisitor
+      (cachedDiscover SkillsProjectType Skills.mkProject)
   , WalkedFunc
       StackProjectType
       Stack.discoverVisitor

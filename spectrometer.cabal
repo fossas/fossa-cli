@@ -552,6 +552,8 @@ library
     Strategy.Scala.Plugin
     Strategy.Scala.SbtDependencyTree
     Strategy.Scala.SbtDependencyTreeJson
+    Strategy.Skills
+    Strategy.Skills.ComputedHash
     Strategy.Sqlite
     Strategy.Swift.Errors
     Strategy.Swift.PackageResolved
@@ -774,6 +776,8 @@ test-suite unit-tests
     Scala.SbtDependencyTreeJsonSpec
     Scala.SbtDependencyTreeParsingSpec
     Scala.SbtDependencyTreeSpec
+    Skills.ComputedHashSpec
+    Skills.SkillsSpec
     Sqlite.SqliteSpec
     Srclib.TypesSpec
     Swift.PackageResolvedSpec
