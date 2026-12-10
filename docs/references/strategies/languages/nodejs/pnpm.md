@@ -173,6 +173,22 @@ named by the package's key, whichever platform's archive an install would use.
                 os: linux
 ```
 
+* A platform variant whose dependencies differ from those of the package's own archive has a snapshot of its own,
+keyed `<name>@<version>/variants/<tag>`. FOSSA reports one graph for every platform, so the package's dependencies are
+those of its own archive and of all its variants. A dependency that some platform installs as a production dependency
+is reported as one.
+
+```yaml
+snapshots:
+  # @fixture/variant-deps depends on both ms and is-negative
+  '@fixture/variant-deps@1.0.0':
+    dependencies:
+      ms: 2.1.3
+  '@fixture/variant-deps@1.0.0/variants/linux-x64+linux-x64-musl':
+    dependencies:
+      is-negative: 2.1.0
+```
+
 * A runtime pinned through `devEngines.runtime` (e.g. `node@runtime:24.11.1`) is not a dependency of the project and
 is not reported. pnpm records it with a `type: binary` resolution, or with a `type: variations` resolution whose
 variants are `type: binary` downloads.

@@ -1,0 +1,55 @@
+lockfileVersion: '9.0'
+
+settings:
+  autoInstallPeers: true
+  excludeLinksFromLockfile: false
+
+importers:
+
+  .:
+    dependencies:
+      '@fixture/variant-deps':
+        specifier: 1.0.0
+        version: 1.0.0
+    devDependencies:
+      ms:
+        specifier: 2.1.3
+        version: 2.1.3
+
+packages:
+
+  '@fixture/variant-deps@1.0.0':
+    resolution:
+      type: variations
+      variants:
+        - resolution: {integrity: sha512-JpQSeiymDQES62cutNcA9JRUJSHQZ2gQVFk2CY/p7i0r1D4KyZjl4q3rQvzAqHSB54IbqVoeqqIHPXkH/+4dHA==}
+          targets:
+            - any: true
+        - resolution: {integrity: sha512-Kb3p5TUsItScNTaNzQRt0EK5L0R+TogCDmW0VOuBr//xcIr42OuQqYLaYuE3+qCuutogIrD7ibEBIHCRDYCjpg==}
+          targets:
+            - cpu: x64
+              os: linux
+            - cpu: x64
+              os: linux
+              libc: musl
+
+  is-negative@2.1.0:
+    resolution: {integrity: sha512-+iCKT4ZcvjRnjkHnQjZ8/qfciLLGD8BFKS0GNR5VjDU6jEiwh899R0GSMkaYcuTNd7fEKXb3Qib0webe6HczNw==}
+    engines: {node: '>=0.10.0'}
+
+  ms@2.1.3:
+    resolution: {integrity: sha512-6FlzubTLZG3J2a/NVCAleEhjzq5oxgHyaCU9yYXvcLsvoVaHJq/s5xXI6/XXP6tz7R9xAOtHnSO/tXtF3WRTlA==}
+
+snapshots:
+
+  '@fixture/variant-deps@1.0.0':
+    dependencies:
+      ms: 2.1.3
+
+  '@fixture/variant-deps@1.0.0/variants/linux-x64+linux-x64-musl':
+    dependencies:
+      is-negative: 2.1.0
+
+  is-negative@2.1.0: {}
+
+  ms@2.1.3: {}

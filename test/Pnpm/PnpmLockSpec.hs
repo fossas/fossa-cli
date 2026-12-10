@@ -23,6 +23,7 @@ import GraphUtil (
   expectDeps,
   expectDirect,
   expectEdge,
+  expectEdges,
  )
 import Graphing (Graphing)
 import Graphing qualified
@@ -173,6 +174,30 @@ spec = do
     checkGraph pnpmLockV12PlatformVariants pnpmLockV12PlatformVariantsSpec
     describe "next to a devEngines.runtime entry" $
       checkGraph pnpmLockV12PlatformVariantsRuntime pnpmLockV12PlatformVariantsSpec
+
+  -- Written by pnpm 12.18.0. @fixture/variant-deps@1.0.0's `any` archive
+  -- depends on ms@2.1.3; its linux-x64 variant depends on is-negative@2.1.0
+  -- instead, which pnpm records in a snapshot of its own,
+  -- `@fixture/variant-deps@1.0.0/variants/linux-x64+linux-x64-musl`. The
+  -- second project also has ms@2.1.3 as a devDependency. In the third,
+  -- @fixture/variant-peer@1.0.0 is a devDependency with a peer, so its
+  -- variant's snapshot key has a peer suffix,
+  -- `@fixture/variant-peer@1.0.0/variants/linux-x64(is-positive@3.1.0)`.
+  let pnpmLockV12VariantSnapshots = currentDir </> $(mkRelFile "test/Pnpm/testdata/pnpm-12-platform-variant-snapshots/pnpm-lock.yaml")
+  let pnpmLockV12VariantSnapshotsDev = currentDir </> $(mkRelFile "test/Pnpm/testdata/pnpm-12-platform-variant-snapshots-dev/pnpm-lock.yaml")
+  let pnpmLockV12VariantSnapshotsDevPeer = currentDir </> $(mkRelFile "test/Pnpm/testdata/pnpm-12-platform-variant-snapshots-dev-peer/pnpm-lock.yaml")
+  describe "works with a platform variant that has a snapshot of its own" $ do
+    checkGraph pnpmLockV12VariantSnapshots pnpmLockV12VariantSnapshotsSpec
+    checkGraph pnpmLockV12VariantSnapshotsDev pnpmLockV12VariantSnapshotsDevSpec
+    checkGraph pnpmLockV12VariantSnapshotsDevPeer pnpmLockV12VariantSnapshotsDevPeerSpec
+
+  -- Written by pnpm 12.18.0 for a project with a `file:` dependency in a
+  -- directory named `variants`, whose snapshot key holds `/variants/`.
+  let pnpmLockV12FileDepVariantsPath = currentDir </> $(mkRelFile "test/Pnpm/testdata/pnpm-12-file-dependency-variants-path/pnpm-lock.yaml")
+  describe "works with a file dependency in a directory named variants" $
+    checkGraph pnpmLockV12FileDepVariantsPath $ \graph ->
+      it "should report the dependencies of the file dependency" $
+        expectDeps [mkProdDep "is-positive@3.1.0"] graph
 
   parsePnpmLockfileSpec
   packageKeySpec
@@ -936,6 +961,41 @@ pnpmLockV12PlatformVariantsSpec graph =
 
     it "should not report a pinned runtime, whose variants are binaries" $
       map dependencyName (Graphing.vertexList graph) `shouldNotContain` ["node"]
+
+variantDeps :: Dependency
+variantDeps = Dependency NodeJSType "@fixture/variant-deps" (Just $ CEq "1.0.0") mempty (Set.singleton EnvProduction) mempty
+
+pnpmLockV12VariantSnapshotsSpec :: Graphing Dependency -> Spec
+pnpmLockV12VariantSnapshotsSpec graph =
+  describe "buildGraph with a platform variant's own snapshot" $
+    it "should report the dependencies of the version's archive and of its variant" $ do
+      expectDirect [variantDeps] graph
+      expectDeps [variantDeps, mkProdDep "is-negative@2.1.0", mkProdDep "ms@2.1.3"] graph
+      expectEdges [(variantDeps, mkProdDep "is-negative@2.1.0"), (variantDeps, mkProdDep "ms@2.1.3")] graph
+
+-- A host that installs the `any` archive links ms as a production dependency
+-- of variant-deps, so ms is not dev-only on every host.
+pnpmLockV12VariantSnapshotsDevSpec :: Graphing Dependency -> Spec
+pnpmLockV12VariantSnapshotsDevSpec graph =
+  describe "buildGraph with a platform variant's own snapshot and a dev dependency" $
+    it "should report a devDependency the version's archive depends on as production" $ do
+      expectDirect [variantDeps, mkBothEnvDep "ms@2.1.3"] graph
+      expectDeps [variantDeps, mkProdDep "is-negative@2.1.0", mkBothEnvDep "ms@2.1.3"] graph
+
+pnpmLockV12VariantSnapshotsDevPeerSpec :: Graphing Dependency -> Spec
+pnpmLockV12VariantSnapshotsDevPeerSpec graph =
+  describe "buildGraph with a dev-only platform variant's own snapshot under a peer suffix" $ do
+    let variantPeer = Dependency NodeJSType "@fixture/variant-peer" (Just $ CEq "1.0.0") mempty (Set.singleton EnvDevelopment) mempty
+    it "should report the dependencies of the variant's snapshot" $
+      expectEdges
+        [ (variantPeer, mkDevDep "is-negative@2.1.0")
+        , (variantPeer, mkBothEnvDep "is-positive@3.1.0")
+        , (variantPeer, mkDevDep "ms@2.1.3")
+        ]
+        graph
+
+    it "should keep what only the dev dependency brings in dev-only" $
+      expectDeps [variantPeer, mkDevDep "is-negative@2.1.0", mkBothEnvDep "is-positive@3.1.0", mkDevDep "ms@2.1.3"] graph
 
 -- | The 'Resolution' parser on its own: a binary carries an @integrity@ key
 -- like a registry resolution does, so it must be recognised by its @type@

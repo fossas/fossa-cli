@@ -358,7 +358,8 @@ data Resolution
     -- 12.18+ records it as @resolution: {type: variations, variants: [...]}@,
     -- one archive per platform plus the version's own archive, the variant
     -- whose @targets@ is @[{any: true}]@. It is the package its key names,
-    -- whichever archive a host installs.
+    -- whichever archive a host installs. A variant with dependencies of its
+    -- own has a snapshot of its own; see 'Strategy.Node.Pnpm.V9'.
     PlatformVariantsResolve
   | -- | A platform binary rather than an npm package: pnpm 10.14+ records a
     -- runtime declared in @devEngines.runtime@ (e.g. @node\@runtime:24.19.0@)
@@ -403,11 +404,6 @@ instance FromJSON Resolution where
       -- package's, whatever its variants are (integrity only, a tarball URL,
       -- a git checkout) and even when it lists none. pnpm requires
       -- @variants@, and each variant's @resolution@ is an object.
-      --
-      -- At v12.18.0 a variations resolution has no @fallback@ field: the
-      -- version's own archive is the variant that targets @any@. pnpm refuses
-      -- a lockfile that still has one; it is ignored here, since it cannot
-      -- change the package the entry's key names.
       variationsRes :: Object -> Parser Resolution
       variationsRes obj = do
         variants :: [Yaml.Value] <- obj .: "variants"

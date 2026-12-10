@@ -84,11 +84,9 @@ toDependency ::
   PackageData ->
   Dependency
 toDependency toEnv name maybeVersion (PackageData isDev _ (RegistryResolve _) _ _) =
-  toDep toEnv NodeJSType name (withoutPeerDepSuffix . withoutSymConstraint <$> maybeVersion) isDev
--- A package with platform variants is the registry package its key names,
--- whichever variant's archive a host installs.
+  registryDep toEnv name maybeVersion isDev
 toDependency toEnv name maybeVersion (PackageData isDev _ PlatformVariantsResolve _ _) =
-  toDep toEnv NodeJSType name (withoutPeerDepSuffix . withoutSymConstraint <$> maybeVersion) isDev
+  registryDep toEnv name maybeVersion isDev
 toDependency toEnv _ _ (PackageData isDev _ (GitResolve (GitResolution url rev)) _ _) =
   toDep toEnv GitType url (Just rev) isDev
 toDependency toEnv _ _ (PackageData isDev _ (TarballResolve (TarballResolution url)) _ _) =
@@ -102,6 +100,9 @@ toDependency toEnv name _ (PackageData isDev Nothing (DirectoryResolve _) _ _) =
 -- should one ever reach here.
 toDependency toEnv name _ (PackageData isDev _ BinaryResolve _ _) =
   toDep toEnv UserType name Nothing isDev
+
+registryDep :: (Bool -> Set.Set DepEnvironment) -> Text -> Maybe Text -> Bool -> Dependency
+registryDep toEnv name maybeVersion = toDep toEnv NodeJSType name (withoutPeerDepSuffix . withoutSymConstraint <$> maybeVersion)
 
 -- | Construct a 'Dependency' from its components.
 toDep ::

@@ -2,7 +2,7 @@
 
 ## Unreleased
 
-- pnpm: packages published with platform variants, which pnpm 12.18 records with a `type: variations` resolution, are now reported instead of dropped. Runtimes pinned through `devEngines.runtime`, such as `node@runtime:`, are still not reported.
+- pnpm: Packages published with platform variants (pnpm 12.18+) are now reported instead of dropped, along with the dependencies of each platform's variant.
 
 ## 3.24.0
 
