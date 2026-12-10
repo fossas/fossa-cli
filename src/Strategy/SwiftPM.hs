@@ -1,7 +1,6 @@
 {-# LANGUAGE QuasiQuotes #-}
 
 module Strategy.SwiftPM (
-  discover,
   mkProject,
   swiftPackageVisitor,
   xcodeProjectVisitor,
@@ -24,7 +23,6 @@ import Data.Maybe (listToMaybe)
 import DepTypes (Dependency)
 import Diag.Common (AllDirectDeps (AllDirectDeps), MissingEdges (MissingEdges))
 import Discovery.Filters (AllFilters)
-import Discovery.Simple (simpleDiscover)
 import Discovery.Walk (
   WalkStep (WalkContinue, WalkSkipSome),
   findFileNamed,
@@ -72,24 +70,8 @@ instance ToJSON SwiftPackageProject
 instance ToJSON XcodeProjectUsingSwiftPm
 instance ToJSON SwiftProject
 
-discover :: (Has ReadFS sig m, Has Diagnostics sig m, Has Logger sig m, Has (Reader AllFilters) sig m) => Path Abs Dir -> m [DiscoveredProject SwiftProject]
-discover = simpleDiscover findProjects mkProject SwiftProjectType
-
-findProjects ::
-  ( Has ReadFS sig m
-  , Has Diagnostics sig m
-  , Has Logger sig m
-  , Has (Reader AllFilters) sig m
-  ) =>
-  Path Abs Dir ->
-  m [SwiftProject]
-findProjects dir = do
-  swiftPackageProjects <- context "Finding swift package projects" $ findSwiftPackageProjects dir
-  xCodeProjects <- context "Finding xcode projects using swift package manager" $ findXcodeProjects dir
-  pure (swiftPackageProjects <> xCodeProjects)
-
 -- | Per-directory collector for the shared discovery walk: the Swift package
--- half of 'findProjects', with 'findSwiftPackageProjects'' skip semantics.
+-- half of the legacy two-walk discovery flow.
 -- Its @.build@ skip is this visitor's alone; the Xcode half decides
 -- independently ('xcodeProjectVisitor'), matching the legacy two-walk flow
 -- where the package walk's prune could not hide Xcode projects from the
@@ -113,7 +95,7 @@ swiftPackageVisitor dir _ files =
         )
 
 -- | Per-directory collector for the shared discovery walk: the Xcode half of
--- 'findProjects', with 'findXcodeProjects'' skip semantics -- no @.build@ skip
+-- the legacy two-walk discovery flow -- no @.build@ skip
 -- unless this directory actually yielded a project with SwiftPM dependencies,
 -- so Xcode projects checked out under another package's @.build/@ stay
 -- discoverable.
@@ -137,42 +119,6 @@ xcodeProjectVisitor dir _ files =
             if xCodeProjWithDependencies
               then pure ([XcodeProject $ XcodeProjectUsingSwiftPm projFile dir resolvedFile], WalkSkipSome [".build"])
               else debugXCodeWithoutSwiftDeps projFile $> ([], WalkContinue)
-
-findSwiftPackageProjects ::
-  ( Has ReadFS sig m
-  , Has Diagnostics sig m
-  , Has (Reader AllFilters) sig m
-  ) =>
-  Path Abs Dir ->
-  m [SwiftProject]
-findSwiftPackageProjects = walkWithFilters' $ \dir _ files -> do
-  let packageManifestFile = findFileNamed "Package.swift" files
-  let packageResolvedFile = findFileNamed "Package.resolved" files
-  case (packageManifestFile, packageResolvedFile) of
-    -- If the Package.swift exists, than it is swift package project.
-    -- Use Package.swift as primary source of truth.
-    (Just manifestFile, resolvedFile) -> pure ([PackageProject $ SwiftPackageProject manifestFile dir resolvedFile], WalkSkipSome [".build"])
-    -- Package.resolved without Package.swift or Xcode project file is not a valid swift project.
-    (Nothing, _) -> pure ([], WalkContinue)
-
-findXcodeProjects ::
-  ( Has ReadFS sig m
-  , Has Diagnostics sig m
-  , Has Logger sig m
-  , Has (Reader AllFilters) sig m
-  ) =>
-  Path Abs Dir ->
-  m [SwiftProject]
-findXcodeProjects = walkWithFilters' $ \dir _ files -> do
-  let xcodeProjectFile = findFileNamed "project.pbxproj" files
-  case xcodeProjectFile of
-    Nothing -> pure ([], WalkContinue)
-    Just projFile -> do
-      resolvedFile <- findFirstResolvedFileRecursively dir
-      xCodeProjWithDependencies <- hasSomeSwiftDeps projFile
-      if xCodeProjWithDependencies
-        then pure ([XcodeProject $ XcodeProjectUsingSwiftPm projFile dir resolvedFile], WalkSkipSome [".build"])
-        else debugXCodeWithoutSwiftDeps projFile $> ([], WalkContinue)
 
 -- | Walks directory and finds first file named 'Package.resolved'.
 -- XCode projects using swift package manager retain Package.resolved,
