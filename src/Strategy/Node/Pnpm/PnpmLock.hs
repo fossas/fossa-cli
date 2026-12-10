@@ -93,17 +93,15 @@ toDependency toEnv name maybeVersion (PackageData isDev _ (RegistryResolve _) _ 
     reportedVersion version = fromMaybe (withoutPeerDepSuffix (withoutSymConstraint version)) (registryQualifiedVersion version)
 toDependency toEnv _ _ (PackageData isDev _ (GitResolve (GitResolution url rev)) _ _) =
   toDep toEnv GitType url (Just rev) isDev
--- pnpm writes a tarball URL next to the integrity hash when it can't derive the URL from the
--- registry, as for every @gh:@ package. When the key has a named-registry version
--- (@is-positive\@gh:1.0.0@), the package still came from that registry.
-toDependency toEnv name (Just version) (PackageData isDev _ (TarballResolve _) _ _)
-  | Just registryVersion <- registryQualifiedVersion version =
-      toDep toEnv NodeJSType name (Just registryVersion) isDev
--- pnpm 11.23 and later keep a registry package's tarball URL beside its
--- integrity when the registry's @serverType@ (such as @artifactory@) says the
--- URL can't be rebuilt from the name and version; @lockfileIncludeTarballUrl@
--- keeps it for every package. Such a URL is in the npm registry's layout, and
--- pnpm reports the package by the name and version in its key, so CLI does too.
+-- pnpm writes a tarball URL next to a registry package's integrity hash when
+-- it can't rebuild the URL from the registry, name and version. That happens
+-- for every @gh:@ package, and since pnpm 11.23 for a registry whose
+-- @serverType@ (such as @artifactory@) says so; @lockfileIncludeTarballUrl@
+-- keeps it for every package. Such a package is reported by the name and
+-- version in its key, as pnpm does, when either:
+--
+-- \* the key has a named-registry version (@is-positive\@gh:1.0.0@), or
+-- \* the URL is in the npm registry's layout for that name and version.
 --
 -- Any other tarball keeps its URL: a tarball dependency, a JSR package from
 -- npm.jsr.io, or a package from a registry with its own layout. Artifactory
@@ -111,9 +109,13 @@ toDependency toEnv name (Just version) (PackageData isDev _ (TarballResolve _) _
 -- GitHub Packages at "/download/@octo-org/widget/1.0.0/<sha>". Those packages
 -- may not be on npmjs, so an npm locator could point at the wrong package.
 toDependency toEnv name maybeVersion (PackageData isDev _ (TarballResolve (TarballResolution url)) _ _) =
-  case mfilter (isRegistryTarball name url) (withoutPeerDepSuffix . withoutSymConstraint <$> maybeVersion) of
+  case registryVersion of
     Just version -> toDep toEnv NodeJSType name (Just version) isDev
     Nothing -> toDep toEnv URLType url Nothing isDev
+  where
+    registryVersion =
+      (registryQualifiedVersion =<< maybeVersion)
+        <|> mfilter (isRegistryTarball name url) (withoutPeerDepSuffix . withoutSymConstraint <$> maybeVersion)
 toDependency toEnv _ _ (PackageData isDev (Just name) (DirectoryResolve _) _ _) =
   toDep toEnv UserType name Nothing isDev
 toDependency toEnv name _ (PackageData isDev Nothing (DirectoryResolve _) _ _) =
