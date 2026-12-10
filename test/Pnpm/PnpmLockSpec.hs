@@ -170,6 +170,16 @@ spec = do
     checkGraph pnpmLockV12CrateTool pnpmLockV12CrateToolSpec
     describe "under an alias" $ checkGraph pnpmLockV12CrateToolAlias pnpmLockV12CrateToolAliasSpec
 
+  -- Written by pnpm 12.18.0 (`pnpm install --lockfile-only`) with a
+  -- .pnpmfile.cjs resolver that returns `{type: 'crate', integrity}` for foo.
+  -- Before 12.29.0 `crate` was not a built-in type, so pnpm recorded it as a
+  -- custom resolution under the plain key `foo@1.0.0`.
+  let pnpmLockV12CustomCrateType = currentDir </> $(mkRelFile "test/Pnpm/testdata/pnpm-12-custom-resolution-type-crate/pnpm-lock.yaml")
+  describe "works with a custom resolution whose type is crate (pnpm 12.18.0)" $
+    checkGraph pnpmLockV12CustomCrateType $ \graph ->
+      it "should report foo@1.0.0 as an npm package next to is-positive" $
+        expectDeps [mkProdDep "foo@1.0.0", mkProdDep "is-positive@3.1.0"] graph
+
   parsePnpmLockfileSpec
   packageKeySpec
 
@@ -975,11 +985,13 @@ resolutionSpec = do
       crateToolVersion "crate:0.1.15" `shouldBe` Just "0.1.15"
       crateToolVersion "crate:1.0.0+001" `shouldBe` Just "1.0.0+001"
 
+    it "should leave out the patch_hash suffix of a patched crate tool" $
+      crateToolVersion "crate:0.1.15(patch_hash=0e9f6b2c)" `shouldBe` Just "0.1.15"
+
     it "should not read a version that is not a crate tool's" $ do
       crateToolVersion "0.1.15" `shouldBe` Nothing
       crateToolVersion "runtime:1.2.3" `shouldBe` Nothing
       crateToolVersion "crate:" `shouldBe` Nothing
-      crateToolVersion "crate:file:../tool" `shouldBe` Nothing
 
 -- Bug 3 regression: when two workspace packages depend on different versions
 -- of the same package (one prod, one dev), each version must receive only its

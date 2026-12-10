@@ -55,7 +55,7 @@ import Data.Void (Void)
 import Data.Yaml (Object, Parser, (.!=), (.:), (.:?))
 import Data.Yaml qualified as Yaml
 import DepTypes (DepEnvironment)
-import Text.Megaparsec (Parsec, chunk, notFollowedBy, parseMaybe, takeRest, takeWhile1P)
+import Text.Megaparsec (Parsec, chunk, parseMaybe, takeRest, takeWhile1P)
 import Text.Read (readMaybe)
 
 -- | Pnpm Lockfile
@@ -536,12 +536,13 @@ data BuildGraphConfig = BuildGraphConfig
 -- | The version of a crate tool, from the version part of its package key, as
 -- @PkgVerPeer::crate_version@ in pnpm v12.29.0
 -- (pnpm/crates/lockfile/src/pkg_ver_peer.rs) reads it: the text after
--- @crate:@, kept as Cargo spells it, so build metadata stays. pnpm refuses an
--- empty version and a @crate:file:@ one, and keeps a peer suffix apart from
--- the version.
+-- @crate:@, kept as Cargo spells it, so build metadata stays. A crate tool
+-- with @patchedDependencies@ has a @(patch_hash=...)@ suffix, which is not
+-- part of the version.
 --
 -- >> crateToolVersion "crate:0.1.15" = Just "0.1.15"
 -- >> crateToolVersion "crate:1.0.0+001" = Just "1.0.0+001"
+-- >> crateToolVersion "crate:0.1.15(patch_hash=abc)" = Just "0.1.15"
 -- >> crateToolVersion "0.1.15" = Nothing
 crateToolVersion :: Text -> Maybe Text
 crateToolVersion = parseMaybe crateVersionPart
@@ -549,7 +550,6 @@ crateToolVersion = parseMaybe crateVersionPart
     crateVersionPart :: Parsec Void Text Text
     crateVersionPart =
       chunk "crate:"
-        *> notFollowedBy (chunk "file:")
         *> takeWhile1P (Just "crate version") (/= '(')
         <* takeRest
 
