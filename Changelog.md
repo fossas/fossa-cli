@@ -2,7 +2,7 @@
 
 ## Unreleased
 
-- Bundler: `Gemfile.lock` dependency overrides from Bundler 4.1 are applied. `override "B", with: nil, in: "A"` drops A's dependency on B, so B is no longer reported unless another gem depends on it, and the C of `override "B", with: "C", in: "A"` is reported as a dependency of A. A gem the lockfile names without a spec row of its own, such as `bundler` or a gem for a platform that isn't locked, is no longer reported. Gems from a `PLUGIN SOURCE` are now reported with their versions, and a source section that fails to parse produces a warning. ([#1891](https://github.com/fossas/fossa-cli/pull/1891))
+- Bundler: Supports [Bundler 4.1 dependency overrides](https://github.com/ruby/rubygems/releases/tag/v4.1.0) in `Gemfile.lock`, and reports only the gems Bundler locks. ([#1891](https://github.com/fossas/fossa-cli/pull/1891))
 - pnpm: packages resolved through a named registry (`npmjs:`, `gh:` or one declared in `namedRegistries`, written by pnpm 11.20 and later) are now reported under their own version, such as `is-positive@1.0.0`, instead of `npmjs:1.0.0`. ([#1892](https://github.com/fossas/fossa-cli/pull/1892))
 
 ## 3.24.0
