@@ -25,7 +25,7 @@ import Data.Either.Combinators (maybeToRight)
 import Data.Foldable (find)
 import Data.Map.Strict (Map)
 import Data.Map.Strict qualified as Map
-import Data.Maybe (catMaybes)
+import Data.Maybe (catMaybes, isJust)
 import Data.Set (Set)
 import Data.Set qualified as Set
 import Data.String.Conversion (toString, toText)
@@ -38,12 +38,11 @@ import DepTypes (
   DepType (GitType, NodeJSType, URLType),
   Dependency (..),
   VerConstraint (CEq),
-  hydrateDepEnvs,
-  insertEnvironment,
  )
 import Effect.ReadFS (ReadFS, readContentsYaml)
 import Graphing (Graphing)
 import Graphing qualified
+import Graphing.Hydrate (hydrate)
 import Path (Abs, File, Path)
 import Strategy.Node.PackageJson (
   Development,
@@ -222,7 +221,7 @@ instance Monoid FlatPackages where
 -- Because workspaces are top-level projects, we set their dependencies as
 -- direct in the dependency graph
 buildGraph :: AM.AdjacencyMap Package -> FlatPackages -> Graphing Dependency
-buildGraph gr FlatPackages{..} = hydrateDepEnvs convertedGraphing
+buildGraph gr FlatPackages{..} = convertedGraphing
   where
     isWorkspace WorkspacePackage{} = True
     isWorkspace _ = False
@@ -234,37 +233,54 @@ buildGraph gr FlatPackages{..} = hydrateDepEnvs convertedGraphing
     -- a Graphing containing only the direct deps
     directGraphing :: Graphing Package
     directGraphing = Graphing.fromList directPackages
-    -- a Graphing containing the full Package graph, but without any deps marked as direct
+    -- a Graphing containing the full Package graph, but without any deps marked as direct.
+    -- Edges into workspaces are dropped: a workspace's dependencies become direct
+    -- below, so nothing that depends on a workspace (another workspace, or a
+    -- portal: package) should copy its environment down to that workspace's
+    -- devDependencies.
     transitiveGraphing :: Graphing Package
-    transitiveGraphing = Graphing.fromAdjacencyMap gr
+    transitiveGraphing =
+      Graphing.fromAdjacencyMap $
+        AM.overlay
+          (AM.vertices (AM.vertexList gr))
+          (AM.edges (filter (not . isWorkspace . snd) (AM.edgeList gr)))
 
     -- combine direct and transitive graphs; eliminate workspaces by stripping
     -- the root (the dependencies of the workspaces become direct dependencies)
     completeGraphing :: Graphing Package
     completeGraphing = Graphing.stripRoot $ directGraphing <> transitiveGraphing
 
-    -- convert Packages in the graph to Dependencies
+    -- Convert Packages in the graph to Dependencies.
+    --
+    -- Packages that aren't reported (file:, link:, portal:, exec:, patch:, ...)
+    -- are shrunk out of the graph, so the packages they depend on are attached
+    -- to their parents instead of being cut off. Yarn reports those packages:
+    -- `yarn info --all --recursive` lists every package in
+    -- Project.storedPackages, which Project.setupResolutions fills from every
+    -- lockfile entry, including the dependencies of a portal: package.
+    -- Environments are copied down to successors before shrinking, so a
+    -- package below a dev-only portal stays a dev dependency.
     convertedGraphing :: Graphing Dependency
-    convertedGraphing = Graphing.induceJust . Graphing.gmap convertPackage $ completeGraphing
+    convertedGraphing =
+      Graphing.induceJust
+        . Graphing.gmap toDependency
+        . Graphing.shrink (isJust . packageToDependency . fst)
+        . hydrate snd (\envs (pkg, _) -> (pkg, envs))
+        . Graphing.gmap (\pkg -> (pkg, environments pkg))
+        $ completeGraphing
 
-    convertPackage :: Package -> Maybe Dependency
-    convertPackage pkg = promote pkg <$> packageToDependency pkg
+    toDependency :: (Package, Set DepEnvironment) -> Maybe Dependency
+    toDependency (pkg, envs) = (\dep -> dep{dependencyEnvironments = envs}) <$> packageToDependency pkg
 
-    promote :: Package -> Dependency -> Dependency
-    promote pkg =
-      promoteSet @Development EnvDevelopment devSet pkg
-        . promoteSet @Production EnvProduction directSet pkg
-
-    promoteSet ::
-      DepEnvironment ->
-      Tagged tag (Set Package) ->
-      Package ->
-      Dependency ->
-      Dependency
-    promoteSet env taggedSet pkg =
-      if Set.member pkg $ unTag taggedSet
-        then insertEnvironment env
-        else id
+    -- A workspace's dependencies take their environments from directSet and
+    -- devSet, which come from the workspaces' own manifests. A workspace gets no
+    -- environment here, so when another workspace depends on it, its production
+    -- environment isn't copied down to its devDependencies.
+    environments :: Package -> Set DepEnvironment
+    environments WorkspacePackage{} = mempty
+    environments pkg =
+      Set.fromList . map fst . filter (Set.member pkg . snd) $
+        [(EnvProduction, unTag directSet), (EnvDevelopment, unTag devSet)]
 
 -- | Convert a yarn package to a fossa Dependency
 --

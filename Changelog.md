@@ -1,5 +1,9 @@
 # FOSSA CLI Changelog
 
+## Unreleased
+
+- Yarn: `yarn.lock` files with `jsr:` dependencies (Yarn 4.9 and later) no longer fail analysis. Each JSR package is reported under the npm name Yarn installs it as, such as `@jsr/std__path` for `@std/path`. Packages that a `portal:` or `file:` dependency pulls in are now reported too, as dependencies of the package that depends on it. ([#1898](https://github.com/fossas/fossa-cli/pull/1898))
+
 ## 3.24.0
 
 - Buildroot: Added native analysis support for Buildroot projects ([#1878](https://github.com/fossas/fossa-cli/pull/1878))

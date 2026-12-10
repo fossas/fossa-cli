@@ -28,6 +28,7 @@ import GraphUtil (
   expectEdges,
   expectEdges',
  )
+import Graphing qualified
 import Path (mkRelFile, (</>))
 import Path.IO (getCurrentDir)
 import ResultUtil (assertOnSuccess)
@@ -53,7 +54,7 @@ import Strategy.Node.YarnV2.Resolvers (
   resolveLocatorToPackage,
  )
 import Strategy.Node.YarnV2.YarnLock (NoPackageForDescriptor (NoPackageForDescriptor), analyze, buildGraph, lookupPackage, stitchLockfile)
-import Test.Effect (it', shouldBe')
+import Test.Effect (it', shouldBe', shouldMatchList')
 import Test.Hspec (Spec, describe, it, shouldBe, shouldContain)
 
 -- End-to-end test on the example project from the dev docs
@@ -113,7 +114,7 @@ spec = do
       expectDirect [underscoreFromGitDep, underscoreFromNpmDep] graph
       expectEdges [] graph
 
-  describe "analyze" $
+  describe "analyze" $ do
     it' "should work from beginning to end" $ do
       curdir <- getCurrentDir
       let yarnfile = curdir </> $(mkRelFile "test/Yarn/V2/testdata/yarn.lock-e2e")
@@ -127,6 +128,74 @@ spec = do
         , (semverDep, lruCacheDep)
         ]
         graph
+
+    -- yarn.lock-jsr was written by yarn 4.9.0 for a package.json depending on
+    -- "@std/path": "jsr:^1.0.8", "left-pad": "1.3.0" and
+    -- "my-assert": "jsr:@std/assert@^1.0.0". The packages are the ones
+    -- `yarn info --all --recursive` lists under the npm protocol.
+    it' "should report jsr: packages under their @jsr npm names" $ do
+      curdir <- getCurrentDir
+      let yarnfile = curdir </> $(mkRelFile "test/Yarn/V2/testdata/yarn.lock-jsr")
+      graph <- analyze yarnfile jsrFlatDeps
+      expectDeps' [jsrStdAssertDep, jsrStdInternalDep, jsrStdPathDep, leftPadDep] graph
+      expectDirect' [jsrStdAssertDep, jsrStdPathDep, leftPadDep] graph
+      expectEdges'
+        [ (jsrStdAssertDep, jsrStdInternalDep)
+        , (jsrStdPathDep, jsrStdInternalDep)
+        ]
+        graph
+
+    -- yarn.lock-jsr-portal was written by yarn 4.9.0 for a package.json depending
+    -- on "left-pad": "1.3.0" and "local": "portal:./local", where
+    -- local/package.json depends on "@std/path": "jsr:^1.0.8".
+    -- `yarn info --all --recursive` lists @jsr/std__internal 1.0.14,
+    -- @jsr/std__path 1.1.6 and left-pad 1.3.0. The portal itself is not
+    -- reported, but the packages it pulls in are. Because this graph has
+    -- direct deps and edges, App.Fossa.Analyze.Project.mkResult publishes it
+    -- through Graphing.pruneUnreachable, so that is what is checked here.
+    it' "should report jsr: packages that a portal: dependency pulls in" $ do
+      curdir <- getCurrentDir
+      let yarnfile = curdir </> $(mkRelFile "test/Yarn/V2/testdata/yarn.lock-jsr-portal")
+      graph <- analyze yarnfile jsrPortalFlatDeps
+      let published = map (\d -> (dependencyName d, dependencyVersion d)) . Graphing.vertexList $ Graphing.pruneUnreachable graph
+      published
+        `shouldMatchList'` [ ("@jsr/std__internal", Just (CEq "1.0.14"))
+                           , ("@jsr/std__path", Just (CEq "1.1.6"))
+                           , ("left-pad", Just (CEq "1.3.0"))
+                           ]
+
+    -- yarn.lock-workspace-devdeps was written by yarn 4.9.0 for a workspace root
+    -- with packages/a depending on "b": "workspace:*", and packages/b depending
+    -- on "is-odd": "3.0.1" with a devDependency on "left-pad": "1.3.0". Yarn's
+    -- lockfile lists b's devDependencies under b@workspace's dependencies, but
+    -- left-pad is still only a devDependency, as it was before the jsr: fix.
+    it' "should keep a workspace's devDependencies dev-only when another workspace depends on it" $ do
+      curdir <- getCurrentDir
+      let yarnfile = curdir </> $(mkRelFile "test/Yarn/V2/testdata/yarn.lock-workspace-devdeps")
+      graph <- analyze yarnfile workspaceDevDepsFlatDeps
+      let envs = map (\d -> (dependencyName d, dependencyEnvironments d)) $ Graphing.vertexList graph
+      envs
+        `shouldMatchList'` [ ("is-number", Set.fromList [EnvProduction])
+                           , ("is-odd", Set.fromList [EnvProduction])
+                           , ("left-pad", Set.fromList [EnvDevelopment])
+                           ]
+
+    -- yarn.lock-portal-workspace-devdeps was written by yarn 4.9.0 for a
+    -- workspace root that depends on "is-odd": "3.0.1" and on "local":
+    -- "portal:./local". local depends on "b": "workspace:*", and packages/b
+    -- depends on "is-number": "7.0.0" with a devDependency on "left-pad":
+    -- "1.3.0". The production portal must not make b's devDependency production.
+    it' "should keep a workspace's devDependencies dev-only when a portal: package depends on it" $ do
+      curdir <- getCurrentDir
+      let yarnfile = curdir </> $(mkRelFile "test/Yarn/V2/testdata/yarn.lock-portal-workspace-devdeps")
+      graph <- analyze yarnfile portalWorkspaceDevDepsFlatDeps
+      let envs = map (\d -> (dependencyName d, dependencyVersion d, dependencyEnvironments d)) $ Graphing.vertexList graph
+      envs
+        `shouldMatchList'` [ ("is-number", Just (CEq "6.0.0"), Set.fromList [EnvProduction])
+                           , ("is-number", Just (CEq "7.0.0"), Set.fromList [EnvProduction])
+                           , ("is-odd", Just (CEq "3.0.1"), Set.fromList [EnvProduction])
+                           , ("left-pad", Just (CEq "1.3.0"), Set.fromList [EnvDevelopment])
+                           ]
 
 ---------- Example: lockfile
 
@@ -348,5 +417,73 @@ e2eFlatDeps =
   FlatDeps
     { directDeps = applyTag @Production $ Set.fromList [onceNodePkg, semverNodePkg]
     , devDeps = applyTag @Development $ Set.fromList [acornJsxNodePkg, isFqdnNodePkg]
+    , manifests = mempty
+    }
+
+-- ====================== Yarn V2 with jsr: dependencies ======================
+
+jsrStdAssertDep :: Dependency
+jsrStdAssertDep = mkDep "@jsr/std__assert" "1.0.19" [EnvProduction]
+
+jsrStdInternalDep :: Dependency
+jsrStdInternalDep = mkDep "@jsr/std__internal" "1.0.14" [EnvProduction]
+
+jsrStdPathDep :: Dependency
+jsrStdPathDep = mkDep "@jsr/std__path" "1.1.6" [EnvProduction]
+
+leftPadDep :: Dependency
+leftPadDep = mkDep "left-pad" "1.3.0" [EnvProduction]
+
+jsrFlatDeps :: FlatDeps
+jsrFlatDeps =
+  FlatDeps
+    { directDeps =
+        applyTag @Production $
+          Set.fromList
+            [ NodePackage "@std/path" "jsr:^1.0.8"
+            , NodePackage "left-pad" "1.3.0"
+            , NodePackage "my-assert" "jsr:@std/assert@^1.0.0"
+            ]
+    , devDeps = applyTag @Development Set.empty
+    , manifests = mempty
+    }
+
+jsrPortalFlatDeps :: FlatDeps
+jsrPortalFlatDeps =
+  FlatDeps
+    { directDeps =
+        applyTag @Production $
+          Set.fromList
+            [ NodePackage "left-pad" "1.3.0"
+            , NodePackage "local" "portal:./local"
+            ]
+    , devDeps = applyTag @Development Set.empty
+    , manifests = mempty
+    }
+
+workspaceDevDepsFlatDeps :: FlatDeps
+workspaceDevDepsFlatDeps =
+  FlatDeps
+    { directDeps =
+        applyTag @Production $
+          Set.fromList
+            [ NodePackage "b" "workspace:*"
+            , NodePackage "is-odd" "3.0.1"
+            ]
+    , devDeps = applyTag @Development $ Set.fromList [NodePackage "left-pad" "1.3.0"]
+    , manifests = mempty
+    }
+
+portalWorkspaceDevDepsFlatDeps :: FlatDeps
+portalWorkspaceDevDepsFlatDeps =
+  FlatDeps
+    { directDeps =
+        applyTag @Production $
+          Set.fromList
+            [ NodePackage "local" "portal:./local"
+            , NodePackage "is-odd" "3.0.1"
+            , NodePackage "is-number" "7.0.0"
+            ]
+    , devDeps = applyTag @Development $ Set.fromList [NodePackage "left-pad" "1.3.0"]
     , manifests = mempty
     }
