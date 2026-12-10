@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- pnpm: packages resolved through a named registry (`npmjs:`, `gh:` or one declared in `namedRegistries`, written by pnpm 11.20 and later) are now reported under their own version, such as `is-positive@1.0.0`, instead of `npmjs:1.0.0`. ([#1892](https://github.com/fossas/fossa-cli/pull/1892))
 - pnpm: `pnpm-lock.yaml` files in the experimental 13.0 format, which pnpm 12.19 writes with `lockfile: {format: v13}`, are now analyzed instead of failing with `key "resolution" not found`, and the dependencies of a `file:` directory whose path contains an `@` (such as `libs/@acme/x`) are now reported in 9.0 lockfiles too. ([#1895](https://github.com/fossas/fossa-cli/pull/1895))
 
 ## 3.24.0
