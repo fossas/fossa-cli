@@ -38,14 +38,15 @@ module Strategy.Node.Pnpm.Types (
 
   -- * Helpers
   withoutPeerDepSuffix,
+  registryQualifiedVersion,
 ) where
 
 import Control.Applicative ((<|>))
-
+import Control.Monad (unless, void, when)
 import Data.Aeson (FromJSON (..), withObject)
 import Data.Aeson.Extra (TextLike (..))
 import Data.Aeson.KeyMap (toHashMapText)
-import Data.Char (isDigit)
+import Data.Char (isAsciiLower, isAsciiUpper, isDigit, isSpace)
 import Data.HashMap.Strict qualified as HashMap
 import Data.List.NonEmpty (NonEmpty)
 import Data.Map (Map)
@@ -59,7 +60,7 @@ import Data.Void (Void)
 import Data.Yaml (Object, Parser, (.!=), (.:), (.:?))
 import Data.Yaml qualified as Yaml
 import DepTypes (DepEnvironment)
-import Text.Megaparsec (Parsec, eof, option, parseMaybe)
+import Text.Megaparsec (Parsec, between, eof, many, option, optional, parseMaybe, satisfy, sepBy1, takeWhile1P, takeWhileP, (<?>))
 import Text.Megaparsec.Char (char)
 import Text.Megaparsec.Char.Lexer (decimal)
 import Text.Read (readMaybe)
@@ -635,3 +636,110 @@ data BuildGraphConfig = BuildGraphConfig
 -- >> withoutPeerDepSuffix "1.2.0(babel@1.0.0)" = "1.2.0"
 withoutPeerDepSuffix :: Text -> Text
 withoutPeerDepSuffix = fst . Text.breakOn "("
+
+-- | The version of a package that pnpm 11.20+ resolved through a named
+-- registry, from a version slot of the form @<registryName>:<semver>@ with
+-- any peer and patch suffixes. Such a package is keyed @is-positive\@npmjs:1.0.0@,
+-- and importers and snapshot dependencies refer to it as @npmjs:1.0.0@; its
+-- version is @1.0.0@. Any other version form is 'Nothing'.
+--
+-- >> registryQualifiedVersion "npmjs:1.0.0" = Just "1.0.0"
+-- >> registryQualifiedVersion "work:1.2.0(react@work:18.2.0)" = Just "1.2.0"
+-- >> registryQualifiedVersion "link:../foo" = Nothing
+-- >> registryQualifiedVersion "1.0.0" = Nothing
+--
+-- This follows pnpm's own reader of the version slot at v11.20.0: @parse()@
+-- in @deps/path@, which cuts the trailing balanced @(...)@ groups and then
+-- calls @parseRegistryQualifiedVersion@. The registry name is everything
+-- before the first colon; it must match @/^[A-Z][\w.-]*$/i@ and not be one of
+-- pnpm's reserved prefixes, so @file:@, @link:@, @npm:@, @runtime:@, URLs and
+-- the like are not read as registries. The rest must be a version node-semver's
+-- @valid()@ accepts, and is returned as written.
+registryQualifiedVersion :: Text -> Maybe Text
+registryQualifiedVersion = parseMaybe registryQualifiedVersionParser
+
+registryQualifiedVersionParser :: Parsec Void Text Text
+registryQualifiedVersionParser = do
+  registryName <- Text.cons <$> satisfy isAsciiLetter <*> takeWhileP Nothing isRegistryNameChar <?> "registry name"
+  when (registryName `elem` reservedVersionPrefixes) $ fail ("reserved version prefix: " <> toString registryName)
+  void $ char ':'
+  -- A valid version has no parenthesis, so the suffix starts at the first one.
+  version <- takeWhileP Nothing (/= '(')
+  void $ many balancedGroup
+  eof
+  unless (isNodeSemver version) $ fail ("not a valid semver version: " <> toString version)
+  pure version
+  where
+    isRegistryNameChar c = isAsciiLetter c || isDigit c || c `elem` ['_', '.', '-']
+
+    -- A peer suffix @(react\@18.2.0)@ or patch suffix @(patch_hash=...)@,
+    -- whose peers may carry suffixes of their own.
+    balancedGroup :: Parsec Void Text ()
+    balancedGroup = between (char '(') (char ')') . void . many $ void (takeWhile1P Nothing (`notElem` ['(', ')'])) <|> balancedGroup
+
+-- | pnpm's @RESERVED_VERSION_PREFIXES@: version-slot prefixes with a fixed
+-- meaning, which a named registry may not use.
+reservedVersionPrefixes :: [Text]
+reservedVersionPrefixes =
+  [ "bitbucket"
+  , "catalog"
+  , "custom"
+  , "file"
+  , "git"
+  , "github"
+  , "gitlab"
+  , "http"
+  , "https"
+  , "jsr"
+  , "link"
+  , "npm"
+  , "runtime"
+  , "ssh"
+  , "workspace"
+  ]
+
+-- | node-semver's @valid(version)@ with default options: at most 256
+-- characters, surrounding whitespace ignored as JavaScript's @trim()@ does,
+-- an optional @v@, and major, minor and patch numbers no larger than
+-- @Number.MAX_SAFE_INTEGER@.
+isNodeSemver :: Text -> Bool
+isNodeSemver version =
+  Text.length version <= 256
+    && maybe False (all (<= maxSafeInteger)) (parseMaybe nodeSemverParser (Text.dropAround isJsWhitespace version))
+  where
+    maxSafeInteger :: Integer
+    maxSafeInteger = 9007199254740991
+
+    -- 'isSpace' covers JavaScript's whitespace except these three.
+    isJsWhitespace c = isSpace c || c `elem` ['\xFEFF', '\x2028', '\x2029']
+
+-- | node-semver's strict @FULL@ pattern, returning the major, minor and patch
+-- numbers. Numbers have no leading zeros, nor do numeric prerelease
+-- identifiers; build identifiers are any run of letters, digits and dashes.
+nodeSemverParser :: Parsec Void Text [Integer]
+nodeSemverParser = do
+  void . optional $ char 'v'
+  major <- numericIdentifier
+  minor <- char '.' *> numericIdentifier
+  patch <- char '.' *> numericIdentifier
+  void . optional $ char '-' *> sepBy1 prereleaseIdentifier (char '.')
+  void . optional $ char '+' *> sepBy1 identifierChars (char '.')
+  eof
+  pure [major, minor, patch]
+  where
+    identifierChars = takeWhile1P (Just "letter, digit or dash") (\c -> isAsciiLetter c || isDigit c || c == '-')
+
+    numericIdentifier :: Parsec Void Text Integer
+    numericIdentifier = do
+      digits <- takeWhile1P (Just "digit") isDigit
+      when (hasLeadingZero digits) $ fail "leading zero"
+      maybe (fail "not a number") pure (readMaybe (toString digits))
+
+    prereleaseIdentifier = do
+      identifier <- identifierChars
+      when (Text.all isDigit identifier && hasLeadingZero identifier) $ fail "leading zero in numeric prerelease identifier"
+
+    hasLeadingZero digits = Text.length digits > 1 && "0" `Text.isPrefixOf` digits
+
+isAsciiLetter :: Char -> Bool
+isAsciiLetter c = isAsciiLower c || isAsciiUpper c

@@ -253,6 +253,25 @@ spec = do
       it "should not report the dependencies of a variant with a Windows version floor" $
         expectDeps [Dependency NodeJSType "@fixture/r3-winfloor" (Just $ CEq "1.0.0") mempty (Set.singleton EnvProduction) mempty] graph
 
+  -- Both lockfiles were written by `pnpm install --lockfile-only`. The first,
+  -- by pnpm 11.20.0, has `"is-positive": "npmjs:^1.0.0"`,
+  -- `"positive": "npmjs:is-positive@^3.1.0"`, `"is-odd": "npmjs:^3.0.1"` and
+  -- `"is-even": "^1.0.0"`. The second, by pnpm 11.28.9 with
+  -- `namedRegistries: {work: https://registry.npmjs.org/}`, has
+  -- `"is-odd": "work:^3.0.1"`, `"use-sync-external-store": "work:1.2.0"` and
+  -- `"react": "18.2.0"`, and the dev dependency
+  -- `"positive": "work:is-positive@^3.1.0"`; that pnpm keys every package of
+  -- the registry, transitive references and peer suffixes included, as
+  -- `work:<version>`. The expected packages are those `pnpm list --depth
+  -- Infinity --json` prints for each project.
+  let pnpmLockV11NamedRegistries = currentDir </> $(mkRelFile "test/Pnpm/testdata/pnpm-11-named-registries/pnpm-lock.yaml")
+  let pnpmLockV11NamedRegistriesTransitive = currentDir </> $(mkRelFile "test/Pnpm/testdata/pnpm-11-named-registries-transitive/pnpm-lock.yaml")
+  let pnpmLockV11NamedRegistryTarball = currentDir </> $(mkRelFile "test/Pnpm/testdata/pnpm-11-named-registry-tarball/pnpm-lock.yaml")
+  describe "named-registry packages" $ do
+    checkGraph pnpmLockV11NamedRegistries pnpmLockV11NamedRegistriesSpec
+    checkGraph pnpmLockV11NamedRegistriesTransitive pnpmLockV11NamedRegistriesTransitiveSpec
+    checkGraph pnpmLockV11NamedRegistryTarball pnpmLockV11NamedRegistryTarballSpec
+
   parsePnpmLockfileSpec
   packageKeySpec
 
@@ -1056,6 +1075,68 @@ pnpmLockV12VariantSnapshotsDevPeerSpec graph =
 
     it "should keep what only the dev dependency brings in dev-only" $
       expectDeps [variantPeer, mkDevDep "is-negative@2.1.0", mkBothEnvDep "is-positive@3.1.0", mkDevDep "ms@2.1.3"] graph
+
+pnpmLockV11NamedRegistriesSpec :: Graphing Dependency -> Spec
+pnpmLockV11NamedRegistriesSpec graph =
+  it "reports a package resolved through a named registry under its own version" $ do
+    expectDirect
+      [ mkProdDep "is-even@1.0.0"
+      , mkProdDep "is-odd@3.0.1"
+      , mkProdDep "is-positive@1.0.0"
+      , mkProdDep "is-positive@3.1.0"
+      ]
+      graph
+    expectDeps
+      [ mkProdDep "is-even@1.0.0"
+      , mkProdDep "is-odd@0.1.2"
+      , mkProdDep "is-number@3.0.0"
+      , mkProdDep "kind-of@3.2.2"
+      , mkProdDep "is-buffer@1.1.6"
+      , mkProdDep "is-odd@3.0.1"
+      , mkProdDep "is-number@6.0.0"
+      , mkProdDep "is-positive@1.0.0"
+      , mkProdDep "is-positive@3.1.0"
+      ]
+      graph
+    expectEdge graph (mkProdDep "is-odd@3.0.1") (mkProdDep "is-number@6.0.0")
+    expectEdge graph (mkProdDep "is-even@1.0.0") (mkProdDep "is-odd@0.1.2")
+
+-- pnpm 11.20.0 wrote this lockfile with @namedRegistries: {work: https://registry.yarnpkg.com/}@.
+-- The tarball is on another host, so pnpm writes its URL next to the integrity hash, as it
+-- always does for @gh:@ packages. @pnpm list@ reports is-positive 1.0.0.
+pnpmLockV11NamedRegistryTarballSpec :: Graphing Dependency -> Spec
+pnpmLockV11NamedRegistryTarballSpec graph =
+  it "reports a named-registry package with a tarball URL as an npm package" $
+    expectDirect
+      [ mkProdDep "is-odd@3.0.1"
+      , mkProdDep "is-positive@1.0.0"
+      ]
+      graph
+
+pnpmLockV11NamedRegistriesTransitiveSpec :: Graphing Dependency -> Spec
+pnpmLockV11NamedRegistriesTransitiveSpec graph =
+  it "follows named-registry references to transitive and peer dependencies" $ do
+    expectDirect
+      [ mkProdDep "is-odd@3.0.1"
+      , mkProdDep "react@18.2.0"
+      , mkProdDep "use-sync-external-store@1.2.0"
+      , mkDevDep "is-positive@3.1.0"
+      ]
+      graph
+    expectDeps
+      [ mkProdDep "is-odd@3.0.1"
+      , mkProdDep "is-number@6.0.0"
+      , mkProdDep "react@18.2.0"
+      , mkProdDep "loose-envify@1.4.0"
+      , mkProdDep "js-tokens@4.0.0"
+      , mkProdDep "use-sync-external-store@1.2.0"
+      , mkDevDep "is-positive@3.1.0"
+      ]
+      graph
+    expectEdge graph (mkProdDep "is-odd@3.0.1") (mkProdDep "is-number@6.0.0")
+    expectEdge graph (mkProdDep "react@18.2.0") (mkProdDep "loose-envify@1.4.0")
+    expectEdge graph (mkProdDep "loose-envify@1.4.0") (mkProdDep "js-tokens@4.0.0")
+    expectEdge graph (mkProdDep "use-sync-external-store@1.2.0") (mkProdDep "react@18.2.0")
 
 -- | The 'Resolution' parser on its own: a binary carries an @integrity@ key
 -- like a registry resolution does, so it must be recognised by its @type@
