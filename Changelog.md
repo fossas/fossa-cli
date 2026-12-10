@@ -2,7 +2,7 @@
 
 ## Unreleased
 
-- Yarn: `yarn.lock` files with `jsr:` dependencies (Yarn 4.9 and later) no longer fail analysis. Each JSR package is reported under the npm name Yarn installs it as, such as `@jsr/std__path` for `@std/path`.
+- Yarn: `yarn.lock` files with `jsr:` dependencies (Yarn 4.9 and later) no longer fail analysis. Each JSR package is reported under the npm name Yarn installs it as, such as `@jsr/std__path` for `@std/path`. Packages that a `portal:`, `file:` or `link:` dependency pulls in are now reported too, as dependencies of the package that depends on it.
 
 ## 3.24.0
 

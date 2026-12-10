@@ -28,6 +28,7 @@ import GraphUtil (
   expectEdges,
   expectEdges',
  )
+import Graphing qualified
 import Path (mkRelFile, (</>))
 import Path.IO (getCurrentDir)
 import ResultUtil (assertOnSuccess)
@@ -53,7 +54,7 @@ import Strategy.Node.YarnV2.Resolvers (
   resolveLocatorToPackage,
  )
 import Strategy.Node.YarnV2.YarnLock (NoPackageForDescriptor (NoPackageForDescriptor), analyze, buildGraph, lookupPackage, stitchLockfile)
-import Test.Effect (it', shouldBe')
+import Test.Effect (it', shouldBe', shouldMatchList')
 import Test.Hspec (Spec, describe, it, shouldBe, shouldContain)
 
 -- End-to-end test on the example project from the dev docs
@@ -143,6 +144,25 @@ spec = do
         , (jsrStdPathDep, jsrStdInternalDep)
         ]
         graph
+
+    -- yarn.lock-jsr-portal was written by yarn 4.9.0 for a package.json depending
+    -- on "left-pad": "1.3.0" and "local": "portal:./local", where
+    -- local/package.json depends on "@std/path": "jsr:^1.0.8".
+    -- `yarn info --all --recursive` lists @jsr/std__internal 1.0.14,
+    -- @jsr/std__path 1.1.6 and left-pad 1.3.0. The portal itself is not
+    -- reported, but the packages it pulls in are. Because this graph has
+    -- direct deps and edges, App.Fossa.Analyze.Project.mkResult publishes it
+    -- through Graphing.pruneUnreachable, so that is what is checked here.
+    it' "should report jsr: packages that a portal: dependency pulls in" $ do
+      curdir <- getCurrentDir
+      let yarnfile = curdir </> $(mkRelFile "test/Yarn/V2/testdata/yarn.lock-jsr-portal")
+      graph <- analyze yarnfile jsrPortalFlatDeps
+      let published = map (\d -> (dependencyName d, dependencyVersion d)) . Graphing.vertexList $ Graphing.pruneUnreachable graph
+      published
+        `shouldMatchList'` [ ("@jsr/std__internal", Just (CEq "1.0.14"))
+                           , ("@jsr/std__path", Just (CEq "1.1.6"))
+                           , ("left-pad", Just (CEq "1.3.0"))
+                           ]
 
 ---------- Example: lockfile
 
@@ -390,6 +410,19 @@ jsrFlatDeps =
             [ NodePackage "@std/path" "jsr:^1.0.8"
             , NodePackage "left-pad" "1.3.0"
             , NodePackage "my-assert" "jsr:@std/assert@^1.0.0"
+            ]
+    , devDeps = applyTag @Development Set.empty
+    , manifests = mempty
+    }
+
+jsrPortalFlatDeps :: FlatDeps
+jsrPortalFlatDeps =
+  FlatDeps
+    { directDeps =
+        applyTag @Production $
+          Set.fromList
+            [ NodePackage "left-pad" "1.3.0"
+            , NodePackage "local" "portal:./local"
             ]
     , devDeps = applyTag @Development Set.empty
     , manifests = mempty

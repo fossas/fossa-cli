@@ -71,4 +71,6 @@ There are many default [Yarn protocols](https://yarnpkg.com/protocols) that Yarn
 
 A `jsr:` dependency, such as `"@std/path": "jsr:^1.0.8"`, is reported under the npm name Yarn installs it as: `@jsr/std__path`.
 
+Workspace, `file:`, `link:`, `portal:`, `exec:` and `patch:` packages are not reported themselves, but the packages they depend on are. They are reported as dependencies of the package that depends on the unreported one (as direct dependencies when a workspace depends on it), with that package's environment.
+
 <!-- We also support a tar protocol resolver, but this must be related to npm or a custom protocol because I can't find an example. -->
