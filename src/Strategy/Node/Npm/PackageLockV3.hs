@@ -9,6 +9,8 @@ module Strategy.Node.Npm.PackageLockV3 (
   NpmLockV3Resolved (..),
   buildGraph,
   isV3Compatible,
+  LockfileVersion (..),
+  maxLockfileVersion,
   parsePathKey,
   vendorPrefixes,
 ) where
@@ -80,8 +82,28 @@ instance FromJSON PackageLockV3 where
 -- Although v2 lockfile is forward compatible
 -- We intentionally mark them incompatible for now, give large blast zone.
 -- TODO: make v2 lockfile also compatible with v3 after this analysis has been used in prod for some time.
+--
+-- npm 12 writes version 4 when a package is patched (@patchedDependencies@)
+-- or extended (@packageExtensions@, @.npm-extension@). The @packages@ layout
+-- is the same as version 3; entries only gain fields such as @patched@.
+-- npm's reader, @Shrinkwrap.load@ in workspaces/arborist/lib/shrinkwrap.js
+-- (v12.0.0), reads @packages@ whatever the version and refuses any version
+-- above 'maxLockfileVersion'.
 isV3Compatible :: Int -> Bool
-isV3Compatible = (3 ==)
+isV3Compatible v = v >= 3 && v <= maxLockfileVersion
+
+-- | The newest lockfileVersion npm reads (@maxLockfileVersion@ in
+-- workspaces/arborist/lib/shrinkwrap.js at v12.0.0). @Shrinkwrap.load@ fails
+-- with @ELOCKFILEVERSION@ on anything newer.
+maxLockfileVersion :: Int
+maxLockfileVersion = 4
+
+-- | Only the @lockfileVersion@ of a package-lock.json, read to choose a reader.
+newtype LockfileVersion = LockfileVersion {unLockfileVersion :: Maybe Int}
+  deriving (Show, Eq, Ord)
+
+instance FromJSON LockfileVersion where
+  parseJSON = withObject "package-lock.json" $ \obj -> LockfileVersion <$> obj .:? "lockfileVersion"
 
 -- | Primary identifier in package-lock.json v3 `packages`.
 --

@@ -42,8 +42,9 @@ When no filtering is applied, all targets are selected and all dependencies
 from every workspace package are included in the analysis.
 
 > Note: Target-level dependency scoping is supported for all lockfile versions:
-> version 1 (npm v5–v6), version 2 (npm v7–v8), and version 3 (npm v9+). For
-> version 3 lockfiles, selecting a workspace target scopes the results to that
+> version 1 (npm v5–v6), version 2 (npm v7–v8), version 3 (npm v9+), and
+> version 4 (npm v12+ with patched or extended dependencies). For version 3 and 4
+> lockfiles, selecting a workspace target scopes the results to that
 > workspace's dependencies, including dependencies of sibling workspaces it
 > links to and the external packages resolved from the shared root install.
 
@@ -51,8 +52,14 @@ from every workspace package are included in the analysis.
 
 We consider `package-lock.json` to be version 3 compatible, if and only if, 
 
-- `lockFileVersion` field exists, and is of value 3
+- `lockFileVersion` field exists, and is of value 3 or 4
 - `packages` field exists in the `package-lock.json`.
+
+npm 12 writes version 4 when a dependency is patched with `patchedDependencies`
+or extended with `packageExtensions` or `.npm-extension`. Its `packages` object
+has the same shape as version 3, so it is analyzed the same way. Like npm 12,
+`fossa-cli` fails analysis of a `package-lock.json` whose `lockfileVersion` is
+newer than 4.
 
 In `package-lock.json`, `packages` object's key refer to filepath for associated `package.json`.
 

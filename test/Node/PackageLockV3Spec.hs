@@ -154,8 +154,11 @@ isV3CompatibleSpec = do
     it "should return true for version 3" $
       (isV3Compatible 3) `shouldBe` True
 
-    it "should return false for version 4" $
-      (isV3Compatible 4) `shouldBe` False
+    it "should return true for version 4" $
+      (isV3Compatible 4) `shouldBe` True
+
+    it "should return false for version 5" $
+      (isV3Compatible 5) `shouldBe` False
 
 parsePathKeySpec :: Spec
 parsePathKeySpec = do
