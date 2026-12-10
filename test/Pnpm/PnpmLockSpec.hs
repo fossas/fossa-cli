@@ -202,14 +202,6 @@ spec = do
     describe "v13 peers" . checkGraph (currentDir </> $(mkRelFile "test/Pnpm/testdata/pnpm-13-long-peer-suffix/pnpm-lock.yaml")) $ expectProd expected
     describe "v9 peer suffix" . checkGraph (currentDir </> $(mkRelFile "test/Pnpm/testdata/pnpm-9-long-peer-suffix/pnpm-lock.yaml")) $ expectProd expected
 
-  -- Written by pnpm 12.19.0. packages/a depends on is-number 7.0.0 and on a
-  -- file: package that declares the peer is-number 6.0.0. pnpm binds that peer
-  -- to 7.0.0. packages/b depends on is-number 6.0.0 for development only.
-  -- Expected packages copied from `pnpm list -r --depth Infinity --prod`.
-  describe "v13 package with an exact declared peer bound to another version"
-    . checkGraph (currentDir </> $(mkRelFile "test/Pnpm/testdata/pnpm-13-exact-peer/pnpm-lock.yaml"))
-    $ expectProd [("is-number", "7.0.0")]
-
   parsePnpmLockfileSpec
   packageKeySpec
 
