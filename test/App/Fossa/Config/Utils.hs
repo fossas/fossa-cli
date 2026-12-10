@@ -45,7 +45,6 @@ configFile path =
     , configConfigFilePath = path
     , configMavenScope = Nothing
     , configUv = Nothing
-    , configReachability = Nothing
     }
 
 fixtureDir :: Path Rel Dir

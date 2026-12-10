@@ -117,20 +117,6 @@ expectedMergedFullSourceUnits = NE.fromList [fullSourceUnit, fullLicenseUnit]
         , fullSourceUnitNoticeFiles = []
         }
 
-expectGetSuccessWithReachability :: Has MockApi sig m => m ()
-expectGetSuccessWithReachability = do
-  GetProject Fixtures.projectRevision LocatorTypeCustom `alwaysReturns` Fixtures.project
-  GetOrganization `alwaysReturns` Fixtures.organization{orgSupportsReachability = True}
-  GetApiOpts `alwaysReturns` Fixtures.apiOpts
-
-expectReachabilityBuildUpload :: (Has MockApi sig m) => m ()
-expectReachabilityBuildUpload =
-  UploadBuildForReachability
-    Fixtures.projectRevision
-    Fixtures.projectMetadata
-    mempty
-    `returnsOnce` ()
-
 uploadSuccessfulAnalysisSpec :: Spec
 uploadSuccessfulAnalysisSpec = do
   describe
@@ -150,7 +136,6 @@ uploadSuccessfulAnalysisSpec = do
               (toFlag (JsonOutput) False)
               Fixtures.projectRevision
               (SourceUnitOnly Fixtures.sourceUnits)
-              mempty
               Nothing
               Nothing
           locator `shouldBe'` expectedLocator
@@ -170,29 +155,9 @@ uploadSuccessfulAnalysisSpec = do
               (toFlag (JsonOutput) True)
               Fixtures.projectRevision
               (SourceUnitOnly Fixtures.sourceUnits)
-              mempty
               Nothing
               Nothing
           locator `shouldBe'` expectedLocator
-      it' "performs reachability upload, if organization supports reachability"
-        . withGit mockGit
-        $ do
-          expectGetSuccessWithReachability
-          expectAnalysisUploadSuccess
-          expectContributorUploadSuccess
-          expectReachabilityBuildUpload
-          locator <-
-            uploadSuccessfulAnalysis
-              baseDir
-              Fixtures.projectMetadata
-              (toFlag (JsonOutput) False)
-              Fixtures.projectRevision
-              (SourceUnitOnly Fixtures.sourceUnits)
-              mempty
-              Nothing
-              Nothing
-          locator `shouldBe'` expectedLocator
-
       it' "aborts when uploading to a monorepo"
         . expectFatal'
         . withGit mockGit
@@ -204,7 +169,6 @@ uploadSuccessfulAnalysisSpec = do
             (toFlag (JsonOutput) False)
             Fixtures.projectRevision
             (SourceUnitOnly Fixtures.sourceUnits)
-            mempty
             Nothing
             Nothing
       it' "continues if fetching the project fails"
@@ -223,7 +187,6 @@ uploadSuccessfulAnalysisSpec = do
               (toFlag (JsonOutput) False)
               Fixtures.projectRevision
               (SourceUnitOnly Fixtures.sourceUnits)
-              mempty
               Nothing
               Nothing
           locator `shouldBe'` expectedLocator
@@ -239,7 +202,6 @@ uploadSuccessfulAnalysisSpec = do
               (toFlag (JsonOutput) False)
               Fixtures.projectRevision
               (SourceUnitOnly Fixtures.sourceUnits)
-              mempty
               Nothing
               Nothing
           locator `shouldBe'` expectedLocator
@@ -256,7 +218,6 @@ uploadSuccessfulAnalysisSpec = do
               (toFlag (JsonOutput) False)
               Fixtures.projectRevision
               (SourceUnitOnly Fixtures.sourceUnits)
-              mempty
               Nothing
               Nothing
           locator `shouldBe'` expectedLocator
@@ -275,7 +236,6 @@ uploadSuccessfulAnalysisSpec = do
               (toFlag (JsonOutput) False)
               Fixtures.projectRevision
               (SourceAndLicenseUnits Fixtures.sourceUnits Fixtures.firstLicenseSourceUnit)
-              mempty
               Nothing
               Nothing
           locator `shouldBe'` expectedLocator
@@ -295,7 +255,6 @@ uploadSuccessfulAnalysisSpec = do
               (toFlag (JsonOutput) False)
               Fixtures.projectRevision
               (LicenseSourceUnitOnly Fixtures.firstLicenseSourceUnit)
-              mempty
               Nothing
               Nothing
           locator `shouldBe'` expectedLocator
@@ -317,7 +276,6 @@ uploadSuccessfulAnalysisSpec = do
               (toFlag (JsonOutput) False)
               Fixtures.projectRevision
               (SourceAndLicenseUnits Fixtures.sourceUnits Fixtures.firstLicenseSourceUnit)
-              mempty
               Nothing
               Nothing
           locator `shouldBe'` expectedLocator
@@ -342,7 +300,6 @@ workflowUploadSpec =
               (toFlag (JsonOutput) False)
               Fixtures.projectRevision
               (SourceUnitOnly Fixtures.sourceUnits)
-              mempty
               Nothing
               (Just workflowData)
           locator `shouldBe'` expectedLocator
@@ -360,7 +317,6 @@ workflowUploadSpec =
               (toFlag (JsonOutput) False)
               Fixtures.projectRevision
               (SourceUnitOnly Fixtures.sourceUnits)
-              mempty
               Nothing
               (Just workflowData)
 

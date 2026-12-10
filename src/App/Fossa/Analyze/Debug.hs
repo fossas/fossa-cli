@@ -26,7 +26,6 @@ where
 
 import App.Fossa.EmbeddedBinary (themisVersion)
 import App.Fossa.Ficus.Types qualified as FicusTypes
-import App.Fossa.Reachability.Types (reachabilityEndpointJson, reachabilityRawJson)
 import App.Version (fullVersionDescription)
 import Control.Applicative (asum)
 import Control.Carrier.Debug (
@@ -196,8 +195,6 @@ collectDebugBundle cfg act = do
           , bundleOutput = output
           , bundleScope = scope
           , bundleBinaryVersions = binVersions
-          , bundleReachabilityRaw = lookUpReachabilityRawScope scope
-          , bundleReachabilityEndpoint = lookUpReachabilityEndpointScope scope
           , bundleWorkflowResult = lookupScope FicusTypes.workflowResultJson scope
           , bundleJournals =
               BundleJournals
@@ -226,14 +223,6 @@ collectSystemInfo = do
       processors
       systemMemory
 
--- IMPROVE: We need a better way to persist arbitary debug metadata at root level of bundle.
--- Performing action, and doing subsequent lookup is not ideal.
-lookUpReachabilityRawScope :: Scope -> Maybe Aeson.Value
-lookUpReachabilityRawScope = lookupScope reachabilityRawJson
-
-lookUpReachabilityEndpointScope :: Scope -> Maybe Aeson.Value
-lookUpReachabilityEndpointScope = lookupScope reachabilityEndpointJson
-
 lookupScope :: Text -> Scope -> Maybe Aeson.Value
 lookupScope key scope = case (Map.lookup key $ scopeMetadata scope) of
   Just v -> Just v
@@ -254,8 +243,6 @@ data DebugBundle cfg = DebugBundle
   , bundleOutput :: Aeson.Value
   , bundleScope :: Scope
   , bundleJournals :: BundleJournals
-  , bundleReachabilityRaw :: Maybe Aeson.Value
-  , bundleReachabilityEndpoint :: Maybe Aeson.Value
   , bundleWorkflowResult :: Maybe Aeson.Value
   }
   deriving (Show, Generic)

@@ -71,7 +71,6 @@ configFileWithTargets only exclude excludeManifestStrategies =
     , configTelemetry = Nothing
     , configCustomLicenseSearch = Nothing
     , configKeywordSearch = Nothing
-    , configReachability = Nothing
     , configOrgWideCustomLicenseConfigPolicy = Use
     , configConfigFilePath = configPath
     }

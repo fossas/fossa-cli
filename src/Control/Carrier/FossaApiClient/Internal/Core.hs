@@ -18,8 +18,6 @@ module Control.Carrier.FossaApiClient.Internal.Core (
   uploadContributors,
   getEndpointVersion,
   getTokenType,
-  uploadReachabilityContent,
-  uploadReachabilityBuild,
   getCustomBuildPermissions,
   getPolicies,
   getTeams,
@@ -48,8 +46,6 @@ import Control.Algebra (Has)
 import Control.Carrier.FossaApiClient.Internal.FossaAPIV1 qualified as API
 import Control.Effect.FossaApiClient (PackageRevision (..))
 import Control.Effect.Reader (Reader, ask)
-import Control.Monad (void)
-import Data.Aeson (ToJSON)
 import Data.Aeson qualified as Aeson
 import Data.ByteString.Lazy (ByteString)
 import Data.List.NonEmpty qualified as NE
@@ -284,31 +280,6 @@ getEndpointVersion ::
 getEndpointVersion = do
   apiOpts <- ask
   API.getEndpointVersion apiOpts
-
-uploadReachabilityContent ::
-  ( API.APIClientEffs sig m
-  , Has (Reader ApiOpts) sig m
-  ) =>
-  ByteString ->
-  m Text
-uploadReachabilityContent content = do
-  apiOpts <- ask
-  signedUrl <- API.getReachabilityContentSignedUrl apiOpts mempty
-  API.uploadReachabilityContent signedUrl content
-
-uploadReachabilityBuild ::
-  ( API.APIClientEffs sig m
-  , Has (Reader ApiOpts) sig m
-  , ToJSON a
-  ) =>
-  ProjectRevision ->
-  ProjectMetadata ->
-  a ->
-  m ()
-uploadReachabilityBuild pr metadata content = do
-  apiOpts <- ask
-  signedUrl <- API.getReachabilityBuildSignedUrl apiOpts pr metadata
-  void $ API.uploadReachabilityBuild signedUrl content
 
 createReleaseGroup ::
   ( API.APIClientEffs sig m

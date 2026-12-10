@@ -43,6 +43,3 @@ target/
 # Node (used in some tests)
 node_modules/
 
-# Include targets in test
-!test/reachability/testdata/maven-default/target
-!test/reachability/testdata/maven-build-config/dist

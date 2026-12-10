@@ -3,6 +3,7 @@
 ## Unreleased
 
 - pnpm: packages resolved through a named registry (`npmjs:`, `gh:` or one declared in `namedRegistries`, written by pnpm 11.20 and later) are now reported under their own version, such as `is-positive@1.0.0`, instead of `npmjs:1.0.0`. ([#1892](https://github.com/fossas/fossa-cli/pull/1892))
+- Reachability: removed. `fossa analyze` no longer runs `java -jar` or extra Gradle commands on Maven and Gradle projects. It did this with `--output`, and against FOSSA servers that still had reachability turned on. The `reachability` key in `.fossa.yml` is ignored. ([#1899](https://github.com/fossas/fossa-cli/pull/1899))
 
 ## 3.24.0
 

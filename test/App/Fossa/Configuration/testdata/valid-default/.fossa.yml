@@ -83,3 +83,8 @@ customLicenseSearch:
 experimentalKeywordSearch:
    - matchCriteria: \w*(_token)
      name: "token search"
+
+reachability:
+  jvmOutputs:
+    'path/to/project':
+      - 'path/to/project/target/app.jar'

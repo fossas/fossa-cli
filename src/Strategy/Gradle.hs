@@ -16,7 +16,6 @@
 module Strategy.Gradle (
   discover,
   GradleProject,
-  runGradle,
   discoverVisitor,
   mkProject,
 

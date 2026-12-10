@@ -29,7 +29,6 @@ module Fossa.API.Types (
   PathDependencyUpload (..),
   UploadedPathDependencyLocator (..),
   SignedURL (..),
-  SignedURLWithKey (..),
   UploadResponse (..),
   PathDependencyUploadReq (..),
   PathDependencyFinalizeReq (..),
@@ -132,19 +131,9 @@ newtype SignedURL = SignedURL
   }
   deriving (Eq, Ord, Show)
 
-data SignedURLWithKey = SignedURLWithKey
-  { surlwkSignedURL :: Text
-  , surlwkKey :: Text
-  }
-  deriving (Eq, Ord, Show)
-
 instance FromJSON SignedURL where
   parseJSON = withObject "SignedUrl" $ \obj ->
     SignedURL <$> obj .: "signedUrl"
-
-instance FromJSON SignedURLWithKey where
-  parseJSON = withObject "SignedUrl" $ \obj ->
-    SignedURLWithKey <$> obj .: "signedUrl" <*> obj .: "key"
 
 data ArchiveComponents = ArchiveComponents
   { archiveComponentsArchives :: [Archive]
@@ -508,7 +497,6 @@ data Organization = Organization
   , orgSupportsPathDependencyScans :: Bool
   , orgSupportsFirstPartyScans :: Bool
   , orgCustomLicenseScanConfigs :: [GrepEntry]
-  , orgSupportsReachability :: Bool
   , orgSupportsPreflightChecks :: Bool
   , orgSupportsGitBackedCargoLocators :: Bool
   , orgSubscription :: Subscription
@@ -540,7 +528,6 @@ blankOrganization =
     , orgSupportsPathDependencyScans = False
     , orgSupportsFirstPartyScans = True
     , orgCustomLicenseScanConfigs = []
-    , orgSupportsReachability = False
     , orgSupportsPreflightChecks = False
     , orgSupportsGitBackedCargoLocators = False
     , orgSubscription = Free
@@ -564,7 +551,6 @@ instance FromJSON Organization where
       <*> obj .:? "supportsPathDependency" .!= False
       <*> obj .:? "supportsFirstPartyScans" .!= False
       <*> obj .:? "customLicenseScanConfigs" .!= []
-      <*> obj .:? "supportsReachability" .!= False
       <*> obj .:? "supportsPreflightChecks" .!= False
       <*> obj .:? "supportsGitBackedCargoLocators" .!= False
       <*> obj .:? "subscription" .!= Free

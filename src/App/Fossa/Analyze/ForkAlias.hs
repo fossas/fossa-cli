@@ -22,10 +22,10 @@ import App.Fossa.ManualDeps (
   ForkAliasEntry (..),
   forkAliasEntryToLocator,
  )
-import App.Fossa.Reachability.Upload (dependenciesOf)
 import Control.Applicative ((<|>))
 import Data.Aeson ((.=))
 import Data.Aeson qualified as Aeson
+import Data.List (nub)
 import Data.Map qualified as Map
 import Data.Maybe (mapMaybe)
 import Data.Set qualified as Set
@@ -39,6 +39,8 @@ import Srclib.Types (
   ProvidedPackageLabel,
   ProvidedPackageLabels (..),
   SourceUnit (..),
+  SourceUnitBuild (..),
+  SourceUnitDependency (..),
   buildProvidedPackageLabels,
   renderLocator,
   toProjectLocator,
@@ -64,6 +66,17 @@ collectForkAliasLabels = Map.fromListWith (++) . mapMaybe forkAliasToLabel
        in if null labels
             then Nothing
             else Just (renderLocator projectLocator, labels)
+
+-- | Unique locators from SourceUnit
+dependenciesOf :: SourceUnit -> [Locator]
+dependenciesOf srcUnit = maybe [] allLocators (sourceUnitBuild srcUnit)
+
+-- | Unique locators from SourceUnitBuild
+allLocators :: SourceUnitBuild -> [Locator]
+allLocators unit =
+  nub $
+    buildImports unit
+      ++ concatMap (\ud -> sourceDepLocator ud : sourceDepImports ud) (buildDependencies unit)
 
 -- | Merge fork alias labels into a source unit's existing labels.
 -- Only applies labels for dependencies that actually exist in the source unit.

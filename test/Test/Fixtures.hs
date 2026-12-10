@@ -37,9 +37,6 @@ module Test.Fixtures (
   issuesDiffAvailable,
   standardAnalyzeConfig,
   vsiSourceUnit,
-  sourceUnitBuildMaven,
-  sourceUnitReachabilityNoAnalysis,
-  sampleJarParsedContent',
   organizationWithPremiumSubscription,
   pushToken,
   fullAccessToken,
@@ -70,7 +67,6 @@ import App.Fossa.Config.Analyze qualified as ANZ
 import App.Fossa.Config.Analyze qualified as VSI
 import App.Fossa.Config.Test (DiffRevision (DiffRevision))
 import App.Fossa.Lernie.Types (GrepOptions (..), OrgWideCustomLicenseConfigPolicy (..))
-import App.Fossa.Reachability.Types (CallGraphAnalysis (NoCallGraphAnalysis), SourceUnitReachability (..))
 import App.Fossa.VSI.Types qualified as VSI
 import App.Fossa.VendoredDependency (VendoredDependency (..))
 import App.Types (Mode (..), OverrideDynamicAnalysisBinary (..))
@@ -78,14 +74,12 @@ import App.Types qualified as App
 import Control.Effect.FossaApiClient qualified as App
 import Control.Timeout (Duration (MilliSeconds))
 import Data.Aeson qualified as Aeson
-import Data.ByteString.Lazy qualified as LB
 import Data.Flag (toFlag)
 import Data.List.NonEmpty (NonEmpty)
 import Data.List.NonEmpty qualified as NE
 import Data.Map.Strict qualified as Map
 import Data.Set qualified as Set
 import Data.Text (Text)
-import Data.Text.Encoding qualified as TL
 import Data.Text.Extra (showT)
 import Discovery.Filters (
   AllFilters (AllFilters),
@@ -114,7 +108,6 @@ import Path (
  )
 import Srclib.Types (LicenseScanType (..), LicenseSourceUnit (..), Locator (..), SourceUnit (..), SourceUnitBuild (..), SourceUnitDependency (..), emptyLicenseUnit)
 import System.Directory (getTemporaryDirectory)
-import Text.RawString.QQ (r)
 import Text.URI.QQ (uri)
 import Types (ArchiveUploadType (..), GraphBreadth (..))
 
@@ -142,7 +135,6 @@ organization =
     , orgSupportsPathDependencyScans = False
     , orgSupportsFirstPartyScans = True
     , orgCustomLicenseScanConfigs = []
-    , orgSupportsReachability = False
     , orgSupportsPreflightChecks = False
     , orgSupportsGitBackedCargoLocators = False
     , orgSubscription = Free
@@ -166,7 +158,6 @@ organizationWithPreflightChecks =
     , orgSupportsPathDependencyScans = False
     , orgSupportsFirstPartyScans = True
     , orgCustomLicenseScanConfigs = []
-    , orgSupportsReachability = False
     , orgSupportsPreflightChecks = True
     , orgSupportsGitBackedCargoLocators = False
     , orgSubscription = Free
@@ -190,7 +181,6 @@ organizationWithPremiumSubscription =
     , orgSupportsPathDependencyScans = False
     , orgSupportsFirstPartyScans = True
     , orgCustomLicenseScanConfigs = []
-    , orgSupportsReachability = False
     , orgSupportsPreflightChecks = True
     , orgSupportsGitBackedCargoLocators = False
     , orgSubscription = Premium
@@ -214,7 +204,6 @@ organizationWithGitBackedCargoLocators =
     , orgSupportsPathDependencyScans = False
     , orgSupportsFirstPartyScans = True
     , orgCustomLicenseScanConfigs = []
-    , orgSupportsReachability = False
     , orgSupportsPreflightChecks = False
     , orgSupportsGitBackedCargoLocators = True
     , orgSubscription = Free
@@ -369,38 +358,6 @@ sourceUnits = [unit]
         , additionalData = Nothing
         , sourceUnitLabels = Nothing
         }
-
-sourceUnitBuildMaven :: SourceUnitBuild
-sourceUnitBuildMaven =
-  SourceUnitBuild
-    "default"
-    True
-    [ ipAddr
-    , spotBugs
-    ]
-    [ SourceUnitDependency logger [] Aeson.Null
-    , SourceUnitDependency ipAddr [] Aeson.Null
-    , SourceUnitDependency
-        spotBugs
-        [ logger
-        ]
-        Aeson.Null
-    ]
-  where
-    ipAddr :: Locator
-    ipAddr = mkLocator "com.github.seancfoley:ipaddress" "5.4.0"
-
-    spotBugs :: Locator
-    spotBugs = mkLocator "com.github.spotbugs:spotbugs-annotations" "4.8.3"
-
-    logger :: Locator
-    logger = mkLocator "org.apache.logging.log4j:log4j-core" "2.22.1"
-
-    mkLocator :: Text -> Text -> Locator
-    mkLocator name version = Locator "mvn" name (Just version)
-
-sourceUnitReachabilityNoAnalysis :: SourceUnitReachability
-sourceUnitReachabilityNoAnalysis = SourceUnitReachability "type" "manifest" "name" [] [] NoCallGraphAnalysis
 
 vsiSourceUnit :: SourceUnit
 vsiSourceUnit =
@@ -715,7 +672,6 @@ standardAnalyzeConfig =
     , ANZ.grepOptions = grepOptions
     , ANZ.customFossaDepsFile = customFossaDepsFile
     , ANZ.allowedTacticTypes = Any
-    , ANZ.reachabilityConfig = mempty
     , ANZ.withoutDefaultFilters = toFlag WithoutDefaultFilters False
     , ANZ.mode = NonStrict
     , ANZ.snippetScan = False
@@ -723,27 +679,6 @@ standardAnalyzeConfig =
     , ANZ.xVendetta = False
     , ANZ.xWorkflow = False
     }
-
-sampleJarParsedContent :: Text
-sampleJarParsedContent =
-  [r|C:vuln.project.sample.App java.lang.Object
-C:vuln.project.sample.App java.net.URI
-C:vuln.project.sample.App java.lang.System
-C:vuln.project.sample.App vuln.project.sample.App
-C:vuln.project.sample.App java.io.PrintStream
-C:vuln.project.sample.App org.dom4j.io.SAXReader
-C:vuln.project.sample.App java.lang.Exception
-C:vuln.project.sample.App org.dom4j.DocumentException
-M:vuln.project.sample.App:<init>() (O)java.lang.Object:<init>()
-M:vuln.project.sample.App:main(java.lang.String[]) (O)java.net.URI:<init>(java.lang.String)
-M:vuln.project.sample.App:main(java.lang.String[]) (M)java.net.URI:toURL()
-M:vuln.project.sample.App:main(java.lang.String[]) (S)vuln.project.sample.App:parse(java.net.URL)
-M:vuln.project.sample.App:main(java.lang.String[]) (M)java.io.PrintStream:println(java.lang.Object)
-M:vuln.project.sample.App:parse(java.net.URL) (O)org.dom4j.io.SAXReader:<init>()
-M:vuln.project.sample.App:parse(java.net.URL) (M)org.dom4j.io.SAXReader:read(java.net.URL)|]
-
-sampleJarParsedContent' :: LB.ByteString
-sampleJarParsedContent' = LB.fromStrict . TL.encodeUtf8 $ sampleJarParsedContent
 
 excludePath :: Path Rel Dir -> AllFilters
 excludePath path = AllFilters mempty $ comboExclude mempty [path]

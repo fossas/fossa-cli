@@ -248,21 +248,3 @@ version: 3
 # experimentalKeywordSearch:
 #  - matchCriteria: abc123
 #    name: Password
-#
-# # Configures the Reachability feature, if it is used.
-# # See documentation for details: https://github.com/fossas/fossa-cli/blob/master/docs/features/vuln_reachability.md
-# reachability:
-#   # If needed, add a map here in the shape of:
-#   # ```
-#   # '{project path}':
-#   #  - '{output jar path}'
-#   #  - '{output jar path}'
-#   # ```
-#   # This allows you to, for projects analyzed for reachability information (indicated by the key),
-#   # specify the paths to the JAR files built by that project (indicated by the value).
-#   #
-#   # These JAR files are needed to enable analyzing the built result for vulnerability information.
-#   jvmOutputs:
-#     '{project path}':
-#      - '{output jar path}'
-#      - '{output jar path}'

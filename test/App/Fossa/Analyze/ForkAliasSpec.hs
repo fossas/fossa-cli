@@ -30,6 +30,7 @@ import Srclib.Types (
   ProvidedPackageLabels (..),
   SourceUnit (..),
   SourceUnitBuild (..),
+  SourceUnitDependency (..),
   unProvidedPackageLabels,
  )
 import Test.Hspec (Spec, describe, expectationFailure, it, shouldBe, shouldMatchList)
@@ -148,6 +149,36 @@ spec = do
       let labels = unProvidedPackageLabels <$> sourceUnitLabels merged
 
       labels `shouldBe` Just (Map.singleton "cargo+serde$" [ProvidedPackageLabel "internal" ProvidedPackageLabelScopeOrg, ProvidedPackageLabel "existing" ProvidedPackageLabelScopeRevision])
+
+    it "should merge labels for locators that appear only as a dependency or as a dependency's import" $ do
+      let serdeLabel = [ProvidedPackageLabel "internal" ProvidedPackageLabelScopeOrg]
+          logLabel = [ProvidedPackageLabel "logging" ProvidedPackageLabelScopeOrg]
+          forkAliasLabels = Map.fromList [("cargo+serde$", serdeLabel), ("cargo+log$", logLabel)]
+          serdeLocator = Locator "cargo" "serde" (Just "1.0.0")
+          logLocator = Locator "cargo" "log" (Just "0.4.0")
+          unit =
+            SourceUnit
+              "test"
+              "cargo"
+              "Cargo.toml"
+              ( Just
+                  SourceUnitBuild
+                    { buildArtifact = "default"
+                    , buildSucceeded = True
+                    , buildImports = []
+                    , buildDependencies = [SourceUnitDependency serdeLocator [logLocator] Aeson.Null]
+                    }
+              )
+              Complete
+              []
+              []
+              Nothing
+              Nothing
+
+      let merged = mergeForkAliasLabels forkAliasLabels unit
+      let labelKeys = Map.keys . unProvidedPackageLabels <$> sourceUnitLabels merged
+
+      labelKeys `shouldBe` Just ["cargo+log$", "cargo+serde$"]
 
   describe "translateLocatorWithForkAliases" $ do
     it "should translate when fork version matches" $ do

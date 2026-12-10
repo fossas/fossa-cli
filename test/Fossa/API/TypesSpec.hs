@@ -65,6 +65,17 @@ organizationParsingSpec = describe "Organization JSON parsing" $ do
       Aeson.Success org -> orgSupportsGitBackedCargoLocators org `shouldBe` False
       Aeson.Error err -> expectationFailure err
 
+  it "parses supportsPreflightChecks when explicitly True" $ do
+    let json =
+          Object $
+            KeyMap.fromList
+              [ ("organizationId", Aeson.Number 1)
+              , ("supportsPreflightChecks", Aeson.Bool True)
+              ]
+    case fromJSON json of
+      Aeson.Success org -> orgSupportsPreflightChecks org `shouldBe` True
+      Aeson.Error err -> expectationFailure err
+
 genIssues :: Gen Issues
 genIssues =
   Issues
