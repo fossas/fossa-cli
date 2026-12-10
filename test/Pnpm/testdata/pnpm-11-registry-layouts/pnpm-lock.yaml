@@ -1,0 +1,68 @@
+lockfileVersion: '9.0'
+
+settings:
+  autoInstallPeers: true
+  excludeLinksFromLockfile: false
+
+importers:
+
+  .:
+    dependencies:
+      '@acme/doohickey':
+        specifier: 1.0.0
+        version: 1.0.0
+      '@acme/gadget':
+        specifier: 1.0.0
+        version: 1.0.0
+      '@acme/widget':
+        specifier: 1.0.0
+        version: 1.0.0
+      '@octo-org/widget':
+        specifier: 1.0.0
+        version: 1.0.0
+
+packages:
+
+  '@acme/doohickey@1.0.0':
+    resolution: {integrity: sha512-b98Wr3bnyQ4JBcFFx5tl8TQdIL5b8ah62FE0ZdyLqHf6tYdve0Y31aMuiUjZ9Co89LuYruD4mrWjVySow2DclQ==, tarball: http://127.0.0.1:8766/@acme/doohickey/-/doohickey-1.0.0.tgz/}
+
+  '@acme/gadget@1.0.0':
+    resolution: {integrity: sha512-lK1v2YTALYgOy+Yp0ucQwpF1yYrmVv3ltbp3fQW3ZWFOAGMrNTv9F024TV/61zbK2ROlcIbCedrP9OnOuO9R8A==, tarball: http://127.0.0.1:8766/download?path=/@acme/gadget/-/gadget-1.0.0.tgz}
+
+  '@acme/widget@1.0.0':
+    resolution: {integrity: sha512-5/SV/lG/pf85YUHjbVkmaBv34Y/a1ZP3AGp+9pqSS+7dW9sJ7wHZ92iuxOhA4rLWs4vS7+SUVfVDg9GaSl5uQQ==, tarball: http://127.0.0.1:8766/@acme/widget/-/@acme/widget-1.0.0.tgz}
+
+  '@octo-org/widget@1.0.0':
+    resolution: {integrity: sha512-yVJky760DAGZWWx1XMqje1QZlylri7RB4A1b+qIY8h5mNrGgpq8L/eQi7HGyjZnLi7OECKJqQsi5tRD8ZpS8Aw==, tarball: http://127.0.0.1:8766/download/@octo-org/widget/1.0.0/e9323ea62ce027650190a40ec0f0dcccce0bf3da}
+
+  is-number@6.0.0:
+    resolution: {integrity: sha512-Wu1VHeILBK8KAWJUAiSZQX94GmOE45Rg6/538fKwiloUu21KncEkYGPqob2oSZ5mUT73vLGrHQjKw3KMPwfDzg==}
+    engines: {node: '>=0.10.0'}
+
+  is-odd@3.0.1:
+    resolution: {integrity: sha512-CQpnWPrDwmP1+SMHXZhtLtJv90yiyVfluGsX5iNCVkrhQtU3TQHsUWPG9wkdk9Lgd5yNpAg9jQEo90CBaXgWMA==}
+    engines: {node: '>=4'}
+
+snapshots:
+
+  '@acme/doohickey@1.0.0':
+    dependencies:
+      is-odd: 3.0.1
+
+  '@acme/gadget@1.0.0':
+    dependencies:
+      is-odd: 3.0.1
+
+  '@acme/widget@1.0.0':
+    dependencies:
+      is-odd: 3.0.1
+
+  '@octo-org/widget@1.0.0':
+    dependencies:
+      is-odd: 3.0.1
+
+  is-number@6.0.0: {}
+
+  is-odd@3.0.1:
+    dependencies:
+      is-number: 6.0.0

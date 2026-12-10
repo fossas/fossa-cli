@@ -9,7 +9,7 @@ module Strategy.Node.Pnpm.PnpmLock (
 
 import Control.Applicative ((<|>))
 import Control.Effect.Diagnostics (Diagnostics, Has, context, errSupport, fatal)
-import Control.Monad (when)
+import Control.Monad (mfilter, when)
 import Data.Aeson.Types (Value, parseEither, parseJSON)
 import Data.ByteString (ByteString)
 import Data.Foldable (for_)
@@ -66,6 +66,7 @@ import Strategy.Node.Pnpm.V4_8 (
   buildGraphConfigV678,
  )
 import Strategy.Node.Pnpm.V9 (buildGraphConfigV9)
+import Text.URI qualified as URI
 
 -- | Label attached to direct dependencies so that hydrateDepEnvs can
 -- propagate environments to transitive successors. Used only for v9
@@ -93,13 +94,29 @@ toDependency toEnv name maybeVersion (PackageData isDev _ (RegistryResolve _) _ 
     reportedVersion version = fromMaybe (withoutPeerDepSuffix (withoutSymConstraint version)) (registryQualifiedVersion version)
 toDependency toEnv _ _ (PackageData isDev _ (GitResolve (GitResolution url rev)) _ _) =
   toDep toEnv GitType url (Just rev) isDev
--- pnpm writes a tarball URL next to the integrity hash when it can't derive the URL from the
--- registry, as for every @gh:@ package. When the key has a named-registry version
--- (@is-positive\@gh:1.0.0@), the package still came from that registry.
+-- pnpm writes a tarball URL next to a registry package's integrity hash when
+-- it can't rebuild the URL from the registry, name and version. That happens
+-- for every @gh:@ package, and since pnpm 11.23 for a registry whose
+-- @serverType@ (such as @artifactory@) says so; @lockfileIncludeTarballUrl@
+-- keeps it for every package. Such a package is reported by the name and
+-- version in its key, as pnpm does, when either:
+--
+-- \* the key has a named-registry version (@is-positive\@gh:1.0.0@), or
+-- \* the URL is in the npm registry's layout for that name and version.
+--
+-- Any other tarball keeps its URL: a tarball dependency, a JSR package from
+-- npm.jsr.io, or a package from a registry with its own layout. Artifactory
+-- keeps a scoped package at "/@acme/widget/-/@acme/widget-1.0.0.tgz", and
+-- GitHub Packages at "/download/@octo-org/widget/1.0.0/<sha>". Those packages
+-- may not be on npmjs, so an npm locator could point at the wrong package.
 toDependency toEnv name maybeVersion (PackageData isDev _ (TarballResolve (TarballResolution url)) _ _) =
-  case registryQualifiedVersion =<< maybeVersion of
-    Just registryVersion -> toDep toEnv NodeJSType name (Just registryVersion) isDev
+  case registryVersion of
+    Just version -> toDep toEnv NodeJSType name (Just version) isDev
     Nothing -> toDep toEnv URLType url Nothing isDev
+  where
+    registryVersion =
+      (registryQualifiedVersion =<< maybeVersion)
+        <|> mfilter (isRegistryTarball name url) (withoutPeerDepSuffix . withoutSymConstraint <$> maybeVersion)
 toDependency toEnv _ _ (PackageData isDev (Just name) (DirectoryResolve _) _ _) =
   toDep toEnv UserType name Nothing isDev
 toDependency toEnv name _ (PackageData isDev Nothing (DirectoryResolve _) _ _) =
@@ -128,6 +145,24 @@ toDep toEnv depType name version isDev =
 -- >> withoutSymConstraint "1.2.0_vue@3.0" = "1.2.0"
 withoutSymConstraint :: Text -> Text
 withoutSymConstraint version = fst $ Text.breakOn "_" version
+
+-- | Whether a tarball URL is where the npm registry keeps this package and
+-- version: its path is @/<name>/-/<unscoped name>-<version>.tgz@, after any
+-- path the registry itself is served under. The query string doesn't count,
+-- and the path can't end in a slash, so neither
+-- @https://host/download?path=/widget/-/widget-1.0.0.tgz@ nor
+-- @https://host/widget/-/widget-1.0.0.tgz/@ is in this layout.
+--
+-- >> isRegistryTarball "@sindresorhus/is" "https://registry.npmjs.org/@sindresorhus/is/-/is-4.6.0.tgz" "4.6.0" = True
+-- >> isRegistryTarball "@acme/widget" "https://host/@acme/widget/-/@acme/widget-1.0.0.tgz" "1.0.0" = False
+isRegistryTarball :: Text -> Text -> Text -> Bool
+isRegistryTarball name url version = maybe False (registryPath `Text.isSuffixOf`) urlPath
+  where
+    unscopedName = Text.takeWhileEnd (/= '/') name
+    registryPath = "/" <> name <> "/-/" <> unscopedName <> "-" <> version <> ".tgz"
+    urlPath = do
+      (False, pieces) <- URI.uriPath =<< URI.mkURI url
+      pure $ foldMap (("/" <>) . URI.unRText) pieces
 
 -- | Keep the lockfile key alongside the reportable dependency so peer
 -- contexts remain distinct during reachability and environment propagation.

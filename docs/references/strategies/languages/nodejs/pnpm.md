@@ -127,6 +127,20 @@ package as an npm dependency of that name and version.
         dev: false
 ```
 
+* A registry package can also have a `tarball` attribute beside its `integrity`. pnpm 11.23 and later keep the URL for a registry
+declared with a `serverType` such as `artifactory` in `pnpm-workspace.yaml`, and `lockfileIncludeTarballUrl` keeps it for every package.
+When the URL is in the npm registry's layout, `<registry>/<name>/-/<unscoped name>-<version>.tgz`, with the name and version from the
+package key, CLI reports an npm dependency of that name and version. A package from a named registry (see above) is reported the same
+way whatever its URL. Any other tarball URL, such as a GitHub Packages or JSR URL, is still reported by its URL, because the package may
+not be on the npm registry.
+
+```yaml
+    # Resolves to npm dependency: @sindresorhus/is with 4.6.0 version
+    '@sindresorhus/is@4.6.0':
+        resolution: {integrity: sha512-t09vSN3MdfsyCHoFcTRCH/iUtG7OJ0CsjzB8cjAmKc/va/kIgeDI/TxsigdncE/4be734m0cvIYwNaV4i2XqAw==, tarball: https://registry.npmjs.org/@sindresorhus/is/-/is-4.6.0.tgz}
+        engines: {node: '>=10'}
+```
+
 * If the dependency was resolved using the local directory (`resolution` will have the `type: directory` attribute),
 FOSSA will not analyze this dependency. Local dependency's transitive dependencies will be analyzed,
 and they will be promoted in place of local dependency.
