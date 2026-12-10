@@ -2,7 +2,7 @@
 
 ## Unreleased
 
-- pnpm: Packages published with platform variants (pnpm 12.18 to 12.22) are now reported instead of dropped, along with the dependencies that each platform's variant installs.
+- pnpm: Packages published with platform variants (pnpm 12.18 to 12.22) are now reported instead of dropped, along with the dependencies that each platform's variant installs. ([#1901](https://github.com/fossas/fossa-cli/pull/1901))
 
 ## 3.24.0
 
