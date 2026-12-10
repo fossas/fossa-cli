@@ -779,6 +779,7 @@ test-suite unit-tests
     Skills.ComputedHashSpec
     Skills.SkillsSpec
     Sqlite.SqliteSpec
+    Srclib.ConverterSpec
     Srclib.TypesSpec
     Swift.PackageResolvedSpec
     Swift.PackageSwiftSpec

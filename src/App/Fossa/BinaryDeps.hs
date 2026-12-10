@@ -27,7 +27,7 @@ import Path (Abs, Dir, File, Path, isProperPrefixOf, (</>))
 import Path.Extra (tryMakeRelative)
 import Srclib.Converter (depTypeToFetcher)
 import Srclib.Converter qualified as Srclib
-import Srclib.Types (AdditionalDepData (..), BinaryDiscoveredDep (..), Locator (..), SourceUnit (..), SourceUnitBuild (SourceUnitBuild, buildArtifact, buildDependencies, buildImports, buildSucceeded), SourceUnitDependency (SourceUnitDependency, sourceDepData, sourceDepImports, sourceDepLocator), SourceUserDefDep (..))
+import Srclib.Types (AdditionalDepData (..), BinaryDiscoveredDep (..), Locator (..), SourceUnit (..), SourceUnitBuild (SourceUnitBuild, buildArtifact, buildDependencies, buildImports, buildSucceeded), SourceUnitDependency (SourceUnitDependency, sourceDepData, sourceDepImports, sourceDepLocator, sourceDepOriginPaths), SourceUserDefDep (..))
 import Types (DiscoveredProjectType (BinaryDepsProjectType), GraphBreadth (Complete))
 
 -- | Binary detection is sufficiently different from other analysis types that it cannot be just another strategy.
@@ -116,6 +116,7 @@ binaryDepToSourceUnitDependency (LocatorDep (f, d)) =
       { sourceDepLocator = Locator (depTypeToFetcher f) (srcUserDepName d) (Just (srcUserDepVersion d))
       , sourceDepImports = []
       , sourceDepData = Aeson.Null
+      , sourceDepOriginPaths = []
       }
 binaryDepToSourceUnitDependency _ = Nothing
 

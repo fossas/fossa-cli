@@ -16,6 +16,8 @@ import Algebra.Graph.AdjacencyMap qualified as AM
 import App.Fossa.Analyze.Project (ProjectResult (..), shouldKeepUnreachableDeps, unPublishedGraph)
 import Control.Applicative ((<|>))
 import Data.Aeson qualified as Aeson
+import Data.Map.Strict (Map)
+import Data.Map.Strict qualified as Map
 import Data.Set qualified as Set
 import Data.String.Conversion (toText)
 import Data.Text (Text)
@@ -26,10 +28,12 @@ import DepTypes (
     Dependency,
     dependencyEnvironments,
     dependencyName,
+    dependencyTags,
     dependencyType,
     dependencyVersion
   ),
   VerConstraint (..),
+  originPathTag,
  )
 import Graphing (Graphing)
 import Graphing qualified
@@ -48,6 +52,7 @@ import Srclib.Types (
   ),
   SourceUnitDependency (..),
   somePathToOriginPath,
+  textToOriginPath,
  )
 import Types (DiscoveredProjectType, GraphBreadth (..))
 
@@ -104,17 +109,28 @@ toSourceUnit leaveUnfiltered path dependencies projectType graphBreadth originPa
     locatorsWithMetadata = map (\loc -> LocatorWithMetadata{locatorWithMetadataLocator = loc, locatorWithMetadataData = Aeson.Null}) (AM.vertexList locatorAdjacent)
 
     deps :: [SourceUnitDependency]
-    deps = map (mkSourceUnitDependency locatorAdjacent) locatorsWithMetadata
+    deps = map (mkSourceUnitDependency locatorAdjacent originPathsByLocator) locatorsWithMetadata
+
+    -- Several dependencies can share a locator, such as one skill installed in two folders.
+    originPathsByLocator :: Map Locator (Set.Set OriginPath)
+    originPathsByLocator =
+      Map.fromListWith
+        Set.union
+        [ (toLocator dep, Set.fromList (map textToOriginPath paths))
+        | dep <- Graphing.vertexList filteredGraph
+        , Just paths <- [Map.lookup originPathTag (dependencyTags dep)]
+        ]
 
     imports :: [Locator]
     imports = Graphing.directList locatorGraph
 
-mkSourceUnitDependency :: AM.AdjacencyMap Locator -> LocatorWithMetadata -> SourceUnitDependency
-mkSourceUnitDependency gr (LocatorWithMetadata{..}) =
+mkSourceUnitDependency :: AM.AdjacencyMap Locator -> Map Locator (Set.Set OriginPath) -> LocatorWithMetadata -> SourceUnitDependency
+mkSourceUnitDependency gr originPaths (LocatorWithMetadata{..}) =
   SourceUnitDependency
     { sourceDepLocator = locatorWithMetadataLocator
     , sourceDepImports = Set.toList $ AM.postSet locatorWithMetadataLocator gr
     , sourceDepData = locatorWithMetadataData
+    , sourceDepOriginPaths = maybe [] Set.toList (Map.lookup locatorWithMetadataLocator originPaths)
     }
 
 shouldPublishDep :: Dependency -> Bool

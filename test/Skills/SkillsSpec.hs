@@ -8,8 +8,10 @@ import Control.Carrier.Lift (sendIO)
 import Data.ByteString (ByteString)
 import Data.ByteString qualified as BS
 import Data.Foldable (traverse_)
+import Data.Map.Strict qualified as Map
+import Data.String.Conversion (toText)
 import Data.Text qualified as Text
-import DepTypes (DepType (SkillType), Dependency (..), VerConstraint (CEq))
+import DepTypes (DepType (SkillType), Dependency (..), VerConstraint (CEq), originPathTag)
 import Discovery.Walk (WalkStep (WalkContinue, WalkSkipAll))
 import Graphing qualified
 import Path (Abs, Dir, File, Path, Rel, mkRelDir, mkRelFile, parent, toFilePath, (</>))
@@ -73,7 +75,7 @@ spec = do
       atEmptySkills `shouldBe'` ([], WalkContinue)
 
   describe "getDeps" $
-    itWithTempDir' "reports each named skill by its name and the start of its hash" $ \dir -> do
+    itWithTempDir' "reports each named skill by its name, the start of its hash, and its SKILL.md" $ \dir -> do
       sendIO $
         writeFiles
           dir
@@ -89,6 +91,6 @@ spec = do
                         , dependencyVersion = Just (CEq revision)
                         , dependencyLocations = []
                         , dependencyEnvironments = mempty
-                        , dependencyTags = mempty
+                        , dependencyTags = Map.singleton originPathTag [toText (dir </> $(mkRelFile "pdf/SKILL.md"))]
                         }
                     ]

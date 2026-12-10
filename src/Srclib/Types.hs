@@ -424,6 +424,8 @@ data SourceUnitDependency = SourceUnitDependency
   { sourceDepLocator :: Locator
   , sourceDepImports :: [Locator] -- omitempty
   , sourceDepData :: Data.Aeson.Value
+  , sourceDepOriginPaths :: [OriginPath]
+  -- ^ Where this dependency was found. Empty means the source unit's origin paths apply to it.
   }
   deriving (Eq, Ord, Show)
 
@@ -573,11 +575,13 @@ instance FromJSON SourceUnitBuild where
 
 instance ToJSON SourceUnitDependency where
   toJSON SourceUnitDependency{..} =
-    object
+    object $
       [ "locator" .= sourceDepLocator
       , "imports" .= sourceDepImports
       , "metadata" .= sourceDepData
       ]
+        -- Core gives a dependency the source unit's origin paths only when this key is missing or empty.
+        ++ ["origin_paths" .= sourceDepOriginPaths | not (null sourceDepOriginPaths)]
 
 instance FromJSON SourceUnitDependency where
   parseJSON = withObject "SourceUnitDependency" $ \obj ->
@@ -585,6 +589,7 @@ instance FromJSON SourceUnitDependency where
       <$> obj .: "locator"
       <*> obj .: "imports"
       <*> obj .: "metadata"
+      <*> obj .:? "origin_paths" .!= []
 
 instance ToJSON AdditionalDepData where
   toJSON AdditionalDepData{..} =

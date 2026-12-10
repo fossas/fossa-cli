@@ -55,7 +55,7 @@ goBinaryToSourceUnit binary =
     locators = nub $ mapMaybe goModuleToLocator candidates
 
     toSourceUnitDependency :: Locator -> SourceUnitDependency
-    toSourceUnitDependency locator = SourceUnitDependency locator [] Aeson.Null
+    toSourceUnitDependency locator = SourceUnitDependency locator [] Aeson.Null []
 
 -- | Build a @go+@ locator, normalizing the version the same way go.mod
 -- analysis does ('Strategy.Go.GoListPackages.toVerConstraint'): pseudo-versions

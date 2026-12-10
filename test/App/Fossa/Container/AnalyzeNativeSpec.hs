@@ -244,6 +244,7 @@ jarsInContainerSpec = describe "Jars in Containers" $ do
                             { sourceDepLocator = depLocator
                             , sourceDepImports = []
                             , sourceDepData = Aeson.Null
+                            , sourceDepOriginPaths = []
                             }
                         ]
                     }

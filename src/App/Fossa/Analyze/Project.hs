@@ -9,6 +9,9 @@ module App.Fossa.Analyze.Project (
 ) where
 
 import App.Util (FileAncestry (..))
+import Data.Map.Strict qualified as Map
+import Data.String.Conversion (toString, toText)
+import Data.Text (Text)
 import DepTypes
 import Graphing (Graphing)
 import Graphing qualified
@@ -48,9 +51,18 @@ mkResult basedir project pathPrefix dependencyResults =
     , projectResultManifestFiles = prefixedManifestFiles
     }
   where
-    graph = dependencyGraph dependencyResults
-    relativeManifestFiles = map (tryMakeRelative basedir) $ dependencyManifestFiles dependencyResults
-    prefixedManifestFiles = map (SomeFile . addPrefix (fileAncestryPath <$> pathPrefix)) relativeManifestFiles
+    graph = Graphing.gmap relocateOriginPaths (dependencyGraph dependencyResults)
+    prefixedManifestFiles = map (SomeFile . originFile) (dependencyManifestFiles dependencyResults)
+    originFile :: Path Abs File -> SomeBase File
+    originFile = addPrefix (fileAncestryPath <$> pathPrefix) . tryMakeRelative basedir
+    -- A dependency's own origin files get the same treatment as the project's manifest files.
+    relocateOriginPaths :: Dependency -> Dependency
+    relocateOriginPaths dep = dep{dependencyTags = Map.adjust (map relocate) originPathTag (dependencyTags dep)}
+    relocate :: Text -> Text
+    relocate path = maybe path (renderSomeFile . originFile) (parseAbsFile (toString path))
+    renderSomeFile :: SomeBase File -> Text
+    renderSomeFile (Abs file) = toText (toFilePath file)
+    renderSomeFile (Rel file) = toText (toFilePath file)
     addPrefix :: Maybe (Path Rel Dir) -> SomeBase File -> SomeBase File
     addPrefix maybePrefix relativeFile =
       case (maybePrefix, relativeFile) of

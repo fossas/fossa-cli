@@ -62,7 +62,7 @@ spec = do
           baseLocator = Locator "go" "github.com/stretchr/testify" Nothing
           translationMap = Map.singleton (toProjectLocator myForkLocator) baseLocator
           translateLocator = simpleTranslate translationMap
-          dep = SourceUnitDependency myForkLocator [] Aeson.Null
+          dep = SourceUnitDependency myForkLocator [] Aeson.Null []
           sourceUnit =
             SourceUnit
               "test"
@@ -95,7 +95,7 @@ spec = do
           baseLocator = Locator "go" "github.com/gin-gonic/gin" Nothing
           translationMap = Map.singleton (toProjectLocator myForkLocator) baseLocator
           translateLocator = simpleTranslate translationMap
-          dep = SourceUnitDependency (Locator "go" "other" Nothing) [myForkLocator] Aeson.Null
+          dep = SourceUnitDependency (Locator "go" "other" Nothing) [myForkLocator] Aeson.Null []
           sourceUnit =
             SourceUnit
               "test"

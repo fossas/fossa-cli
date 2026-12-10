@@ -5,6 +5,7 @@ module DepTypes (
   insertEnvironment,
   insertTag,
   insertLocation,
+  originPathTag,
   hydrateDepEnvs,
   DepEnvironment (..),
   renderEnvironment,
@@ -50,6 +51,13 @@ insertTag key value dep = dep{dependencyTags = Map.insertWith (++) key [value] (
 
 insertLocation :: Text -> Dependency -> Dependency
 insertLocation loc dep = dep{dependencyLocations = loc : dependencyLocations dep}
+
+-- | Tag naming the files a dependency was found in, as absolute paths.
+-- A project's manifest files apply to all of its dependencies; this narrows the
+-- origin to one dependency, for strategies where each dependency has its own file.
+-- 'App.Fossa.Analyze.Project.mkResult' makes the paths relative to the scan root.
+originPathTag :: Text
+originPathTag = "originPath"
 
 data DepEnvironment
   = EnvProduction

@@ -234,6 +234,7 @@ vendoredDepsToSourceUnit deps =
             Aeson.object
               [ "vendored" Aeson..= map locationToVendoredPath (ficusVendoredDependencyLocations dep)
               ]
+        , sourceDepOriginPaths = []
         }
 
     locationToVendoredPath :: FicusVendoredLocation -> Aeson.Value

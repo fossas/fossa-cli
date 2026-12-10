@@ -20,6 +20,7 @@ import Control.Effect.Diagnostics (Diagnostics, Has, warn)
 import Control.Monad (filterM)
 import Data.Aeson (FromJSON (parseJSON), ToJSON, withObject, (.:))
 import Data.Char (isControl)
+import Data.Map.Strict qualified as Map
 import Data.Maybe (catMaybes, fromMaybe)
 import Data.String.Conversion (toString, toText)
 import Data.Text (Text)
@@ -32,6 +33,7 @@ import DepTypes (
   DepType (SkillType),
   Dependency (..),
   VerConstraint (CEq),
+  originPathTag,
  )
 import Discovery.Walk (WalkStep (WalkContinue, WalkSkipAll))
 import Effect.ReadFS (ReadFS, doesFileExist, readContentsBS)
@@ -112,7 +114,7 @@ skillDependency folder = do
               dependencyVersion = Just (CEq (Text.take 12 hash))
             , dependencyLocations = []
             , dependencyEnvironments = mempty
-            , dependencyTags = mempty
+            , dependencyTags = Map.singleton originPathTag [toText (skillFile folder)]
             }
 
 skillFile :: Path Abs Dir -> Path Abs File

@@ -378,13 +378,14 @@ sourceUnitBuildMaven =
     [ ipAddr
     , spotBugs
     ]
-    [ SourceUnitDependency logger [] Aeson.Null
-    , SourceUnitDependency ipAddr [] Aeson.Null
+    [ SourceUnitDependency logger [] Aeson.Null []
+    , SourceUnitDependency ipAddr [] Aeson.Null []
     , SourceUnitDependency
         spotBugs
         [ logger
         ]
         Aeson.Null
+        []
     ]
   where
     ipAddr :: Locator
@@ -430,6 +431,7 @@ vsiSourceUnit =
                           }
                     , sourceDepImports = []
                     , sourceDepData = Aeson.Null
+                    , sourceDepOriginPaths = []
                     }
                 ]
             }
