@@ -14,6 +14,8 @@ jobs:
         shell: bash
 
     strategy:
+      # STAGING ONLY (IRIS-382): one platform failing does not cancel the others.
+      fail-fast: false
       matrix:
         os: [ 'LinuxARM', 'windows-latest', 'ubuntu-latest', 'macos-latest-large', 'macos-latest']
         include:
