@@ -188,14 +188,13 @@ named by the package's key, whichever platform's archive an install would use.
 ```
 
 * A platform variant whose dependencies differ from those of the package's own archive has a snapshot of its own,
-keyed `<name>@<version>/variants/<tag>`. FOSSA picks the variant each platform installs as pnpm does, and reports every
-package that some platform installs. A dependency that some platform installs as a production dependency is reported
-as one. pnpm 12.18 reads only the Node.js ABI of the host and its OS version only on macOS, so no platform installs a
-variant for an Electron ABI or with a Windows version floor, and FOSSA does not report those variants' dependencies.
+keyed `<name>@<version>/variants/<tag>`. FOSSA does not pick the variant a particular platform installs: it reports
+the package's dependencies as those of its own snapshot plus those of every variant's snapshot. This may report a
+dependency that only another platform installs.
 
 ```yaml
 snapshots:
-  # @fixture/variant-deps depends on is-negative on x64 Linux (glibc or musl), and on ms elsewhere
+  # @fixture/variant-deps is reported with both ms and is-negative as dependencies
   '@fixture/variant-deps@1.0.0':
     dependencies:
       ms: 2.1.3

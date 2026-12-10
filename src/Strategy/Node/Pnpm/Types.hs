@@ -27,10 +27,6 @@ module Strategy.Node.Pnpm.Types (
   TarballResolution (..),
   RegistryResolution (..),
   DirectoryResolution (..),
-  PlatformVariant (..),
-  Platform (..),
-  Floor (..),
-  effectiveLibc,
 
   -- * Graph configuration
   LabelingMode (..),
@@ -48,10 +44,9 @@ import Data.Aeson.Extra (TextLike (..))
 import Data.Aeson.KeyMap (toHashMapText)
 import Data.Char (isAsciiLower, isAsciiUpper, isDigit, isSpace)
 import Data.HashMap.Strict qualified as HashMap
-import Data.List.NonEmpty (NonEmpty)
 import Data.Map (Map)
 import Data.Map qualified as Map
-import Data.Maybe (catMaybes, fromMaybe)
+import Data.Maybe (fromMaybe)
 import Data.Set qualified as Set
 import Data.String.Conversion (toString)
 import Data.Text (Text)
@@ -60,9 +55,8 @@ import Data.Void (Void)
 import Data.Yaml (Object, Parser, (.!=), (.:), (.:?))
 import Data.Yaml qualified as Yaml
 import DepTypes (DepEnvironment)
-import Text.Megaparsec (Parsec, between, eof, many, option, optional, parseMaybe, satisfy, sepBy1, takeWhile1P, takeWhileP, (<?>))
+import Text.Megaparsec (Parsec, between, eof, many, optional, parseMaybe, satisfy, sepBy1, takeWhile1P, takeWhileP, (<?>))
 import Text.Megaparsec.Char (char)
-import Text.Megaparsec.Char.Lexer (decimal)
 import Text.Read (readMaybe)
 
 -- | Pnpm Lockfile
@@ -369,9 +363,10 @@ data Resolution
     -- @resolution: {type: variations, variants: [...]}@, one archive per
     -- platform plus the version's own archive, the variant whose @targets@ is
     -- @[{any: true}]@ (pnpm 12.23 removed the format). It is the package its
-    -- key names, whichever archive a host installs. A variant with dependencies of its
-    -- own has a snapshot of its own; see 'Strategy.Node.Pnpm.V9'.
-    PlatformVariantsResolve [PlatformVariant]
+    -- key names, whichever archive a host installs. A variant with
+    -- dependencies of its own has a snapshot of its own; see
+    -- 'Strategy.Node.Pnpm.V9'.
+    PlatformVariantsResolve
   | -- | A platform binary rather than an npm package: pnpm 10.14+ records a
     -- runtime declared in @devEngines.runtime@ (e.g. @node\@runtime:24.19.0@)
     -- with @resolution: {type: variations, variants: [...]}@ whose variants are
@@ -391,46 +386,6 @@ newtype TarballResolution = TarballResolution {tarballUrl :: Text} deriving (Sho
 newtype RegistryResolution = RegistryResolution {integrity :: Text} deriving (Show, Eq, Ord)
 
 newtype DirectoryResolution = DirectoryResolution {directory :: Text} deriving (Show, Eq, Ord)
-
--- | One archive of a package with platform variants, as pnpm reads it into a
--- @PlatformAssetResolution@ (pnpm/crates/lockfile/src/resolution/variants.rs
--- at v12.18.0).
-data PlatformVariant = PlatformVariant
-  { variantIsAny :: Bool
-  -- ^ Whether a target is @{any: true}@: the archive of every host that no
-  -- other variant matches.
-  , variantPlatforms :: [Platform]
-  -- ^ The targets @PlatformAssetTarget::platform@ reads as platforms: all
-  -- but @{any: true}@ and those whose @libc@ is neither @glibc@ nor @musl@.
-  }
-  deriving (Show, Eq, Ord)
-
--- | A target platform, such as @{os: linux, cpu: x64, libcVersion: '2.28',
--- napi: 8}@. 'Strategy.Node.Pnpm.V9' also uses it for a host, whose floors
--- are the versions it has.
-data Platform = Platform
-  { platformOs :: Maybe Text
-  , platformCpu :: Maybe Text
-  , platformLibc :: Maybe Text
-  -- ^ @glibc@ or @musl@. A Linux target without one is glibc.
-  , platformLibcVersion :: Maybe Floor
-  , platformOsVersion :: Maybe Floor
-  , platformNapi :: Maybe Int
-  , platformNodeAbi :: Maybe Text
-  -- ^ @node-<abi>@ or @electron-<abi>@.
-  , platformWasm32 :: Bool
-  }
-  deriving (Show, Eq, Ord)
-
--- | A version floor, written @'<major>.<minor>'@ or @'<major>'@.
-data Floor = Floor Int Int
-  deriving (Show, Eq, Ord)
-
--- | The C library, with none on Linux read as glibc.
-effectiveLibc :: Platform -> Maybe Text
-effectiveLibc platform = case platformLibc platform of
-  Nothing -> if platformOs platform == Just "linux" then Just "glibc" else Nothing
-  libc -> libc
 
 instance FromJSON Resolution where
   parseJSON = Yaml.withObject "Resolution" $ \obj ->
@@ -457,48 +412,17 @@ instance FromJSON Resolution where
       -- @variants@, and each variant's @resolution@ is an object.
       variationsRes :: Object -> Parser Resolution
       variationsRes obj = do
-        variants :: [Object] <- obj .: "variants"
+        variants :: [Yaml.Value] <- obj .: "variants"
         variantTypes <- traverse variantType variants
-        if Just "binary" `elem` variantTypes
-          then pure BinaryResolve
-          else PlatformVariantsResolve <$> traverse platformVariant variants
+        pure $
+          if Just "binary" `elem` variantTypes
+            then BinaryResolve
+            else PlatformVariantsResolve
 
-      variantType :: Object -> Parser (Maybe Text)
-      variantType variant = do
+      variantType :: Yaml.Value -> Parser (Maybe Text)
+      variantType = withObject "PlatformAssetResolution" $ \variant -> do
         variantResolution <- variant .: "resolution"
         withObject "variant resolution" (.:? "type") variantResolution
-
-      platformVariant :: Object -> Parser PlatformVariant
-      platformVariant variant = do
-        targets <- traverse targetPlatform =<< variant .: "targets"
-        pure $ PlatformVariant (Nothing `elem` targets) (filter knownLibc (catMaybes targets))
-
-      knownLibc :: Platform -> Bool
-      knownLibc = maybe True (`elem` ["glibc", "musl"]) . platformLibc
-
-      -- 'Nothing' for @{any: true}@.
-      targetPlatform :: Object -> Parser (Maybe Platform)
-      targetPlatform target = do
-        isAny <- target .:? "any" .!= False
-        if isAny then pure Nothing else Just <$> platformFields target
-
-      platformFields :: Object -> Parser Platform
-      platformFields target =
-        Platform
-          <$> target .:? "os"
-          <*> target .:? "cpu"
-          <*> target .:? "libc"
-          <*> (traverse versionFloor =<< target .:? "libcVersion")
-          <*> (traverse versionFloor =<< target .:? "osVersion")
-          <*> target .:? "napi"
-          <*> target .:? "nodeAbi"
-          <*> target .:? "wasm32" .!= False
-
-      versionFloor :: Text -> Parser Floor
-      versionFloor value = maybe (fail $ "not a version floor: " <> toString value) pure $ parseMaybe floorParser value
-
-      floorParser :: Parsec Void Text Floor
-      floorParser = Floor <$> decimal <*> option 0 (char '.' *> decimal) <* eof
 
       directoryRes :: Object -> Parser Resolution
       directoryRes obj = DirectoryResolve . DirectoryResolution <$> obj .: "directory"
@@ -607,7 +531,7 @@ data LabelingMode = LabelingOff | LabelingOn
 --   - 'bgcMkPkgKey': build a registry package key from (name, version)
 --   - 'bgcToEnv': derive environment from @dev@ field (or ignore it for v9)
 --   - 'bgcLabelingMode': whether to label direct deps for hydrateDepEnvs propagation
---   - 'bgcSnapshotEdges': additional edges from v9 snapshots, one set per host (empty for older versions)
+--   - 'bgcSnapshotEdges': additional edges from v9 snapshots (empty for older versions)
 --   - 'bgcCatalogs': catalog name -> (package name -> resolved version) mappings
 data BuildGraphConfig = BuildGraphConfig
   { bgcGetPkgNameVersion :: Text -> Maybe (Text, Text)
@@ -618,10 +542,8 @@ data BuildGraphConfig = BuildGraphConfig
   -- ^ Derive environment from @dev@ field (or ignore for v9)
   , bgcLabelingMode :: LabelingMode
   -- ^ Whether to label direct deps for hydrateDepEnvs propagation
-  , bgcSnapshotEdges :: Either [(SnapshotDepName, [(SnapshotDepName, SnapShotDepRev)])] (NonEmpty [(SnapshotDepName, [(SnapshotDepName, SnapShotDepRev)])])
-  -- ^ Additional edges from v9 snapshots: the lockfile's own ('Left'), or,
-  -- when it has platform variants' snapshots, one set for each host that
-  -- installs different variants ('Right')
+  , bgcSnapshotEdges :: [(SnapshotDepName, [(SnapshotDepName, SnapShotDepRev)])]
+  -- ^ Additional edges from v9 snapshots
   , bgcCatalogs :: PnpmCatalogs
   -- ^ Catalog name -> (package name -> resolved version) mappings
   }
