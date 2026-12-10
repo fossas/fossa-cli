@@ -9,8 +9,10 @@ module Strategy.Node.Pnpm.PnpmLock (
 
 import Control.Applicative ((<|>))
 import Control.Effect.Diagnostics (Diagnostics, Has, context, errSupport, fatal)
-import Control.Monad (when)
+import Control.Monad (when, (<=<))
+import Data.Aeson (eitherDecodeStrict)
 import Data.Aeson.Types (Parser, Value, parseEither, parseJSON)
+import Data.Bifunctor (first)
 import Data.ByteString (ByteString)
 import Data.Foldable (for_)
 import Data.HashMap.Strict qualified as HashMap
@@ -21,9 +23,11 @@ import Data.Map qualified as Map
 import Data.Maybe (fromMaybe, mapMaybe)
 import Data.Semigroup (sconcat)
 import Data.Set qualified as Set
-import Data.String.Conversion (toString, toText)
+import Data.String.Conversion (decodeUtf8, encodeUtf8, toString, toText)
 import Data.Text (Text)
 import Data.Text qualified as Text
+import Data.Text.Jsonc (stripJsonc)
+import Data.Void (Void)
 import Data.Yaml (decodeAllEither', prettyPrintParseException)
 import DepTypes (
   DepEnvironment (EnvDevelopment, EnvProduction),
@@ -66,6 +70,8 @@ import Strategy.Node.Pnpm.V4_8 (
   buildGraphConfigV678,
  )
 import Strategy.Node.Pnpm.V9 (buildGraphConfigV9)
+import Text.Megaparsec (Parsec, lookAhead, match, option, parseMaybe, skipManyTill, takeRest, takeWhileP, try)
+import Text.Megaparsec.Char (char, eol, newline, space, string)
 
 -- | Label attached to direct dependencies so that hydrateDepEnvs can
 -- propagate environments to transitive successors. Used only for v9
@@ -379,9 +385,9 @@ buildGraphOne selection lockfile = case lockfile of
 -- (https://pnpm.io/lockfile), so they are returned for per-document processing
 -- rather than merged into one object.
 parsePnpmLockfile :: ByteString -> Either Text (NonEmpty PnpmLockfile)
-parsePnpmLockfile contents = case decodeAllEither' contents of
-  Left err -> Left . toText $ prettyPrintParseException err
-  Right (docs :: [Value]) -> case traverse (parseEither parseDocument) docs of
+parsePnpmLockfile contents = case decodeDocuments contents of
+  Left err -> Left err
+  Right docs -> case traverse (parseEither parseDocument) docs of
     Left err -> Left . toText $ "malformed lockfile document: " <> err
     Right [] -> Left "no YAML documents found"
     Right [one] -> Right (one :| [])
@@ -395,6 +401,31 @@ parsePnpmLockfile contents = case decodeAllEither' contents of
       -- pnpm writes one or two documents — an env lockfile and a project
       -- lockfile (https://pnpm.io/lockfile) — so more is not pnpm output.
       Left "pnpm-lock.yaml contains more than two YAML documents; pnpm writes at most two, an env lockfile and a project lockfile (see https://pnpm.io/lockfile)"
+
+-- | The documents of a pnpm-lock.yaml stream. pnpm writes a 13.0 lockfile's
+-- main document as JSON with trailing commas, and reads any main document
+-- that starts with @{@ as JSON (@is_json_document@). libyaml can't read it
+-- for pnpm: every key in a JSON document is an implicit key, and libyaml
+-- drops an implicit key that is longer than 1024 characters. A long @file:@
+-- path or tarball URL makes a package key that long.
+decodeDocuments :: ByteString -> Either Text [Value]
+decodeDocuments contents = case parseMaybe jsonMainDocument (decodeUtf8 contents) of
+  Just (env, main) -> (<>) <$> decodeYaml (encodeUtf8 env) <*> (pure <$> decodeJson main)
+  Nothing -> decodeYaml contents
+  where
+    decodeYaml = first (toText . prettyPrintParseException) . decodeAllEither'
+    decodeJson = first toText . (eitherDecodeStrict . encodeUtf8 <=< stripJsonc)
+
+-- | A stream whose main document is JSON, split into the YAML env document
+-- before it (empty when there is none) and the main document. pnpm finds
+-- the main document after the first document separator that follows a
+-- leading @---@ (@extract_main_document@).
+jsonMainDocument :: Parsec Void Text (Text, Text)
+jsonMainDocument = (,) <$> option "" envDocument <*> (lookAhead (space *> char '{') *> takeRest)
+  where
+    envDocument = try $ fst <$> match (separator *> skipManyTill line (lookAhead separator)) <* separator
+    separator = try (string "---" *> eol)
+    line = takeWhileP Nothing (/= '\n') *> newline
 
 -- | A document in pnpm's next format ('Strategy.Node.Pnpm.V13') is read into
 -- the v9 shape, as pnpm itself reads it; any other by its 'FromJSON' instance.

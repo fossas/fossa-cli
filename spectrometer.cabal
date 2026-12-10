@@ -747,7 +747,6 @@ test-suite unit-tests
     Pixi.PixiLockSpec
     Pnpm.PnpmLockSpec
     Pnpm.TypesSpec
-    Pnpm.V13LongKeySpec
     Python.PipenvSpec
     Python.PipSpec
     Python.Poetry.CommonSpec

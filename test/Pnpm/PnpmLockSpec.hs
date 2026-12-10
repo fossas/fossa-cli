@@ -175,10 +175,25 @@ spec = do
     let atInPath = currentDir </> $(mkRelFile "test/Pnpm/testdata/pnpm-13-at-in-path/file-dep/pnpm-lock.yaml")
         atInPathInjected = currentDir </> $(mkRelFile "test/Pnpm/testdata/pnpm-13-at-in-path/injected/pnpm-lock.yaml")
         atInPathV9 = currentDir </> $(mkRelFile "test/Pnpm/testdata/pnpm-9-at-in-path/pnpm-lock.yaml")
-        expectProd expected graph = it "reports the packages pnpm lists as production" $ prodPackages graph `shouldBe` Set.fromList (map (fmap (Just . CEq)) expected)
     describe "v13 file: dependency" . checkGraph atInPath $ expectProd [("is-number", "6.0.0")]
     describe "v13 injected workspace package" . checkGraph atInPathInjected $ expectProd [("is-number", "6.0.0"), ("is-number", "7.0.0"), ("is-odd", "3.0.1")]
     describe "v9 file: dependency" . checkGraph atInPathV9 $ expectProd [("is-number", "6.0.0")]
+
+  -- Written by pnpm 12.19.0 in both formats. Expected packages copied from
+  -- `pnpm list -r --depth Infinity --prod`.
+  describe "works with a package key longer than 1024 characters" $ do
+    let expected = [("is-number", "6.0.0"), ("is-number", "7.0.0"), ("is-odd", "3.0.1")]
+    -- package.json depends on is-number 7.0.0 and on
+    -- `file:./vendor/<six 200-character directories>/lp`, whose package.json
+    -- depends on is-odd 3.0.1. Both formats key lp by its path.
+    describe "v13 file: path" . checkGraph (currentDir </> $(mkRelFile "test/Pnpm/testdata/pnpm-13-long-key/pnpm-lock.yaml")) $ expectProd expected
+    describe "v9 file: path" . checkGraph (currentDir </> $(mkRelFile "test/Pnpm/testdata/pnpm-9-long-key/pnpm-lock.yaml")) $ expectProd expected
+    -- package.json depends on 58 aliases of is-number 7.0.0 and on a file:
+    -- package that takes each alias as a peer and depends on is-odd 3.0.1.
+    -- v9 keys that package by its path and a 986-character peer suffix. v13
+    -- keys it without the suffix and lists the peers inside the package.
+    describe "v13 peers" . checkGraph (currentDir </> $(mkRelFile "test/Pnpm/testdata/pnpm-13-long-peer-suffix/pnpm-lock.yaml")) $ expectProd expected
+    describe "v9 peer suffix" . checkGraph (currentDir </> $(mkRelFile "test/Pnpm/testdata/pnpm-9-long-peer-suffix/pnpm-lock.yaml")) $ expectProd expected
 
   parsePnpmLockfileSpec
   packageKeySpec
@@ -437,6 +452,10 @@ parsePnpmLockfileSpec = describe "parsePnpmLockfile" $ do
 -- | The registry packages a graph reports as production.
 prodPackages :: Graphing Dependency -> Set.Set (Text, Maybe VerConstraint)
 prodPackages = Set.fromList . map (\dep -> (dependencyName dep, dependencyVersion dep)) . filter (\dep -> dependencyType dep == NodeJSType && EnvProduction `Set.member` dependencyEnvironments dep) . Graphing.vertexList
+
+-- | A spec that the graph's production registry packages are the given names and versions.
+expectProd :: [(Text, Text)] -> Graphing Dependency -> Spec
+expectProd expected graph = it "reports the packages pnpm lists as production" $ prodPackages graph `shouldBe` Set.fromList (map (fmap (Just . CEq)) expected)
 
 pnpmLockV13Spec :: Graphing Dependency -> Spec
 pnpmLockV13Spec graph = do

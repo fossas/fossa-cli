@@ -1,0 +1,335 @@
+lockfileVersion: '9.0'
+
+settings:
+  autoInstallPeers: true
+  excludeLinksFromLockfile: false
+
+importers:
+
+  .:
+    dependencies:
+      a-package-with-many-peer-dependencies:
+        specifier: file:./many-peers
+        version: file:many-peers(is-number@7.0.0)(is-number@7.0.0)(is-number@7.0.0)(is-number@7.0.0)(is-number@7.0.0)(is-number@7.0.0)(is-number@7.0.0)(is-number@7.0.0)(is-number@7.0.0)(is-number@7.0.0)(is-number@7.0.0)(is-number@7.0.0)(is-number@7.0.0)(is-number@7.0.0)(is-number@7.0.0)(is-number@7.0.0)(is-number@7.0.0)(is-number@7.0.0)(is-number@7.0.0)(is-number@7.0.0)(is-number@7.0.0)(is-number@7.0.0)(is-number@7.0.0)(is-number@7.0.0)(is-number@7.0.0)(is-number@7.0.0)(is-number@7.0.0)(is-number@7.0.0)(is-number@7.0.0)(is-number@7.0.0)(is-number@7.0.0)(is-number@7.0.0)(is-number@7.0.0)(is-number@7.0.0)(is-number@7.0.0)(is-number@7.0.0)(is-number@7.0.0)(is-number@7.0.0)(is-number@7.0.0)(is-number@7.0.0)(is-number@7.0.0)(is-number@7.0.0)(is-number@7.0.0)(is-number@7.0.0)(is-number@7.0.0)(is-number@7.0.0)(is-number@7.0.0)(is-number@7.0.0)(is-number@7.0.0)(is-number@7.0.0)(is-number@7.0.0)(is-number@7.0.0)(is-number@7.0.0)(is-number@7.0.0)(is-number@7.0.0)(is-number@7.0.0)(is-number@7.0.0)(is-number@7.0.0)
+      peer-00:
+        specifier: npm:is-number@7.0.0
+        version: is-number@7.0.0
+      peer-01:
+        specifier: npm:is-number@7.0.0
+        version: is-number@7.0.0
+      peer-02:
+        specifier: npm:is-number@7.0.0
+        version: is-number@7.0.0
+      peer-03:
+        specifier: npm:is-number@7.0.0
+        version: is-number@7.0.0
+      peer-04:
+        specifier: npm:is-number@7.0.0
+        version: is-number@7.0.0
+      peer-05:
+        specifier: npm:is-number@7.0.0
+        version: is-number@7.0.0
+      peer-06:
+        specifier: npm:is-number@7.0.0
+        version: is-number@7.0.0
+      peer-07:
+        specifier: npm:is-number@7.0.0
+        version: is-number@7.0.0
+      peer-08:
+        specifier: npm:is-number@7.0.0
+        version: is-number@7.0.0
+      peer-09:
+        specifier: npm:is-number@7.0.0
+        version: is-number@7.0.0
+      peer-10:
+        specifier: npm:is-number@7.0.0
+        version: is-number@7.0.0
+      peer-11:
+        specifier: npm:is-number@7.0.0
+        version: is-number@7.0.0
+      peer-12:
+        specifier: npm:is-number@7.0.0
+        version: is-number@7.0.0
+      peer-13:
+        specifier: npm:is-number@7.0.0
+        version: is-number@7.0.0
+      peer-14:
+        specifier: npm:is-number@7.0.0
+        version: is-number@7.0.0
+      peer-15:
+        specifier: npm:is-number@7.0.0
+        version: is-number@7.0.0
+      peer-16:
+        specifier: npm:is-number@7.0.0
+        version: is-number@7.0.0
+      peer-17:
+        specifier: npm:is-number@7.0.0
+        version: is-number@7.0.0
+      peer-18:
+        specifier: npm:is-number@7.0.0
+        version: is-number@7.0.0
+      peer-19:
+        specifier: npm:is-number@7.0.0
+        version: is-number@7.0.0
+      peer-20:
+        specifier: npm:is-number@7.0.0
+        version: is-number@7.0.0
+      peer-21:
+        specifier: npm:is-number@7.0.0
+        version: is-number@7.0.0
+      peer-22:
+        specifier: npm:is-number@7.0.0
+        version: is-number@7.0.0
+      peer-23:
+        specifier: npm:is-number@7.0.0
+        version: is-number@7.0.0
+      peer-24:
+        specifier: npm:is-number@7.0.0
+        version: is-number@7.0.0
+      peer-25:
+        specifier: npm:is-number@7.0.0
+        version: is-number@7.0.0
+      peer-26:
+        specifier: npm:is-number@7.0.0
+        version: is-number@7.0.0
+      peer-27:
+        specifier: npm:is-number@7.0.0
+        version: is-number@7.0.0
+      peer-28:
+        specifier: npm:is-number@7.0.0
+        version: is-number@7.0.0
+      peer-29:
+        specifier: npm:is-number@7.0.0
+        version: is-number@7.0.0
+      peer-30:
+        specifier: npm:is-number@7.0.0
+        version: is-number@7.0.0
+      peer-31:
+        specifier: npm:is-number@7.0.0
+        version: is-number@7.0.0
+      peer-32:
+        specifier: npm:is-number@7.0.0
+        version: is-number@7.0.0
+      peer-33:
+        specifier: npm:is-number@7.0.0
+        version: is-number@7.0.0
+      peer-34:
+        specifier: npm:is-number@7.0.0
+        version: is-number@7.0.0
+      peer-35:
+        specifier: npm:is-number@7.0.0
+        version: is-number@7.0.0
+      peer-36:
+        specifier: npm:is-number@7.0.0
+        version: is-number@7.0.0
+      peer-37:
+        specifier: npm:is-number@7.0.0
+        version: is-number@7.0.0
+      peer-38:
+        specifier: npm:is-number@7.0.0
+        version: is-number@7.0.0
+      peer-39:
+        specifier: npm:is-number@7.0.0
+        version: is-number@7.0.0
+      peer-40:
+        specifier: npm:is-number@7.0.0
+        version: is-number@7.0.0
+      peer-41:
+        specifier: npm:is-number@7.0.0
+        version: is-number@7.0.0
+      peer-42:
+        specifier: npm:is-number@7.0.0
+        version: is-number@7.0.0
+      peer-43:
+        specifier: npm:is-number@7.0.0
+        version: is-number@7.0.0
+      peer-44:
+        specifier: npm:is-number@7.0.0
+        version: is-number@7.0.0
+      peer-45:
+        specifier: npm:is-number@7.0.0
+        version: is-number@7.0.0
+      peer-46:
+        specifier: npm:is-number@7.0.0
+        version: is-number@7.0.0
+      peer-47:
+        specifier: npm:is-number@7.0.0
+        version: is-number@7.0.0
+      peer-48:
+        specifier: npm:is-number@7.0.0
+        version: is-number@7.0.0
+      peer-49:
+        specifier: npm:is-number@7.0.0
+        version: is-number@7.0.0
+      peer-50:
+        specifier: npm:is-number@7.0.0
+        version: is-number@7.0.0
+      peer-51:
+        specifier: npm:is-number@7.0.0
+        version: is-number@7.0.0
+      peer-52:
+        specifier: npm:is-number@7.0.0
+        version: is-number@7.0.0
+      peer-53:
+        specifier: npm:is-number@7.0.0
+        version: is-number@7.0.0
+      peer-54:
+        specifier: npm:is-number@7.0.0
+        version: is-number@7.0.0
+      peer-55:
+        specifier: npm:is-number@7.0.0
+        version: is-number@7.0.0
+      peer-56:
+        specifier: npm:is-number@7.0.0
+        version: is-number@7.0.0
+      peer-57:
+        specifier: npm:is-number@7.0.0
+        version: is-number@7.0.0
+
+packages:
+
+  a-package-with-many-peer-dependencies@file:many-peers:
+    resolution: {directory: many-peers, type: directory}
+    peerDependencies:
+      peer-00: '*'
+      peer-01: '*'
+      peer-02: '*'
+      peer-03: '*'
+      peer-04: '*'
+      peer-05: '*'
+      peer-06: '*'
+      peer-07: '*'
+      peer-08: '*'
+      peer-09: '*'
+      peer-10: '*'
+      peer-11: '*'
+      peer-12: '*'
+      peer-13: '*'
+      peer-14: '*'
+      peer-15: '*'
+      peer-16: '*'
+      peer-17: '*'
+      peer-18: '*'
+      peer-19: '*'
+      peer-20: '*'
+      peer-21: '*'
+      peer-22: '*'
+      peer-23: '*'
+      peer-24: '*'
+      peer-25: '*'
+      peer-26: '*'
+      peer-27: '*'
+      peer-28: '*'
+      peer-29: '*'
+      peer-30: '*'
+      peer-31: '*'
+      peer-32: '*'
+      peer-33: '*'
+      peer-34: '*'
+      peer-35: '*'
+      peer-36: '*'
+      peer-37: '*'
+      peer-38: '*'
+      peer-39: '*'
+      peer-40: '*'
+      peer-41: '*'
+      peer-42: '*'
+      peer-43: '*'
+      peer-44: '*'
+      peer-45: '*'
+      peer-46: '*'
+      peer-47: '*'
+      peer-48: '*'
+      peer-49: '*'
+      peer-50: '*'
+      peer-51: '*'
+      peer-52: '*'
+      peer-53: '*'
+      peer-54: '*'
+      peer-55: '*'
+      peer-56: '*'
+      peer-57: '*'
+
+  is-number@6.0.0:
+    resolution: {integrity: sha512-Wu1VHeILBK8KAWJUAiSZQX94GmOE45Rg6/538fKwiloUu21KncEkYGPqob2oSZ5mUT73vLGrHQjKw3KMPwfDzg==}
+    engines: {node: '>=0.10.0'}
+
+  is-number@7.0.0:
+    resolution: {integrity: sha512-41Cifkg6e8TylSpdtTpeLVMqvSBEVzTttHvERD741+pnZ8ANv0004MRL43QKPDlK9cGvNp6NZWZUBlbGXYxxng==}
+    engines: {node: '>=0.12.0'}
+
+  is-odd@3.0.1:
+    resolution: {integrity: sha512-CQpnWPrDwmP1+SMHXZhtLtJv90yiyVfluGsX5iNCVkrhQtU3TQHsUWPG9wkdk9Lgd5yNpAg9jQEo90CBaXgWMA==}
+    engines: {node: '>=4'}
+
+snapshots:
+
+  ? a-package-with-many-peer-dependencies@file:many-peers(is-number@7.0.0)(is-number@7.0.0)(is-number@7.0.0)(is-number@7.0.0)(is-number@7.0.0)(is-number@7.0.0)(is-number@7.0.0)(is-number@7.0.0)(is-number@7.0.0)(is-number@7.0.0)(is-number@7.0.0)(is-number@7.0.0)(is-number@7.0.0)(is-number@7.0.0)(is-number@7.0.0)(is-number@7.0.0)(is-number@7.0.0)(is-number@7.0.0)(is-number@7.0.0)(is-number@7.0.0)(is-number@7.0.0)(is-number@7.0.0)(is-number@7.0.0)(is-number@7.0.0)(is-number@7.0.0)(is-number@7.0.0)(is-number@7.0.0)(is-number@7.0.0)(is-number@7.0.0)(is-number@7.0.0)(is-number@7.0.0)(is-number@7.0.0)(is-number@7.0.0)(is-number@7.0.0)(is-number@7.0.0)(is-number@7.0.0)(is-number@7.0.0)(is-number@7.0.0)(is-number@7.0.0)(is-number@7.0.0)(is-number@7.0.0)(is-number@7.0.0)(is-number@7.0.0)(is-number@7.0.0)(is-number@7.0.0)(is-number@7.0.0)(is-number@7.0.0)(is-number@7.0.0)(is-number@7.0.0)(is-number@7.0.0)(is-number@7.0.0)(is-number@7.0.0)(is-number@7.0.0)(is-number@7.0.0)(is-number@7.0.0)(is-number@7.0.0)(is-number@7.0.0)(is-number@7.0.0)
+  : dependencies:
+      is-odd: 3.0.1
+      peer-00: is-number@7.0.0
+      peer-01: is-number@7.0.0
+      peer-02: is-number@7.0.0
+      peer-03: is-number@7.0.0
+      peer-04: is-number@7.0.0
+      peer-05: is-number@7.0.0
+      peer-06: is-number@7.0.0
+      peer-07: is-number@7.0.0
+      peer-08: is-number@7.0.0
+      peer-09: is-number@7.0.0
+      peer-10: is-number@7.0.0
+      peer-11: is-number@7.0.0
+      peer-12: is-number@7.0.0
+      peer-13: is-number@7.0.0
+      peer-14: is-number@7.0.0
+      peer-15: is-number@7.0.0
+      peer-16: is-number@7.0.0
+      peer-17: is-number@7.0.0
+      peer-18: is-number@7.0.0
+      peer-19: is-number@7.0.0
+      peer-20: is-number@7.0.0
+      peer-21: is-number@7.0.0
+      peer-22: is-number@7.0.0
+      peer-23: is-number@7.0.0
+      peer-24: is-number@7.0.0
+      peer-25: is-number@7.0.0
+      peer-26: is-number@7.0.0
+      peer-27: is-number@7.0.0
+      peer-28: is-number@7.0.0
+      peer-29: is-number@7.0.0
+      peer-30: is-number@7.0.0
+      peer-31: is-number@7.0.0
+      peer-32: is-number@7.0.0
+      peer-33: is-number@7.0.0
+      peer-34: is-number@7.0.0
+      peer-35: is-number@7.0.0
+      peer-36: is-number@7.0.0
+      peer-37: is-number@7.0.0
+      peer-38: is-number@7.0.0
+      peer-39: is-number@7.0.0
+      peer-40: is-number@7.0.0
+      peer-41: is-number@7.0.0
+      peer-42: is-number@7.0.0
+      peer-43: is-number@7.0.0
+      peer-44: is-number@7.0.0
+      peer-45: is-number@7.0.0
+      peer-46: is-number@7.0.0
+      peer-47: is-number@7.0.0
+      peer-48: is-number@7.0.0
+      peer-49: is-number@7.0.0
+      peer-50: is-number@7.0.0
+      peer-51: is-number@7.0.0
+      peer-52: is-number@7.0.0
+      peer-53: is-number@7.0.0
+      peer-54: is-number@7.0.0
+      peer-55: is-number@7.0.0
+      peer-56: is-number@7.0.0
+      peer-57: is-number@7.0.0
+
+  is-number@6.0.0: {}
+
+  is-number@7.0.0: {}
+
+  is-odd@3.0.1:
+    dependencies:
+      is-number: 6.0.0
