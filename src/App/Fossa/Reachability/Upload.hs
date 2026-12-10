@@ -1,6 +1,5 @@
 module App.Fossa.Reachability.Upload (
   analyzeForReachability,
-  upload,
   dependenciesOf,
   callGraphOf,
   onlyFoundUnits,
@@ -18,19 +17,14 @@ import App.Fossa.Reachability.Jar (callGraphFromJars)
 import App.Fossa.Reachability.Maven (mavenJarCallGraph)
 import App.Fossa.Reachability.Types (
   CallGraphAnalysis (..),
-  ContentRef (..),
-  ParsedJar (..),
   ReachabilityConfig (..),
   SourceUnitReachability (..),
-  reachabilityEndpointJson,
   reachabilityRawJson,
  )
-import App.Types (ProjectMetadata, ProjectRevision)
 import Control.Algebra (Has)
 import Control.Carrier.Diagnostics qualified as Diag
 import Control.Effect.Debug (Debug, debugMetadata)
 import Control.Effect.Diagnostics (Diagnostics, context)
-import Control.Effect.FossaApiClient (FossaApiClient, uploadBuildForReachability, uploadContentForReachability)
 import Control.Effect.Lift (Lift)
 import Control.Effect.Reader (Reader, ask)
 import Data.List (nub)
@@ -66,40 +60,6 @@ analyzeForReachability analyzerResult = context "reachability" $ do
   units <- traverse callGraphOf analyzerResult
   debugMetadata reachabilityRawJson (onlyFoundUnits units)
   pure units
-
-upload ::
-  ( Has FossaApiClient sig m
-  , Has Debug sig m
-  ) =>
-  ProjectRevision ->
-  ProjectMetadata ->
-  [SourceUnitReachability] ->
-  m ()
-upload revision metadata units = do
-  units' <- traverse uploadReachability units
-  debugMetadata reachabilityEndpointJson units'
-  uploadBuildForReachability revision metadata units'
-
-uploadReachability ::
-  (Has FossaApiClient sig m) =>
-  SourceUnitReachability ->
-  m SourceUnitReachability
-uploadReachability unit = case callGraphAnalysis unit of
-  NoCallGraphAnalysis -> pure unit
-  JarAnalysis [] -> pure unit
-  JarAnalysis someJars -> do
-    updatedJars <- traverse uploadJarAnalysis someJars
-    pure $ unit{callGraphAnalysis = JarAnalysis updatedJars}
-
-uploadJarAnalysis ::
-  (Has FossaApiClient sig m) =>
-  ParsedJar ->
-  m ParsedJar
-uploadJarAnalysis jar = case parsedJarContent jar of
-  ContentStoreKey _ -> pure jar
-  ContentRaw bs -> do
-    key <- uploadContentForReachability bs
-    pure $ jar{parsedJarContent = ContentStoreKey key}
 
 callGraphOf ::
   ( Has Logger sig m

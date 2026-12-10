@@ -9,43 +9,22 @@ import App.Fossa.Analyze.Types (
   DiscoveredProjectScan (..),
   SourceUnitReachabilityAttempt (..),
  )
-import App.Fossa.Reachability.Types (
-  CallGraphAnalysis (JarAnalysis),
-  ContentRef (ContentRaw, ContentStoreKey),
-  ParsedJar (..),
-  ReachabilityConfig,
-  SourceUnitReachability (
-    callGraphAnalysis,
-    srcUnitManifest,
-    srcUnitName,
-    srcUnitType
-  ),
- )
+import App.Fossa.Reachability.Types (ReachabilityConfig)
 import App.Fossa.Reachability.Upload (
   analyzeForReachability,
   callGraphOf,
   dependenciesOf,
   onlyFoundUnits,
-  upload,
  )
-import Control.Algebra (Has)
 import Control.Carrier.Reader (ReaderC, runReader)
-import Control.Effect.FossaApiClient (
-  FossaApiClientF (..),
- )
-import Data.ByteString.Lazy (ByteString)
 import Data.Set qualified as Set
-import Data.String.Conversion (ToText (toText))
-import Data.Text (Text)
 import Diag.Result (Result (Success))
 import Path (
   Abs,
   Dir,
-  File,
   Path,
   Rel,
   mkRelDir,
-  mkRelFile,
   (</>),
  )
 import Path.IO qualified as PIO
@@ -55,9 +34,7 @@ import Srclib.Types (
  )
 import Test.Effect (it', shouldBe')
 import Test.Fixtures qualified as Fixture
-import Test.Fixtures qualified as Fixtures
 import Test.Hspec (Spec, describe, it, shouldBe)
-import Test.MockApi (MockApi, alwaysReturns, returnsOnce)
 import Types (DiscoveredProjectType (..), GraphBreadth (..))
 
 spec :: Spec
@@ -65,7 +42,6 @@ spec = do
   dependenciesOfSpec
   callGraphOfSpec
   analyzeForReachabilitySpec
-  uploadSpec
 
 dependenciesOfSpec :: Spec
 dependenciesOfSpec = describe "dependenciesOf" $
@@ -123,31 +99,11 @@ analyzeForReachabilitySpec =
             ]
       (onlyFoundUnits analyzed) `shouldBe'` []
 
-uploadSpec :: Spec
-uploadSpec = describe "dependenciesOf" $ do
-  it' "should upload reachability units and content" $ do
-    dir <- (</> sampleMavenProjectDir) <$> PIO.getCurrentDir
-    file <- (</> sampleJar) <$> PIO.getCurrentDir
-
-    let someContentKey = "someKey"
-    let unit = mkReachabilityUnit dir [mkParsedJarRaw file Fixtures.sampleJarParsedContent']
-
-    expectGetApiOpts
-    expectReachabilityContentUpload Fixtures.sampleJarParsedContent' someContentKey
-
-    let expectedUnit = mkReachabilityUnit dir [mkParsedJarS3 file someContentKey]
-    expectReachabilityBuildUpload [expectedUnit]
-
-    upload Fixtures.projectRevision Fixtures.projectMetadata [unit]
-
 sourceUnit :: SourceUnit
 sourceUnit = (head Fixture.sourceUnits){sourceUnitBuild = Just Fixture.sourceUnitBuildMaven}
 
 sampleMavenProjectDir :: Path Rel Dir
 sampleMavenProjectDir = $(mkRelDir "test/Reachability/testdata/maven-default/")
-
-sampleJar :: Path Rel File
-sampleJar = $(mkRelFile "test/Reachability/testdata/maven-default/target/project-1.0.0.jar")
 
 skippedProject :: Path Abs Dir -> (DiscoveredProjectScan, DiscoveredProjectIdentifier)
 skippedProject dir =
@@ -186,40 +142,3 @@ mkDiscoveredProjectScan projectType dir breadth =
   where
     dpi :: DiscoveredProjectIdentifier
     dpi = DiscoveredProjectIdentifier dir projectType
-
-mkParsedJarRaw :: Path Abs File -> ByteString -> ParsedJar
-mkParsedJarRaw file bs =
-  ParsedJar
-    { parsedJarPath = file
-    , parsedJarContent = ContentRaw bs
-    }
-
-mkParsedJarS3 :: Path Abs File -> Text -> ParsedJar
-mkParsedJarS3 file key =
-  ParsedJar
-    { parsedJarPath = file
-    , parsedJarContent = ContentStoreKey key
-    }
-
-mkReachabilityUnit :: Path Abs Dir -> [ParsedJar] -> SourceUnitReachability
-mkReachabilityUnit dir jars =
-  Fixture.sourceUnitReachabilityNoAnalysis
-    { srcUnitType = "maven"
-    , srcUnitManifest = toText dir
-    , srcUnitName = toText dir
-    , callGraphAnalysis = JarAnalysis jars
-    }
-
-expectGetApiOpts :: (Has MockApi sig m) => m ()
-expectGetApiOpts = GetApiOpts `alwaysReturns` Fixtures.apiOpts
-
-expectReachabilityContentUpload :: (Has MockApi sig m) => ByteString -> Text -> m ()
-expectReachabilityContentUpload bs key = UploadContentForReachability bs `returnsOnce` key
-
-expectReachabilityBuildUpload :: (Has MockApi sig m) => [SourceUnitReachability] -> m ()
-expectReachabilityBuildUpload units =
-  UploadBuildForReachability
-    Fixtures.projectRevision
-    Fixtures.projectMetadata
-    units
-    `returnsOnce` ()

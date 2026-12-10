@@ -11,8 +11,6 @@ module App.Fossa.Analyze.Upload (
 import App.Fossa.API.BuildLink (getFossaBuildUrl)
 import App.Fossa.Config.Analyze (JsonOutput (JsonOutput))
 import App.Fossa.Ficus.Types (FicusAnalysisResults (..))
-import App.Fossa.Reachability.Types (SourceUnitReachability)
-import App.Fossa.Reachability.Upload (upload)
 import App.Types (
   BaseDir (BaseDir),
   FileUpload,
@@ -21,7 +19,6 @@ import App.Types (
   ProjectRevision (..),
  )
 import Control.Carrier.StickyLogger (StickyLogger, logSticky, runStickyLogger)
-import Control.Effect.Debug (Debug)
 import Control.Effect.Diagnostics (
   Diagnostics,
   context,
@@ -64,7 +61,7 @@ import Effect.Logger (
   logStdout,
   viaShow,
  )
-import Fossa.API.Types (AnalysisWorkflowId (AnalysisWorkflowId), Organization (orgSupportsReachability), Project (projectIsMonorepo), UploadResponse (..), orgFileUpload)
+import Fossa.API.Types (AnalysisWorkflowId (AnalysisWorkflowId), Project (projectIsMonorepo), UploadResponse (..), orgFileUpload)
 import Path (Abs, Dir, Path)
 import Srclib.Types (
   FullSourceUnit,
@@ -101,25 +98,19 @@ uploadSuccessfulAnalysis ::
   , Has (Lift IO) sig m
   , Has FossaApiClient sig m
   , Has Git sig m
-  , Has Debug sig m
   ) =>
   BaseDir ->
   ProjectMetadata ->
   Flag JsonOutput ->
   ProjectRevision ->
   ScanUnits ->
-  [SourceUnitReachability] ->
   Maybe FicusAnalysisResults ->
   Maybe Aeson.Value ->
   m Locator
-uploadSuccessfulAnalysis (BaseDir basedir) metadata jsonOutput revision scanUnits reachabilityUnits ficusResults workflowData =
+uploadSuccessfulAnalysis (BaseDir basedir) metadata jsonOutput revision scanUnits ficusResults workflowData =
   context "Uploading analysis" $ do
     dieOnMonorepoUpload revision
     org <- getOrganization
-
-    when (orgSupportsReachability org) $
-      void $
-        upload revision metadata reachabilityUnits
 
     logInfo ""
     logInfo ("Using project name: `" <> pretty (projectName revision) <> "`")

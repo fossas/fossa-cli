@@ -41,8 +41,6 @@ module Control.Effect.FossaApiClient (
   uploadFirstPartyScanResult,
   getAnalyzedPathRevisions,
   getTokenType,
-  uploadContentForReachability,
-  uploadBuildForReachability,
   getCustomBuildPermissions,
   getPolicies,
   getTeams,
@@ -62,7 +60,6 @@ module Control.Effect.FossaApiClient (
 
 import App.Fossa.Config.Report (ReportOutputFormat)
 import App.Fossa.Config.Test (DiffRevision)
-import App.Fossa.Reachability.Types (SourceUnitReachability)
 import App.Fossa.VSI.Fingerprint (Fingerprint, Raw)
 import App.Fossa.VSI.Fingerprint qualified as Fingerprint
 import App.Fossa.VSI.IAT.Types qualified as IAT
@@ -172,8 +169,6 @@ data FossaApiClientF a where
     FossaApiClientF ()
   UploadLicenseScanResult :: SignedURL -> LicenseSourceUnit -> FossaApiClientF ()
   UploadFirstPartyScanResult :: SignedURL -> NE.NonEmpty FullSourceUnit -> FossaApiClientF ()
-  UploadContentForReachability :: ByteString -> FossaApiClientF (Text)
-  UploadBuildForReachability :: ProjectRevision -> ProjectMetadata -> [SourceUnitReachability] -> FossaApiClientF ()
   UploadAnalysisWorkflow :: Locator -> Aeson.Value -> FossaApiClientF AnalysisWorkflowId
   DeleteReleaseGroup :: Int -> FossaApiClientF ()
   DeleteReleaseGroupRelease :: Int -> Int -> FossaApiClientF ()
@@ -315,12 +310,6 @@ getTokenType = sendSimple GetTokenType
 
 getCustomBuildPermissions :: Has FossaApiClient sig m => ProjectRevision -> ProjectMetadata -> m CustomBuildUploadPermissions
 getCustomBuildPermissions revision metadata = sendSimple $ GetCustomBuildPermissons revision metadata
-
-uploadContentForReachability :: Has FossaApiClient sig m => ByteString -> m Text
-uploadContentForReachability = sendSimple . UploadContentForReachability
-
-uploadBuildForReachability :: (Has FossaApiClient sig m) => ProjectRevision -> ProjectMetadata -> [SourceUnitReachability] -> m ()
-uploadBuildForReachability rev revMetadata units = sendSimple $ UploadBuildForReachability rev revMetadata units
 
 getPolicies :: Has FossaApiClient sig m => m [CoreTypes.Policy]
 getPolicies = sendSimple GetPolicies
