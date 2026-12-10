@@ -158,17 +158,30 @@ echo "Lernie download successful"
 
 rm $LERNIE_RELEASE_JSON
 
-# Download latest release of Ficus
+# Download Ficus: the latest release, or the release FICUS_RELEASE_TAG names.
+# The pin exists so a branch build can vendor a ficus prerelease, which
+# GitHub never reports as the latest. Unset, this is the latest release.
 
-echo "Downloading ficus binary from latest release"
+if [ -n "${FICUS_RELEASE_TAG:-}" ]; then
+  case "$FICUS_RELEASE_TAG" in
+    *[!A-Za-z0-9._+-]*|.*) echo "FICUS_RELEASE_TAG '$FICUS_RELEASE_TAG' is not a release tag" >&2; exit 1 ;;
+  esac
+  FICUS_RELEASE_ROUTE="tags/$FICUS_RELEASE_TAG"
+  echo "Downloading ficus binary from release $FICUS_RELEASE_TAG (pinned by FICUS_RELEASE_TAG)"
+else
+  FICUS_RELEASE_ROUTE="latest"
+  echo "Downloading ficus binary from latest release"
+fi
 FICUS_RELEASE_JSON=vendor-bins/ficus-release.json
-curl -sSL \
+curl -sSLf \
     -H "Authorization: token $GITHUB_TOKEN" \
     -H "Accept: application/vnd.github.v3.raw" \
-    https://api.github.com/repos/fossas/ficus/releases/latest > $FICUS_RELEASE_JSON
+    "https://api.github.com/repos/fossas/ficus/releases/$FICUS_RELEASE_ROUTE" > $FICUS_RELEASE_JSON
 cat "$FICUS_RELEASE_JSON"
 
-FICUS_TAG=$(jq -cr ".name" $FICUS_RELEASE_JSON)
+# The tag, not the release title: a release may be titled differently, and the
+# asset names carry the tag.
+FICUS_TAG=$(jq -cr ".tag_name" $FICUS_RELEASE_JSON)
 # Strip the leading 'v' off of the tag
 FICUS_VERSION="${FICUS_TAG/#v/}"
 FILTER=".name == \"ficus-$FICUS_ASSET_POSTFIX\""
