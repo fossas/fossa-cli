@@ -354,10 +354,17 @@ data Resolution
   | RegistryResolve RegistryResolution
   | TarballResolve TarballResolution
   | DirectoryResolve DirectoryResolution
+  | -- | A registry package version published with platform variants: pnpm
+    -- 12.18+ records it as @resolution: {type: variations, variants: [...]}@,
+    -- one archive per platform plus the version's own archive, the variant
+    -- whose @targets@ is @[{any: true}]@. It is the package its key names,
+    -- whichever archive a host installs.
+    PlatformVariantsResolve
   | -- | A platform binary rather than an npm package: pnpm 10.14+ records a
     -- runtime declared in @devEngines.runtime@ (e.g. @node\@runtime:24.19.0@)
-    -- with @resolution: {type: variations, variants: [...]}@, one download per
-    -- platform and no top-level @integrity@ or @tarball@.
+    -- with @resolution: {type: variations, variants: [...]}@ whose variants are
+    -- @type: binary@ downloads, one per platform, or with a single
+    -- @type: binary@ resolution.
     BinaryResolve
   deriving (Show, Eq, Ord)
 
@@ -375,14 +382,45 @@ newtype DirectoryResolution = DirectoryResolution {directory :: Text} deriving (
 
 instance FromJSON Resolution where
   parseJSON = Yaml.withObject "Resolution" $ \obj ->
-    binaryRes obj <|> gitRes obj <|> tarballRes obj <|> directoryRes obj <|> registryRes obj
+    typedRes obj <|> gitRes obj <|> tarballRes obj <|> directoryRes obj <|> registryRes obj
     where
-      binaryRes :: Object -> Parser Resolution
-      binaryRes obj = do
+      -- A binary carries an @integrity@, so it is told apart by its @type@
+      -- before the registry shape is tried.
+      typedRes :: Object -> Parser Resolution
+      typedRes obj = do
         resolutionType <- obj .: "type"
-        if resolutionType `elem` ["variations", "binary" :: Text]
-          then pure BinaryResolve
-          else fail ("not a binary resolution: " <> toString resolutionType)
+        case resolutionType :: Text of
+          "binary" -> pure BinaryResolve
+          "variations" -> variationsRes obj
+          _ -> fail ("not a binary or variations resolution: " <> toString resolutionType)
+
+      -- A runtime and a registry package with platform variants share
+      -- @type: variations@. pnpm tells them apart with
+      -- @VariationsResolution::is_runtime@
+      -- (pnpm/crates/lockfile/src/resolution/variants.rs at v12.18.0): the
+      -- archives are a runtime's when any variant's resolution is
+      -- @type: binary@. Every other variations resolution is a registry
+      -- package's, whatever its variants are (integrity only, a tarball URL,
+      -- a git checkout) and even when it lists none. pnpm requires
+      -- @variants@, and each variant's @resolution@ is an object.
+      --
+      -- At v12.18.0 a variations resolution has no @fallback@ field: the
+      -- version's own archive is the variant that targets @any@. pnpm refuses
+      -- a lockfile that still has one; it is ignored here, since it cannot
+      -- change the package the entry's key names.
+      variationsRes :: Object -> Parser Resolution
+      variationsRes obj = do
+        variants :: [Yaml.Value] <- obj .: "variants"
+        variantTypes <- traverse variantType variants
+        pure $
+          if Just "binary" `elem` variantTypes
+            then BinaryResolve
+            else PlatformVariantsResolve
+
+      variantType :: Yaml.Value -> Parser (Maybe Text)
+      variantType = withObject "PlatformAssetResolution" $ \variant -> do
+        variantResolution <- variant .: "resolution"
+        withObject "variant resolution" (.:? "type") variantResolution
 
       directoryRes :: Object -> Parser Resolution
       directoryRes obj = DirectoryResolve . DirectoryResolution <$> obj .: "directory"

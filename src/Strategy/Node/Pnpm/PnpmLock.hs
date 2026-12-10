@@ -85,6 +85,10 @@ toDependency ::
   Dependency
 toDependency toEnv name maybeVersion (PackageData isDev _ (RegistryResolve _) _ _) =
   toDep toEnv NodeJSType name (withoutPeerDepSuffix . withoutSymConstraint <$> maybeVersion) isDev
+-- A package with platform variants is the registry package its key names,
+-- whichever variant's archive a host installs.
+toDependency toEnv name maybeVersion (PackageData isDev _ PlatformVariantsResolve _ _) =
+  toDep toEnv NodeJSType name (withoutPeerDepSuffix . withoutSymConstraint <$> maybeVersion) isDev
 toDependency toEnv _ _ (PackageData isDev _ (GitResolve (GitResolution url rev)) _ _) =
   toDep toEnv GitType url (Just rev) isDev
 toDependency toEnv _ _ (PackageData isDev _ (TarballResolve (TarballResolution url)) _ _) =
@@ -202,6 +206,7 @@ buildGraphCore selection BuildGraphConfig{bgcGetPkgNameVersion, bgcMkPkgKey, bgc
       -- A runtime pinned through @devEngines.runtime@ (@node\@runtime:24.19.0@)
       -- is a platform binary, not a dependency of the project: drop it here so
       -- that neither the importer that lists it nor the packages loop reports it.
+      -- A registry package with platform variants is kept; see 'Resolution'.
       pkgs =
         Map.filter (not . isBinary . resolution) $
           Map.union (Map.fromList $ mapMaybe snapshotPackage snapshotEdges) (lockfilePackages base)

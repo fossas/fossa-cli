@@ -6,6 +6,7 @@ module Pnpm.PnpmLockSpec (
 
 import Data.ByteString qualified as BS
 import Data.ByteString.Char8 qualified as BS8
+import Data.Either (isLeft)
 import Data.Set qualified as Set
 import Data.String.Conversion (toString)
 import Data.Text (Text)
@@ -31,7 +32,7 @@ import Strategy.Node.Pnpm.PnpmLock (buildGraph, parsePnpmLockfile, resolveImport
 import Strategy.Node.Pnpm.Types (RegistryResolution (..), Resolution (..))
 import Strategy.Node.Pnpm.V4_8 (getPkgNameVersionV5, getPkgNameVersionV6)
 import Strategy.Node.Pnpm.V9 (getPkgNameVersionV9)
-import Test.Hspec (Expectation, Spec, describe, expectationFailure, it, runIO, shouldBe, shouldContain, shouldNotContain)
+import Test.Hspec (Expectation, Spec, describe, expectationFailure, it, runIO, shouldBe, shouldContain, shouldNotContain, shouldSatisfy)
 
 mkProdDep :: Text -> Dependency
 mkProdDep nameAtVersion = mkDep nameAtVersion (Just EnvProduction)
@@ -160,6 +161,18 @@ spec = do
     describe "variations resolution" $ checkGraph pnpmLockV11Runtime (pnpmLockV11RuntimeSpec "node")
     describe "binary resolution" $ checkGraph pnpmLockV11RuntimeBinary (pnpmLockV11RuntimeSpec "bun")
     resolutionSpec
+
+  -- Both lockfiles were written by pnpm 12.18.0 for a project that depends on
+  -- @fixture/variant-cli@4.0.0, published with platform variants to a pnpr
+  -- registry, and on is-positive@3.1.0. The second also pins a Node.js runtime
+  -- through devEngines.runtime, which uses the same `type: variations`
+  -- resolution with `type: binary` variants.
+  let pnpmLockV12PlatformVariants = currentDir </> $(mkRelFile "test/Pnpm/testdata/pnpm-12-platform-variants/pnpm-lock.yaml")
+  let pnpmLockV12PlatformVariantsRuntime = currentDir </> $(mkRelFile "test/Pnpm/testdata/pnpm-12-platform-variants-runtime/pnpm-lock.yaml")
+  describe "works with a registry package published with platform variants" $ do
+    checkGraph pnpmLockV12PlatformVariants pnpmLockV12PlatformVariantsSpec
+    describe "next to a devEngines.runtime entry" $
+      checkGraph pnpmLockV12PlatformVariantsRuntime pnpmLockV12PlatformVariantsSpec
 
   parsePnpmLockfileSpec
   packageKeySpec
@@ -910,6 +923,20 @@ pnpmLockV11RuntimeSpec runtime graph =
     it "should not report the pinned runtime as a dependency" $
       map dependencyName (Graphing.vertexList graph) `shouldNotContain` [runtime]
 
+pnpmLockV12PlatformVariantsSpec :: Graphing Dependency -> Spec
+pnpmLockV12PlatformVariantsSpec graph =
+  describe "buildGraph with a package that has platform variants" $ do
+    let variantCli = Dependency NodeJSType "@fixture/variant-cli" (Just $ CEq "4.0.0") mempty (Set.singleton EnvProduction) mempty
+    it "should report the package with platform variants as a direct dependency" $
+      expectDirect [variantCli, mkProdDep "is-positive@3.1.0"] graph
+
+    it "should report the dependencies of the package with platform variants" $ do
+      expectDeps [variantCli, mkProdDep "is-positive@3.1.0", mkProdDep "ms@2.1.3"] graph
+      expectEdge graph variantCli (mkProdDep "ms@2.1.3")
+
+    it "should not report a pinned runtime, whose variants are binaries" $
+      map dependencyName (Graphing.vertexList graph) `shouldNotContain` ["node"]
+
 -- | The 'Resolution' parser on its own: a binary carries an @integrity@ key
 -- like a registry resolution does, so it must be recognised by its @type@
 -- before the registry shape is tried.
@@ -918,8 +945,23 @@ resolutionSpec =
   describe "Resolution parser" $ do
     let parseResolution :: BS.ByteString -> Either String Resolution
         parseResolution = either (Left . show) Right . Yaml.decodeEither'
-    it "should read a variations resolution as a binary" $
-      parseResolution "{type: variations, variants: []}" `shouldBe` Right BinaryResolve
+    it "should read a variations resolution with a binary variant as a runtime binary" $
+      parseResolution "{type: variations, variants: [{resolution: {type: binary, integrity: sha256-abc=, url: https://example.com/node.tar.gz}, targets: [{os: linux, cpu: x64}]}]}" `shouldBe` Right BinaryResolve
+
+    it "should read a variations resolution with a binary among other variants as a runtime binary" $
+      parseResolution "{type: variations, variants: [{resolution: {integrity: sha512-abc==}, targets: [{any: true}]}, {resolution: {type: binary, integrity: sha256-abc=, url: https://example.com/node.tar.gz}, targets: [{os: linux, cpu: x64}]}]}" `shouldBe` Right BinaryResolve
+
+    it "should read a variations resolution without a binary variant as a package with platform variants" $
+      parseResolution "{type: variations, variants: [{resolution: {integrity: sha512-abc==}, targets: [{any: true}]}, {resolution: {integrity: sha512-def==}, targets: [{os: linux, cpu: x64}]}]}" `shouldBe` Right PlatformVariantsResolve
+
+    it "should read a package's variants that are tarballs or git checkouts as a package with platform variants" $
+      parseResolution "{type: variations, revision: 2, variants: [{resolution: {tarball: https://cdn.example/widget-darwin-arm64.tgz, integrity: sha512-abc==}, targets: [{os: darwin, cpu: arm64}]}, {resolution: {type: git, repo: https://github.com/acme/widget, commit: abc123}, targets: [{os: linux, cpu: x64}]}]}" `shouldBe` Right PlatformVariantsResolve
+
+    it "should read a variations resolution with no variants as a package with platform variants" $
+      parseResolution "{type: variations, variants: []}" `shouldBe` Right PlatformVariantsResolve
+
+    it "should not read a variations resolution without variants" $
+      parseResolution "{type: variations}" `shouldSatisfy` isLeft
 
     it "should read a binary resolution with an integrity as a binary, not a registry resolution" $
       parseResolution "{type: binary, integrity: sha256-abc=, url: https://example.com/node.tar.gz}" `shouldBe` Right BinaryResolve

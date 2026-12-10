@@ -154,6 +154,29 @@ CLI will infer the package name and version using `/${dependencyName}/${dependen
         dev: false
 ```
 
+* If the dependency is a registry package published with platform variants (pnpm 12.18+ records it with a
+`type: variations` resolution that lists one archive per platform), FOSSA will analyze it as the registry package
+named by the package's key, whichever platform's archive an install would use.
+
+```yaml
+    # Resolves to npm dependency: @fixture/variant-cli with 4.0.0 version
+    '@fixture/variant-cli@4.0.0':
+      resolution:
+        type: variations
+        variants:
+          - resolution: {integrity: sha512-8FU+...}
+            targets:
+              - any: true
+          - resolution: {integrity: sha512-cs8z...}
+            targets:
+              - cpu: x64
+                os: linux
+```
+
+* A runtime pinned through `devEngines.runtime` (e.g. `node@runtime:24.11.1`) is not a dependency of the project and
+is not reported. pnpm records it with a `type: binary` resolution, or with a `type: variations` resolution whose
+variants are `type: binary` downloads.
+
 * Peer dependencies will be included in the analysis (they are treated like any other dependency).
 * Pnpm workspaces are supported.
 * Development dependencies (`dev: true`) are ignored by default from analysis. To include them in the analysis, execute CLI with `--include-unused` flag e.g. `fossa analyze --include-unused`.

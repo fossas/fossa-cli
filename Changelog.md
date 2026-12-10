@@ -1,5 +1,9 @@
 # FOSSA CLI Changelog
 
+## Unreleased
+
+- pnpm: packages published with platform variants, which pnpm 12.18 records with a `type: variations` resolution, are now reported instead of dropped. Runtimes pinned through `devEngines.runtime`, such as `node@runtime:`, are still not reported.
+
 ## 3.24.0
 
 - Buildroot: Added native analysis support for Buildroot projects ([#1878](https://github.com/fossas/fossa-cli/pull/1878))
