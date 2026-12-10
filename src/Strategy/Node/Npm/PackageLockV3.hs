@@ -458,13 +458,18 @@ buildGraph selectedPaths pkgLockV3 = pruneIfScoped . run . evalGrapher $ do
 
     -- Converts the resolved direct dependency paths of a root/workspace entry
     -- to dependencies. Link stubs (workspace members and @file:@ directories)
-    -- are never reported themselves: they are expanded into the linked
-    -- entry's own dependencies (see 'expandLinks'). When unscoped, every
-    -- linked entry is also analyzed as a top-level entry, so the expansion
-    -- adds nothing new there; it only drops the versionless stub.
+    -- are never reported themselves: 'toDependency' drops them. When scoping,
+    -- they are expanded into the linked entry's own dependencies (see
+    -- 'expandLinks'). When unscoped, every linked entry is also analyzed as a
+    -- top-level entry, so expanding would add nothing, and it can visit
+    -- chains of workspaces once per path.
     resolveDirectDeps :: PackagePath -> [PackagePath] -> [Dependency]
-    resolveDirectDeps selfPath =
-      concatMap (mapMaybe toDependency . expandLinks (Set.singleton selfPath))
+    resolveDirectDeps selfPath depPaths
+      | isScoped =
+          concatMap
+            (mapMaybe toDependency . expandLinks (Set.singleton selfPath))
+            depPaths
+      | otherwise = mapMaybe toDependency depPaths
 
     -- Expands a workspace link stub (e.g. "node_modules/some-ws-name" with
     -- "link": true and "resolved" pointing at the workspace's path) into the
