@@ -2,6 +2,7 @@ module Strategy.Ruby.GemfileLock (
   analyze',
   findSections,
   buildGraph,
+  unparsedSourceSections,
   Spec (..),
   SpecDep (..),
   DirectDep (..),
@@ -9,7 +10,7 @@ module Strategy.Ruby.GemfileLock (
   Section (..),
 ) where
 
-import Control.Effect.Diagnostics (Diagnostics, context)
+import Control.Effect.Diagnostics (Diagnostics, context, warn)
 import Data.Char qualified as C
 import Data.Foldable (traverse_)
 import Data.Functor (void)
@@ -18,7 +19,7 @@ import Data.Map.Strict qualified as Map
 import Data.Maybe (catMaybes, fromMaybe, mapMaybe)
 import Data.Set (Set)
 import Data.Set qualified as Set
-import Data.String.Conversion (toString)
+import Data.String.Conversion (toString, toText)
 import Data.Text (Text)
 import Data.Text qualified as Text
 import Data.Void (Void)
@@ -26,7 +27,6 @@ import DepTypes
 import Effect.Grapher
 import Effect.ReadFS
 import Graphing (Graphing)
-import Graphing qualified
 import Path
 import Text.Megaparsec hiding (label)
 import Text.Megaparsec.Char
@@ -77,7 +77,25 @@ data DependencyOverride = DependencyOverride
 analyze' :: (Has ReadFS sig m, Has Diagnostics sig m) => Path Abs File -> m (Graphing Dependency)
 analyze' file = do
   sections <- readContentsParser @[Section] findSections file
+  traverse_ (warn . unparsedWarning) (unparsedSourceSections sections)
   context "Building dependency graph" $ pure (buildGraph sections)
+  where
+    unparsedWarning :: Text -> Text
+    unparsedWarning header =
+      "Could not parse a " <> header <> " section of " <> toText file <> ". Its gems are not reported."
+
+-- | The headers of source sections that fell through to 'UnknownSection'.
+-- 'buildGraph' reports only gems that have a spec row, so every gem of such a
+-- section is missing from the graph.
+unparsedSourceSections :: [Section] -> [Text]
+unparsedSourceSections = filter (`elem` sourceHeaders) . mapMaybe unknownHeader
+  where
+    unknownHeader :: Section -> Maybe Text
+    unknownHeader (UnknownSection line) = Just (Text.strip line)
+    unknownHeader _ = Nothing
+
+    sourceHeaders :: [Text]
+    sourceHeaders = ["GIT", "GEM", "PATH", "PLUGIN SOURCE"]
 
 newtype GemfilePkg = GemfilePkg {pkgName :: Text}
   deriving (Eq, Ord, Show)
@@ -115,7 +133,7 @@ toDependency pkg = foldr applyLabel start
 
 buildGraph :: [Section] -> Graphing Dependency
 buildGraph sections =
-  Graphing.shrink (not . isPluginGem) . run . withLabeling toDependency $
+  run . withLabeling toDependency $
     traverse_ addSection sections
   where
     -- Bundler::LockfileParser#parse_spec (lib/bundler/lockfile_parser.rb,
@@ -126,30 +144,15 @@ buildGraph sections =
     -- bundle: @bundler@ itself, or a gem for a platform that isn't locked,
     -- like @gem "wdm", platforms: [:windows]@ on Linux.
     lockedNames :: Set Text
-    lockedNames = Set.union (specNames sourceSpecs) (specNames pluginSpecs)
+    lockedNames = Set.fromList $ concatMap (map specName . sourceSpecs) sections
 
-    -- A PLUGIN SOURCE spec comes from a source plugin, not a gem server, so it
-    -- isn't reported as a gem. Its row is still read, so that the gems it
-    -- depends on are reported, as direct dependencies if it was one.
-    pluginNames :: Set Text
-    pluginNames = Set.difference (specNames pluginSpecs) (specNames sourceSpecs)
-
-    isPluginGem :: Dependency -> Bool
-    isPluginGem dep = dependencyType dep == GemType && dependencyName dep `Set.member` pluginNames
-
-    specNames :: (Section -> [Spec]) -> Set Text
-    specNames specsOf = Set.fromList $ concatMap (map specName . specsOf) sections
-
-    pluginSpecs :: Section -> [Spec]
-    pluginSpecs (PluginSection _ specs) = specs
-    pluginSpecs _ = []
-
-    -- The specs of GIT, GEM and PATH sections.
+    -- The specs of GIT, GEM, PATH and PLUGIN SOURCE sections. Bundler's
+    -- LockfileParser reads all four the same way.
     sourceSpecs :: Section -> [Spec]
     sourceSpecs (GitSection _ _ _ specs) = specs
     sourceSpecs (GemSection _ specs) = specs
     sourceSpecs (PathSection _ specs) = specs
-    sourceSpecs PluginSection{} = []
+    sourceSpecs (PluginSection _ specs) = specs
     sourceSpecs DependencySection{} = []
     sourceSpecs OverridesSection{} = []
     sourceSpecs UnknownSection{} = []

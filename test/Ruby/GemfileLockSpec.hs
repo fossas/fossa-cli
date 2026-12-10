@@ -170,14 +170,23 @@ overrideSpec =
 -- | The rows that Bundler 4.1.0 prints for
 -- test/Ruby/testdata/unlocked-dependencies, whose Gemfile.lock
 -- @bundle _4.1.0_ lock@ wrote, copied from the same command as
--- 'bundlerOverrideSpecs' with the specs kept to those from GEM and PATH
--- sections. The Gemfile names @bundler@, which gets no spec row, @wdm@ for
--- Windows only, which gets no spec row on the locked platforms, and
+-- 'bundlerOverrideSpecs'. The Gemfile names @bundler@, which gets no spec row,
+-- @wdm@ for Windows only, which gets no spec row on the locked platforms, and
 -- pluginsourcegem from a PLUGIN SOURCE, which depends on rack.
 bundlerUnlockedSpecs :: [(Text, Text)]
 bundlerUnlockedSpecs =
   [ ("bundler-source-mpath", "1.0")
+  , ("pluginsourcegem", "0.1.0")
   , ("rack", "3.1.8")
+  , ("rake", "13.4.2")
+  ]
+
+-- | The DEPENDENCIES of test/Ruby/testdata/unlocked-dependencies that have a
+-- spec row.
+bundlerUnlockedDirects :: [(Text, Text)]
+bundlerUnlockedDirects =
+  [ ("bundler-source-mpath", "1.0")
+  , ("pluginsourcegem", "0.1.0")
   , ("rake", "13.4.2")
   ]
 
@@ -191,10 +200,8 @@ unlockedDependenciesSpec =
           gem (name, version) = Locator{locatorFetcher = "gem", locatorProject = name, locatorRevision = Just version}
       fmap (Set.fromList . map sourceDepLocator . buildDependencies) sourceUnitBuild'
         `shouldBe'` Just (Set.fromList (map gem bundlerUnlockedSpecs))
-      -- pluginsourcegem isn't reported, so rack, which it depends on, takes
-      -- its place as a direct dependency.
       fmap (Set.fromList . buildImports) sourceUnitBuild'
-        `shouldBe'` Just (Set.fromList (map gem bundlerUnlockedSpecs))
+        `shouldBe'` Just (Set.fromList (map gem bundlerUnlockedDirects))
 
 -- | test/Ruby/testdata/no-remote/Gemfile has no @source@, so
 -- @bundle _4.1.0_ lock --local@ wrote a GEM section with no @remote:@ row.
@@ -208,9 +215,32 @@ noRemoteSpec =
       map (\dep -> (dependencyName dep, dependencyVersion dep)) (Graphing.directList graph)
         `shouldBe'` [("rake", Just (CEq "13.1.0"))]
 
+-- | A GEM section with no @specs:@ row doesn't parse, so its lines fall
+-- through to 'UnknownSection'.
+unparsedGemSection :: Text
+unparsedGemSection =
+  Text.unlines
+    [ "GEM"
+    , "  remote: https://rubygems.org/"
+    , ""
+    , "DEPENDENCIES"
+    , "  rake"
+    ]
+
+unparsedSpec :: T.Spec
+unparsedSpec =
+  T.describe "unparsedSourceSections" $ do
+    T.it "finds a source section that failed to parse" $
+      fmap unparsedSourceSections (runParser findSections "" unparsedGemSection)
+        `T.shouldBe` Right ["GEM"]
+    T.it "finds nothing when every section parses" $
+      fmap unparsedSourceSections (runParser findSections "" overridesLock)
+        `T.shouldBe` Right []
+
 spec :: T.Spec
 spec = do
   overrideSpec
+  unparsedSpec
   unlockedDependenciesSpec
   noRemoteSpec
   gemfileLock <- T.runIO (TIO.readFile "test/Ruby/testdata/gemfileLock")
