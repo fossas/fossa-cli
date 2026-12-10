@@ -2,7 +2,7 @@
 
 ## Unreleased
 
-- npm: `package-lock.json` files with `lockfileVersion: 4`, which npm 12 writes when a dependency is patched or extended, are now analyzed. Before, no dependencies were reported for them. A `lockfileVersion` newer than 4 now fails analysis, as it does in npm. In version 3 and 4 lockfiles, `npm:` aliases are now reported under the real package name, and workspace members and `file:` directories are no longer reported as packages without a version.
+- npm: `package-lock.json` files with `lockfileVersion: 4`, which npm 12 writes when a dependency is patched or extended, are now analyzed. Before, no dependencies were reported for them. A `lockfileVersion` newer than 4 now fails analysis, as it does in npm. In version 3 and 4 lockfiles, `npm:` aliases are now reported under the real package name, and workspace members and `file:` directories are no longer reported as packages without a version. ([#1897](https://github.com/fossas/fossa-cli/pull/1897))
 
 ## 3.24.0
 
