@@ -27,6 +27,7 @@ import Strategy.Node.Pnpm.Types (
   RegistryResolution (..),
   Resolution (..),
   TarballResolution (..),
+  registryQualifiedVersion,
   withoutPeerDepSuffix,
  )
 import Test.Hspec (Spec, describe, it, shouldBe, shouldSatisfy)
@@ -287,3 +288,52 @@ spec = do
     $ \(input, expected) ->
       it ("strips '" <> toString input <> "' to '" <> toString expected <> "'") $
         withoutPeerDepSuffix input `shouldBe` expected
+
+  -- Expected values are what pnpm 11.20.0's own @parse()@ in @deps/path@
+  -- gives for each version slot: its @version@ when it set @registryName@,
+  -- otherwise 'Nothing'.
+  describe "registryQualifiedVersion"
+    $ for_
+      ( [ ("npmjs:1.0.0", Just "1.0.0")
+        , ("work:1.0.0", Just "1.0.0")
+        , ("gh:2.3.4-beta.1+build.5", Just "2.3.4-beta.1+build.5")
+        , ("work:1.2.0(react@work:18.2.0)", Just "1.2.0")
+        , ("work:1.0.0(patch_hash=abc)(react@18.2.0)", Just "1.0.0")
+        , ("my_reg:1.0.0", Just "1.0.0")
+        , ("My.Reg-2:1.0.0", Just "1.0.0")
+        , ("NPM:1.0.0", Just "1.0.0")
+        , ("Work:v1.0.0", Just "v1.0.0")
+        , ("work: 1.0.0", Just " 1.0.0")
+        , ("work:1.0.0\x2028", Just "1.0.0\x2028")
+        , ("work:\xFEFF\&1.0.0", Just "\xFEFF\&1.0.0")
+        , ("work:1.0.0-0a", Just "1.0.0-0a")
+        , ("work:9007199254740991.0.0", Just "9007199254740991.0.0")
+        , ("work:9007199254740992.0.0", Nothing)
+        , ("work:1.0.0(react@18.2.0", Nothing)
+        , ("work:1.0.0(a)b(c)", Nothing)
+        , ("work:01.0.0", Nothing)
+        , ("work:1.0.0-01", Nothing)
+        , ("work:1.0.0-alpha.", Nothing)
+        , ("work:1.0.0:2", Nothing)
+        , ("work:^1.0.0", Nothing)
+        , ("work:latest", Nothing)
+        , ("2work:1.0.0", Nothing)
+        , (":1.0.0", Nothing)
+        , ("1.0.0", Nothing)
+        , ("1.0.0(react@18.2.0)", Nothing)
+        , ("link:../foo", Nothing)
+        , ("file:../foo.tgz", Nothing)
+        , ("npm:foo@1.0.0", Nothing)
+        , ("runtime:24.19.0", Nothing)
+        , ("catalog:1.0.0", Nothing)
+        , ("workspace:1.0.0", Nothing)
+        , ("jsr:1.0.0", Nothing)
+        , ("github:a/b", Nothing)
+        , ("https://example.com/foo-1.0.0.tgz", Nothing)
+        , ("git+ssh://git@github.com/a/b.git#abc", Nothing)
+        ] ::
+          [(Text, Maybe Text)]
+      )
+    $ \(input, expected) ->
+      it ("reads '" <> toString input <> "' as " <> show expected) $
+        registryQualifiedVersion input `shouldBe` expected
