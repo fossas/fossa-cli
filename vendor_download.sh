@@ -189,7 +189,10 @@ jq -c ".assets | map({url: .url, name: .name}) | map(select($FILTER)) | .[]" $FI
       ;;
     *)
       echo "Warn: Assuming $(uname -s) is Windows"
-      unzip "$OUTPUT" ficus.exe -d vendor-bins
+      # Git for Windows stopped shipping unzip in 2.56.1.windows.2. The tar on
+      # Git Bash's PATH is GNU tar, which can't read zip files, so use the
+      # bsdtar that ships with Windows.
+      /c/Windows/System32/tar.exe -xf "$OUTPUT" -C vendor-bins ficus.exe
       mv vendor-bins/ficus.exe vendor-bins/ficus
       ;;
   esac
@@ -227,7 +230,8 @@ if [[ "$OSTYPE" == "msys" || "$OSTYPE" == "cygwin" || "$OSTYPE" == "win32" ]]; t
 
   # Extract the binary and copy to vendor-bins
   # For Windows, the binaries are directly in the archive (not in a subdirectory)
-  unzip -j "$TEMP_ZIP" "circe.exe" -d "$TEMP_DIR" > /dev/null
+  # Windows' bsdtar, for the same reason as the ficus download above.
+  /c/Windows/System32/tar.exe -xf "$TEMP_ZIP" -C "$TEMP_DIR" circe.exe
   cp "$TEMP_DIR/circe.exe" vendor-bins/circe
   rm -rf "$TEMP_DIR"
 else
