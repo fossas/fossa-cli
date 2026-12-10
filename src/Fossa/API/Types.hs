@@ -497,7 +497,6 @@ data Organization = Organization
   , orgSupportsPathDependencyScans :: Bool
   , orgSupportsFirstPartyScans :: Bool
   , orgCustomLicenseScanConfigs :: [GrepEntry]
-  , orgSupportsReachability :: Bool
   , orgSupportsPreflightChecks :: Bool
   , orgSupportsGitBackedCargoLocators :: Bool
   , orgSubscription :: Subscription
@@ -529,7 +528,6 @@ blankOrganization =
     , orgSupportsPathDependencyScans = False
     , orgSupportsFirstPartyScans = True
     , orgCustomLicenseScanConfigs = []
-    , orgSupportsReachability = False
     , orgSupportsPreflightChecks = False
     , orgSupportsGitBackedCargoLocators = False
     , orgSubscription = Free
@@ -553,7 +551,6 @@ instance FromJSON Organization where
       <*> obj .:? "supportsPathDependency" .!= False
       <*> obj .:? "supportsFirstPartyScans" .!= False
       <*> obj .:? "customLicenseScanConfigs" .!= []
-      <*> obj .:? "supportsReachability" .!= False
       <*> obj .:? "supportsPreflightChecks" .!= False
       <*> obj .:? "supportsGitBackedCargoLocators" .!= False
       <*> obj .:? "subscription" .!= Free

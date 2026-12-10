@@ -85,7 +85,6 @@ import App.Fossa.ManualDeps (
  )
 import App.Fossa.PathDependency (enrichPathDependencies, enrichPathDependencies', withPathDependencyNudge)
 import App.Fossa.PreflightChecks (PreflightCommandChecks (AnalyzeChecks), preflightChecks)
-import App.Fossa.Reachability.Upload (analyzeForReachability)
 import App.Fossa.Subcommand (SubCommand)
 import App.Fossa.VSI.DynLinked (analyzeDynamicLinkedDeps)
 import App.Fossa.VSI.IAT.AssertRevisionBinaries (assertRevisionBinaries)
@@ -159,7 +158,7 @@ import Effect.Logger (
  )
 import Effect.ReadFS (ReadFS)
 import Errata (Errata (..))
-import Fossa.API.Types (Organization (Organization, orgSnippetScanSourceCodeRetentionDays, orgSupportsGitBackedCargoLocators, orgSupportsReachability))
+import Fossa.API.Types (Organization (orgSnippetScanSourceCodeRetentionDays, orgSupportsGitBackedCargoLocators))
 import Path (Abs, Dir, Path, toFilePath)
 import Path.IO (makeRelative)
 import Prettyprinter (
@@ -601,16 +600,7 @@ analyze cfg = Diag.context "fossa-analyze" $ do
     (False, _) -> traverse (withPathDependencyNudge includeAll) filteredProjects
   logDebug $ "Filtered projects with path dependencies: " <> pretty (show filteredProjects')
 
-  reachabilityUnitsResult <-
-    case orgInfo of
-      (Just (Organization{orgSupportsReachability = False})) -> pure []
-      _ ->
-        timedPhase "reachability analysis"
-          . runReader (Config.reachabilityConfig cfg)
-          . runReader filters
-          $ analyzeForReachability projectScans
-
-  let analysisResult = AnalysisScanResult projectScans vsiResults binarySearchResults maybeFicusResults manualSrcUnits dynamicLinkedResults maybeLernieResults reachabilityUnitsResult
+  let analysisResult = AnalysisScanResult projectScans vsiResults binarySearchResults maybeFicusResults manualSrcUnits dynamicLinkedResults maybeLernieResults
       isDebugMode = isJust (Config.debugDir cfg)
   renderScanSummary isDebugMode maybeEndpointAppVersion analysisResult cfg
 

@@ -85,7 +85,6 @@ data AnalysisScanResult = AnalysisScanResult
   , fossaDepsScanResult :: Result (Maybe SourceUnit)
   , dynamicLinkingResult :: Result (Maybe SourceUnit)
   , lernieResult :: Result (Maybe LernieResults)
-  , reachabilityResult :: [SourceUnitReachabilityAttempt]
   }
 
 data SourceUnitReachabilityAttempt
