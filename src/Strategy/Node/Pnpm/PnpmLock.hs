@@ -27,7 +27,7 @@ import Data.Text qualified as Text
 import Data.Yaml (decodeAllEither', prettyPrintParseException)
 import DepTypes (
   DepEnvironment (EnvDevelopment, EnvProduction),
-  DepType (GitType, NodeJSType, URLType, UserType),
+  DepType (CargoType, GitType, NodeJSType, URLType, UserType),
   Dependency (Dependency, dependencyEnvironments, dependencyType),
   VerConstraint (CEq),
   insertEnvironment,
@@ -57,6 +57,7 @@ import Strategy.Node.Pnpm.Types (
   ProjectMapDepMetadata (..),
   Resolution (..),
   TarballResolution (..),
+  crateToolVersion,
   resolveCatalogVersion,
   withoutPeerDepSuffix,
  )
@@ -98,6 +99,20 @@ toDependency toEnv name _ (PackageData isDev Nothing (DirectoryResolve _) _ _) =
 -- should one ever reach here.
 toDependency toEnv name _ (PackageData isDev _ BinaryResolve _ _) =
   toDep toEnv UserType name Nothing isDev
+-- A crate tool is reported as the crate it is built from, not dropped like the
+-- binary tools above. pnpm downloads that crate's archive from crates.io and
+-- compiles it on the machine, and the key names it exactly: the key's name is
+-- the crate's, and its version is Cargo's. A Cargo locator lets FOSSA look up
+-- the crate, which an @aqua:@ or @gh-release:@ binary has no counterpart for.
+-- pnpm accepts @crate:@ only in a project's @devDependencies@, so it is a
+-- development dependency. The crates the crate's own @Cargo.lock@ pins are not
+-- in @pnpm-lock.yaml@ and are not reported. pnpm refuses to install a crate
+-- resolution under a key without a @crate:@ version, so such an entry is
+-- reported as 'UserType', which the shrink step removes.
+toDependency toEnv name maybeVersion (PackageData isDev _ CrateResolve _ _) =
+  case crateToolVersion =<< maybeVersion of
+    Just version -> toDep toEnv CargoType name (Just version) isDev
+    Nothing -> toDep toEnv UserType name Nothing isDev
 
 -- | Construct a 'Dependency' from its components.
 toDep ::

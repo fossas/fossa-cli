@@ -1,0 +1,32 @@
+lockfileVersion: '9.0'
+
+settings:
+  autoInstallPeers: true
+  excludeLinksFromLockfile: false
+
+importers:
+
+  .:
+    devDependencies:
+      cargo-fixit:
+        specifier: crate:cargo-fixit@^0.1
+        version: crate:0.1.17
+      fixit:
+        specifier: crate:cargo-fixit@0.1.15
+        version: cargo-fixit@crate:0.1.15
+
+packages:
+
+  cargo-fixit@crate:0.1.15:
+    resolution: {integrity: sha256-b9wQrb6OscC3jhur+TbUwLsz8rpyR2ZQR0lAf18CDB0=, type: crate}
+    hasBin: true
+
+  cargo-fixit@crate:0.1.17:
+    resolution: {integrity: sha256-/79luUF52DXhkI/i5U49ON3dHwM70MDaCMjmB5qhtDI=, type: crate}
+    hasBin: true
+
+snapshots:
+
+  cargo-fixit@crate:0.1.15: {}
+
+  cargo-fixit@crate:0.1.17: {}

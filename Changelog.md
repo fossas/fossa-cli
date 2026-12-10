@@ -1,5 +1,9 @@
 # FOSSA CLI Changelog
 
+## Unreleased
+
+- pnpm: A `crate:` tool in `devDependencies`, which pnpm 12.29+ builds from crates.io, is reported as a Cargo development dependency (`cargo+cargo-fixit$0.1.15`) instead of an npm package at version `crate:0.1.15`.
+
 ## 3.24.0
 
 - Buildroot: Added native analysis support for Buildroot projects ([#1878](https://github.com/fossas/fossa-cli/pull/1878))

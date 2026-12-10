@@ -27,6 +27,7 @@ module Strategy.Node.Pnpm.Types (
   TarballResolution (..),
   RegistryResolution (..),
   DirectoryResolution (..),
+  crateToolVersion,
 
   -- * Graph configuration
   LabelingMode (..),
@@ -50,9 +51,11 @@ import Data.Set qualified as Set
 import Data.String.Conversion (toString)
 import Data.Text (Text)
 import Data.Text qualified as Text
+import Data.Void (Void)
 import Data.Yaml (Object, Parser, (.!=), (.:), (.:?))
 import Data.Yaml qualified as Yaml
 import DepTypes (DepEnvironment)
+import Text.Megaparsec (Parsec, chunk, notFollowedBy, parseMaybe, takeRest, takeWhile1P)
 import Text.Read (readMaybe)
 
 -- | Pnpm Lockfile
@@ -359,6 +362,11 @@ data Resolution
     -- with @resolution: {type: variations, variants: [...]}@, one download per
     -- platform and no top-level @integrity@ or @tarball@.
     BinaryResolve
+  | -- | A tool pnpm 12.29+ builds from a crate's sources and links into
+    -- @node_modules/.bin@. Its key, @cargo-fixit\@crate:0.1.15@, names the
+    -- crate and its version; the resolution holds only the @integrity@ of the
+    -- crate's archive: @{integrity: sha256-..., type: crate}@.
+    CrateResolve
   deriving (Show, Eq, Ord)
 
 data GitResolution = GitResolution
@@ -373,9 +381,15 @@ newtype RegistryResolution = RegistryResolution {integrity :: Text} deriving (Sh
 
 newtype DirectoryResolution = DirectoryResolution {directory :: Text} deriving (Show, Eq, Ord)
 
+-- | A crate resolution carries an @integrity@ like a registry resolution, so
+-- it is told apart by its @type@ before the registry shape is tried. As in
+-- pnpm v12.29.0, where @From<ResolutionSerde> for LockfileResolution@
+-- (pnpm/crates/lockfile/src/resolution.rs) reads a resolution, a registry
+-- resolution has no @type@, and a @type: crate@ one is a @CrateResolution@
+-- that must have an @integrity@.
 instance FromJSON Resolution where
   parseJSON = Yaml.withObject "Resolution" $ \obj ->
-    binaryRes obj <|> gitRes obj <|> tarballRes obj <|> directoryRes obj <|> registryRes obj
+    binaryRes obj <|> crateRes obj <|> gitRes obj <|> tarballRes obj <|> directoryRes obj <|> registryRes obj
     where
       binaryRes :: Object -> Parser Resolution
       binaryRes obj = do
@@ -383,6 +397,13 @@ instance FromJSON Resolution where
         if resolutionType `elem` ["variations", "binary" :: Text]
           then pure BinaryResolve
           else fail ("not a binary resolution: " <> toString resolutionType)
+
+      crateRes :: Object -> Parser Resolution
+      crateRes obj = do
+        resolutionType <- obj .: "type"
+        if resolutionType == ("crate" :: Text)
+          then CrateResolve <$ (obj .: "integrity" :: Parser Text)
+          else fail ("not a crate resolution: " <> toString resolutionType)
 
       directoryRes :: Object -> Parser Resolution
       directoryRes obj = DirectoryResolve . DirectoryResolution <$> obj .: "directory"
@@ -511,6 +532,26 @@ data BuildGraphConfig = BuildGraphConfig
 --
 -- Helpers
 --
+
+-- | The version of a crate tool, from the version part of its package key, as
+-- @PkgVerPeer::crate_version@ in pnpm v12.29.0
+-- (pnpm/crates/lockfile/src/pkg_ver_peer.rs) reads it: the text after
+-- @crate:@, kept as Cargo spells it, so build metadata stays. pnpm refuses an
+-- empty version and a @crate:file:@ one, and keeps a peer suffix apart from
+-- the version.
+--
+-- >> crateToolVersion "crate:0.1.15" = Just "0.1.15"
+-- >> crateToolVersion "crate:1.0.0+001" = Just "1.0.0+001"
+-- >> crateToolVersion "0.1.15" = Nothing
+crateToolVersion :: Text -> Maybe Text
+crateToolVersion = parseMaybe crateVersionPart
+  where
+    crateVersionPart :: Parsec Void Text Text
+    crateVersionPart =
+      chunk "crate:"
+        *> notFollowedBy (chunk "file:")
+        *> takeWhile1P (Just "crate version") (/= '(')
+        <* takeRest
 
 -- | Strip peer dependency suffix from version strings.
 --
