@@ -63,6 +63,7 @@ spec = do
   selfLoopWorkspaceSpec currDir
   npmLockAnalysisSpec currDir
   npmLockfileVersionSpec currDir
+  npmLockfileV4ReviewSpec currDir
   workspaceBuildTargetsSpec currDir
   extractDepListsForTargetsSpec currDir
   resolveNpmV3WorkspacePathsSpec currDir
@@ -290,6 +291,64 @@ npmLockfileVersionSpec currDir = describe "NPM lockfileVersion" $ do
   it' "Fails on a lockfile newer than version 4" $
     expectFatal' . analyzeDir $
       currDir </> $(mkRelDir "test/Node/testdata/npm-lockfile-v5")
+
+-- | Version 4 lockfiles written by npm 12.0.0 (@npm install --package-lock-only
+-- --ignore-scripts@; @packageExtensions@ forces version 4). The expected
+-- packages are what @npm ls --package-lock-only --all --json --omit=dev --long@
+-- (npm 12.0.0) lists for the root project, by each entry's @name@ and
+-- @version@, leaving out workspace members and @file:@ directories.
+npmLockfileV4ReviewSpec :: Path Abs Dir -> Spec
+npmLockfileV4ReviewSpec currDir = describe "NPM lockfileVersion 4 (review)" $ do
+  let rootPackages dir = do
+        discoveredProjects <- discover dir
+        graphs <-
+          traverse
+            (\DiscoveredProject{..} -> (,) projectPath . dependencyGraph <$> getDeps projectBuildTargets projectData)
+            discoveredProjects
+        pure
+          . Set.fromList
+          . map (\dep -> (dependencyName dep, dependencyVersion dep))
+          . filter ((== Set.singleton EnvProduction) . dependencyEnvironments)
+          . concatMap (Graphing.vertexList . snd)
+          $ filter ((== dir) . fst) graphs
+
+  -- npm ls: my-isnum@npm:is-number@7.0.0, listed as {"name": "is-number"}.
+  it' "Reports an npm: alias under the aliased package's name" $ do
+    let dir = currDir </> $(mkRelDir "test/Node/testdata/npm-lockfile-v4-alias")
+    pkgs <- rootPackages dir
+    pkgs
+      `shouldBe'` Set.fromList
+        [ ("debug", Just (CEq "4.3.4"))
+        , ("isarray", Just (CEq "2.0.5"))
+        , ("ms", Just (CEq "2.1.2"))
+        , ("is-number", Just (CEq "7.0.0"))
+        ]
+
+  -- npm ls: inner@0.1.0 -> ./libs/inner, whose own dependency is ms@2.0.0.
+  it' "Does not report a file: directory dependency" $ do
+    let dir = currDir </> $(mkRelDir "test/Node/testdata/npm-lockfile-v4-file-dep")
+    pkgs <- rootPackages dir
+    pkgs
+      `shouldBe'` Set.fromList
+        [ ("debug", Just (CEq "4.3.4"))
+        , ("isarray", Just (CEq "2.0.5"))
+        , ("ms", Just (CEq "2.1.2"))
+        , ("ms", Just (CEq "2.0.0"))
+        ]
+
+  -- npm ls: the root depends on its member ws-b@1.0.0 -> ./packages/b.
+  it' "Does not report a workspace member the root depends on" $ do
+    let dir = currDir </> $(mkRelDir "test/Node/testdata/npm-lockfile-v4-workspace-dep")
+    pkgs <- rootPackages dir
+    pkgs
+      `shouldBe'` Set.fromList
+        [ ("debug", Just (CEq "4.3.4"))
+        , ("isarray", Just (CEq "2.0.5"))
+        , ("ms", Just (CEq "2.1.2"))
+        , ("is-odd", Just (CEq "3.0.1"))
+        , ("is-number", Just (CEq "6.0.0"))
+        , ("is-number", Just (CEq "7.0.0"))
+        ]
 
 workspaceBuildTargetsSpec :: Path Abs Dir -> Spec
 workspaceBuildTargetsSpec currDir = describe "findWorkspaceBuildTargets" $ do

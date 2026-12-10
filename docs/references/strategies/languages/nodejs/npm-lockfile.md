@@ -138,6 +138,23 @@ With this approach, for aforementioned example, we will generate following depen
 
 We use `dev` field to infer if the dependency is development dependency or not.
 
+A package module is reported under its `name` field when it has one. npm writes
+`name` only when it differs from the folder name, as for an `npm:` alias:
+
+```json
+  "node_modules/my-alias": {
+      "name": "is-number",
+      "version": "7.0.0",
+      "resolved": "https://registry.npmjs.org/is-number/-/is-number-7.0.0.tgz"
+  }
+```
+
+is reported as `is-number@7.0.0`, not `my-alias@7.0.0`.
+
+Workspace members and `file:` directory dependencies appear as link entries
+(`"link": true`, with `resolved` pointing at their directory). They are not
+reported themselves; the dependencies of the directory they point at are.
+
 We analyze `optional` dependencies. If you would like to ignore them, you can do
 so from [FOSSA UI](https://docs.fossa.com/docs/generating-reports#modifying-report-information).
 
