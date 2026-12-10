@@ -177,7 +177,7 @@ jobs:
         ./vendor_download.sh
       env:
         # STAGING ONLY (IRIS-382): vendor the ficus prerelease. Do not merge.
-        FICUS_RELEASE_TAG: v0.4.5-iris382.1
+        FICUS_RELEASE_TAG: v0.4.5-iris382.2
         GITHUB_TOKEN: ${{ secrets.FOSSABOT_ANALYSIS_VENDOR_DOWNLOAD_TOKEN }}
 
     - name: Build and Unit Test (Linux ARM)
