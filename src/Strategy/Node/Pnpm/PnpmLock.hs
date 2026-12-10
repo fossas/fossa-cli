@@ -148,8 +148,10 @@ withoutSymConstraint version = fst $ Text.breakOn "_" version
 
 -- | Whether a tarball URL is where the npm registry keeps this package and
 -- version: its path is @/<name>/-/<unscoped name>-<version>.tgz@, after any
--- path the registry itself is served under. A query string doesn't count, so
--- @https://host/download?path=/widget/-/widget-1.0.0.tgz@ is not in this layout.
+-- path the registry itself is served under. The query string doesn't count,
+-- and the path can't end in a slash, so neither
+-- @https://host/download?path=/widget/-/widget-1.0.0.tgz@ nor
+-- @https://host/widget/-/widget-1.0.0.tgz/@ is in this layout.
 --
 -- >> isRegistryTarball "@sindresorhus/is" "https://registry.npmjs.org/@sindresorhus/is/-/is-4.6.0.tgz" "4.6.0" = True
 -- >> isRegistryTarball "@acme/widget" "https://host/@acme/widget/-/@acme/widget-1.0.0.tgz" "1.0.0" = False
@@ -159,7 +161,7 @@ isRegistryTarball name url version = maybe False (registryPath `Text.isSuffixOf`
     unscopedName = Text.takeWhileEnd (/= '/') name
     registryPath = "/" <> name <> "/-/" <> unscopedName <> "-" <> version <> ".tgz"
     urlPath = do
-      (_, pieces) <- URI.uriPath =<< URI.mkURI url
+      (False, pieces) <- URI.uriPath =<< URI.mkURI url
       pure $ foldMap (("/" <>) . URI.unRText) pieces
 
 -- | Keep the lockfile key alongside the reportable dependency so peer

@@ -8,6 +8,9 @@ importers:
 
   .:
     dependencies:
+      '@acme/doohickey':
+        specifier: 1.0.0
+        version: 1.0.0
       '@acme/gadget':
         specifier: 1.0.0
         version: 1.0.0
@@ -20,14 +23,17 @@ importers:
 
 packages:
 
+  '@acme/doohickey@1.0.0':
+    resolution: {integrity: sha512-b98Wr3bnyQ4JBcFFx5tl8TQdIL5b8ah62FE0ZdyLqHf6tYdve0Y31aMuiUjZ9Co89LuYruD4mrWjVySow2DclQ==, tarball: http://127.0.0.1:8766/@acme/doohickey/-/doohickey-1.0.0.tgz/}
+
   '@acme/gadget@1.0.0':
-    resolution: {integrity: sha512-KIS3d2y+nAhmdAYWyK9fT0nzDNtrlDmxH5PIO4uh10qiKcgrsyAxsPHnvaHIKUEYpQlnoqzC5FsPTx9E3MCxOw==, tarball: http://127.0.0.1:8766/download?path=/@acme/gadget/-/gadget-1.0.0.tgz}
+    resolution: {integrity: sha512-lK1v2YTALYgOy+Yp0ucQwpF1yYrmVv3ltbp3fQW3ZWFOAGMrNTv9F024TV/61zbK2ROlcIbCedrP9OnOuO9R8A==, tarball: http://127.0.0.1:8766/download?path=/@acme/gadget/-/gadget-1.0.0.tgz}
 
   '@acme/widget@1.0.0':
-    resolution: {integrity: sha512-HjoaO+yAEsY1tBeuh9ePtCrUe+bpTfGZUi0NpnuNosQfJPYQ0yw/SoO9bRgngVzv5uUFRTHzXc8TxjEOeBRj6g==, tarball: http://127.0.0.1:8766/@acme/widget/-/@acme/widget-1.0.0.tgz}
+    resolution: {integrity: sha512-5/SV/lG/pf85YUHjbVkmaBv34Y/a1ZP3AGp+9pqSS+7dW9sJ7wHZ92iuxOhA4rLWs4vS7+SUVfVDg9GaSl5uQQ==, tarball: http://127.0.0.1:8766/@acme/widget/-/@acme/widget-1.0.0.tgz}
 
   '@octo-org/widget@1.0.0':
-    resolution: {integrity: sha512-co3KO7e84XhMWAWXCWeHhPatSW7UPejC50dBk9fVusLfKX+K0Y30YPy4sZb+L0xgk/c1+YRY2wRz8oJjQKxbIQ==, tarball: http://127.0.0.1:8766/download/@octo-org/widget/1.0.0/7190ac0a0b3313b8bae24f236137a8d681296348}
+    resolution: {integrity: sha512-yVJky760DAGZWWx1XMqje1QZlylri7RB4A1b+qIY8h5mNrGgpq8L/eQi7HGyjZnLi7OECKJqQsi5tRD8ZpS8Aw==, tarball: http://127.0.0.1:8766/download/@octo-org/widget/1.0.0/e9323ea62ce027650190a40ec0f0dcccce0bf3da}
 
   is-number@6.0.0:
     resolution: {integrity: sha512-Wu1VHeILBK8KAWJUAiSZQX94GmOE45Rg6/538fKwiloUu21KncEkYGPqob2oSZ5mUT73vLGrHQjKw3KMPwfDzg==}
@@ -38,6 +44,10 @@ packages:
     engines: {node: '>=4'}
 
 snapshots:
+
+  '@acme/doohickey@1.0.0':
+    dependencies:
+      is-odd: 3.0.1
 
   '@acme/gadget@1.0.0':
     dependencies:
