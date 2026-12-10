@@ -127,12 +127,11 @@ package as an npm dependency of that name and version.
         dev: false
 ```
 
-* A registry package can also have a `tarball` attribute beside its `integrity`: pnpm 11.23 and later keep the URL when it cannot
-rebuild it from the package name and version, as for a registry declared with a `serverType` such as `artifactory` in
-`pnpm-workspace.yaml`, and `lockfileIncludeTarballUrl` keeps it for every package. Like pnpm, CLI goes by the package key here: when
-the version in the key is a semver version, the dependency is reported as an npm dependency of that name and version, not by its URL.
-Packages in JSR's `@jsr` scope (from a `jsr:` specifier) are the exception: pnpm fetches them from npm.jsr.io, not the npm registry,
-so CLI still reports them by their URL.
+* A registry package can also have a `tarball` attribute beside its `integrity`. pnpm 11.23 and later keep the URL for a registry
+declared with a `serverType` such as `artifactory` in `pnpm-workspace.yaml`, and `lockfileIncludeTarballUrl` keeps it for every package.
+When the URL is in the npm registry's layout, `<registry>/<name>/-/<unscoped name>-<version>.tgz`, with the name and version from the
+package key, CLI reports an npm dependency of that name and version. Any other tarball URL, such as a GitHub Packages or JSR URL, is
+still reported by its URL, because the package may not be on the npm registry.
 
 ```yaml
     # Resolves to npm dependency: @sindresorhus/is with 4.6.0 version

@@ -3,7 +3,7 @@
 ## Unreleased
 
 - pnpm: packages resolved through a named registry (`npmjs:`, `gh:` or one declared in `namedRegistries`, written by pnpm 11.20 and later) are now reported under their own version, such as `is-positive@1.0.0`, instead of `npmjs:1.0.0`. ([#1892](https://github.com/fossas/fossa-cli/pull/1892))
-- pnpm: registry packages whose lockfile resolution keeps a `tarball` URL beside its `integrity` (written by pnpm 11.23 and later for a registry declared with a `serverType` such as `artifactory`, or with `lockfileIncludeTarballUrl`) are now reported under their name and version, such as `@sindresorhus/is@4.6.0`, instead of as a URL dependency. Dependencies on a tarball URL are still reported by their URL. ([#1893](https://github.com/fossas/fossa-cli/pull/1893))
+- pnpm: registry packages whose lockfile resolution keeps a `tarball` URL beside its `integrity` (written by pnpm 11.23 and later for a registry declared with a `serverType` such as `artifactory`, or with `lockfileIncludeTarballUrl`) are now reported under their name and version, such as `@sindresorhus/is@4.6.0`, instead of as a URL dependency, when the URL is in the npm registry's layout. Other tarball URLs are still reported by their URL. ([#1893](https://github.com/fossas/fossa-cli/pull/1893))
 
 ## 3.24.0
 

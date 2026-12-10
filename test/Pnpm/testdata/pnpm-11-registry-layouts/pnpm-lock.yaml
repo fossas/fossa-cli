@@ -1,0 +1,48 @@
+lockfileVersion: '9.0'
+
+settings:
+  autoInstallPeers: true
+  excludeLinksFromLockfile: false
+
+importers:
+
+  .:
+    dependencies:
+      '@acme/widget':
+        specifier: 1.0.0
+        version: 1.0.0
+      '@octo-org/widget':
+        specifier: 1.0.0
+        version: 1.0.0
+
+packages:
+
+  '@acme/widget@1.0.0':
+    resolution: {integrity: sha512-XJU9pSaMR1cnb2jF1oSG2PWikVL50qL2Y3Lh2kufPzfb3SrRRtysYXgO2CA18Fjj89z+x6cVAPr+n18FTo/S5g==, tarball: http://127.0.0.1:8766/@acme/widget/-/@acme/widget-1.0.0.tgz}
+
+  '@octo-org/widget@1.0.0':
+    resolution: {integrity: sha512-4SO75vHakI5erJFUYJTNqiE8W7iLnoPSsPgRFphnFm/zLyKm01BOy6YLGaTycPW6G1eJSCZq1VUE9ZXeLwR78w==, tarball: http://127.0.0.1:8766/download/@octo-org/widget/1.0.0/61f2da7ca1a445225b009109c0eedeee80bb2bb5}
+
+  is-number@6.0.0:
+    resolution: {integrity: sha512-Wu1VHeILBK8KAWJUAiSZQX94GmOE45Rg6/538fKwiloUu21KncEkYGPqob2oSZ5mUT73vLGrHQjKw3KMPwfDzg==}
+    engines: {node: '>=0.10.0'}
+
+  is-odd@3.0.1:
+    resolution: {integrity: sha512-CQpnWPrDwmP1+SMHXZhtLtJv90yiyVfluGsX5iNCVkrhQtU3TQHsUWPG9wkdk9Lgd5yNpAg9jQEo90CBaXgWMA==}
+    engines: {node: '>=4'}
+
+snapshots:
+
+  '@acme/widget@1.0.0':
+    dependencies:
+      is-odd: 3.0.1
+
+  '@octo-org/widget@1.0.0':
+    dependencies:
+      is-odd: 3.0.1
+
+  is-number@6.0.0: {}
+
+  is-odd@3.0.1:
+    dependencies:
+      is-number: 6.0.0

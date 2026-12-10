@@ -12,7 +12,6 @@ import Control.Effect.Diagnostics (Diagnostics, Has, context, errSupport, fatal)
 import Control.Monad (mfilter, when)
 import Data.Aeson.Types (Value, parseEither, parseJSON)
 import Data.ByteString (ByteString)
-import Data.Either (isRight)
 import Data.Foldable (for_)
 import Data.HashMap.Strict qualified as HashMap
 import Data.List (foldl')
@@ -25,7 +24,6 @@ import Data.Set qualified as Set
 import Data.String.Conversion (toString, toText)
 import Data.Text (Text)
 import Data.Text qualified as Text
-import Data.Versions (semver)
 import Data.Yaml (decodeAllEither', prettyPrintParseException)
 import DepTypes (
   DepEnvironment (EnvDevelopment, EnvProduction),
@@ -101,35 +99,21 @@ toDependency toEnv _ _ (PackageData isDev _ (GitResolve (GitResolution url rev))
 toDependency toEnv name (Just version) (PackageData isDev _ (TarballResolve _) _ _)
   | Just registryVersion <- registryQualifiedVersion version =
       toDep toEnv NodeJSType name (Just registryVersion) isDev
--- A registry package whose tarball URL pnpm cannot rebuild from its name and
--- version keeps that URL in its resolution, beside its integrity: since pnpm
--- 11.23 a registry declared with a @serverType@ of @artifactory@ (or, from
--- 11.28.9, @pnpr@) in @pnpm-workspace.yaml@ makes this the case, as does
--- @lockfileIncludeTarballUrl@ for every package.
+-- pnpm 11.23 and later keep a registry package's tarball URL beside its
+-- integrity when the registry's @serverType@ (such as @artifactory@) says the
+-- URL can't be rebuilt from the name and version; @lockfileIncludeTarballUrl@
+-- keeps it for every package. Such a URL is in the npm registry's layout, and
+-- pnpm reports the package by the name and version in its key, so CLI does too.
 --
--- At v11.23.0 @getPkgInfo@ (behind @pnpm list@) takes the name and version
--- from the key through @nameVerFromPkgSnapshot@ in lockfile/utils, whose
--- @parse()@ in deps/path accepts the version only when node-semver's
--- @valid()@ does ('semver' agrees with it on the versions pnpm writes); a real
--- tarball dependency has its URL or @file:@ path there instead. @pkgSnapshotToResolution@ picks the package's registry by its scope,
--- from @DEFAULT_REGISTRIES_BY_SCOPE@ in config/normalize-registries, which sends
--- JSR's npm scope to npm.jsr.io. An npm locator would point at npmjs, so a JSR
--- package keeps its URL.
---
--- @parse()@ ends the name at the first "@" after its first character, but
--- 'parseAtKey' splits a key at its last one. For a tarball URL that itself ends
--- in "@1.0.0", as in the key "widget@https://host/widget@1.0.0", that leaves
--- an "@" inside the name. pnpm reads the version there as a URL, so the package
--- stays a URL dependency: the same node the importer's reference to it makes.
+-- Any other tarball keeps its URL: a tarball dependency, a JSR package from
+-- npm.jsr.io, or a package from a registry with its own layout. Artifactory
+-- keeps a scoped package at "/@acme/widget/-/@acme/widget-1.0.0.tgz", and
+-- GitHub Packages at "/download/@octo-org/widget/1.0.0/<sha>". Those packages
+-- may not be on npmjs, so an npm locator could point at the wrong package.
 toDependency toEnv name maybeVersion (PackageData isDev _ (TarballResolve (TarballResolution url)) _ _) =
-  case registryVersion of
+  case mfilter (isRegistryTarball name url) (withoutPeerDepSuffix . withoutSymConstraint <$> maybeVersion) of
     Just version -> toDep toEnv NodeJSType name (Just version) isDev
     Nothing -> toDep toEnv URLType url Nothing isDev
-  where
-    registryVersion =
-      if "@jsr/" `Text.isPrefixOf` name || "@" `Text.isInfixOf` Text.drop 1 name
-        then Nothing
-        else mfilter (isRight . semver) (withoutPeerDepSuffix . withoutSymConstraint <$> maybeVersion)
 toDependency toEnv _ _ (PackageData isDev (Just name) (DirectoryResolve _) _ _) =
   toDep toEnv UserType name Nothing isDev
 toDependency toEnv name _ (PackageData isDev Nothing (DirectoryResolve _) _ _) =
@@ -158,6 +142,17 @@ toDep toEnv depType name version isDev =
 -- >> withoutSymConstraint "1.2.0_vue@3.0" = "1.2.0"
 withoutSymConstraint :: Text -> Text
 withoutSymConstraint version = fst $ Text.breakOn "_" version
+
+-- | Whether a tarball URL is where the npm registry keeps this package and
+-- version: @<registry>/<name>/-/<unscoped name>-<version>.tgz@.
+--
+-- >> isRegistryTarball "@sindresorhus/is" "https://registry.npmjs.org/@sindresorhus/is/-/is-4.6.0.tgz" "4.6.0" = True
+-- >> isRegistryTarball "@acme/widget" "https://host/@acme/widget/-/@acme/widget-1.0.0.tgz" "1.0.0" = False
+isRegistryTarball :: Text -> Text -> Text -> Bool
+isRegistryTarball name url version =
+  ("/" <> name <> "/-/" <> unscopedName <> "-" <> version <> ".tgz") `Text.isSuffixOf` url
+  where
+    unscopedName = Text.takeWhileEnd (/= '/') name
 
 -- | Keep the lockfile key alongside the reportable dependency so peer
 -- contexts remain distinct during reachability and environment propagation.
