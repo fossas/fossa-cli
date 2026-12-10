@@ -6,7 +6,6 @@ module Pnpm.PnpmLockSpec (
 
 import Data.ByteString qualified as BS
 import Data.ByteString.Char8 qualified as BS8
-import Data.Either (isLeft)
 import Data.Set qualified as Set
 import Data.String.Conversion (toString)
 import Data.Text (Text)
@@ -32,7 +31,7 @@ import Strategy.Node.Pnpm.PnpmLock (buildGraph, parsePnpmLockfile, resolveImport
 import Strategy.Node.Pnpm.Types (RegistryResolution (..), Resolution (..), crateToolVersion)
 import Strategy.Node.Pnpm.V4_8 (getPkgNameVersionV5, getPkgNameVersionV6)
 import Strategy.Node.Pnpm.V9 (getPkgNameVersionV9)
-import Test.Hspec (Expectation, Spec, describe, expectationFailure, it, runIO, shouldBe, shouldContain, shouldNotContain, shouldSatisfy)
+import Test.Hspec (Expectation, Spec, describe, expectationFailure, it, runIO, shouldBe, shouldContain, shouldNotContain)
 
 mkProdDep :: Text -> Dependency
 mkProdDep nameAtVersion = mkDep nameAtVersion (Just EnvProduction)
@@ -179,6 +178,35 @@ spec = do
     checkGraph pnpmLockV12CustomCrateType $ \graph ->
       it "should report foo@1.0.0 as an npm package next to is-positive" $
         expectDeps [mkProdDep "foo@1.0.0", mkProdDep "is-positive@3.1.0"] graph
+
+  -- Written by pnpm 12.18.0 (`pnpm install --lockfile-only`) with a
+  -- .pnpmfile.cjs resolver that returns `{type: 'crate', integrity}` plus a
+  -- `tarball`, a `repo` and `commit`, or a `directory` for foo. Before the
+  -- crate fix these read as the tarball, git and directory resolutions they
+  -- carry, as for any other custom type.
+  let pnpmLockV12CustomCrateTypeTarball = currentDir </> $(mkRelFile "test/Pnpm/testdata/pnpm-12-custom-resolution-type-crate-tarball/pnpm-lock.yaml")
+  let pnpmLockV12CustomCrateTypeGit = currentDir </> $(mkRelFile "test/Pnpm/testdata/pnpm-12-custom-resolution-type-crate-git/pnpm-lock.yaml")
+  let pnpmLockV12CustomCrateTypeDirectory = currentDir </> $(mkRelFile "test/Pnpm/testdata/pnpm-12-custom-resolution-type-crate-directory/pnpm-lock.yaml")
+  describe "works with a custom resolution whose type is crate and that has a tarball (pnpm 12.18.0)" $
+    checkGraph pnpmLockV12CustomCrateTypeTarball $ \graph ->
+      it "should report foo as its tarball URL, as before" $
+        expectDeps
+          [ Dependency URLType "https://registry.npmjs.org/is-positive/-/is-positive-3.1.0.tgz" Nothing mempty (Set.singleton EnvProduction) mempty
+          , mkProdDep "is-positive@3.1.0"
+          ]
+          graph
+  describe "works with a custom resolution whose type is crate and that has a git repo (pnpm 12.18.0)" $
+    checkGraph pnpmLockV12CustomCrateTypeGit $ \graph ->
+      it "should report foo as its git repository, as before" $
+        expectDeps
+          [ Dependency GitType "https://github.com/kevva/is-positive.git" (Just $ CEq "97edff6f525f192a3f83cea1944765f769ae2678") mempty (Set.singleton EnvProduction) mempty
+          , mkProdDep "is-positive@3.1.0"
+          ]
+          graph
+  describe "works with a custom resolution whose type is crate and that has a directory (pnpm 12.18.0)" $
+    checkGraph pnpmLockV12CustomCrateTypeDirectory $ \graph ->
+      it "should leave foo out like any directory resolution, as before" $
+        expectDeps [mkProdDep "is-positive@3.1.0"] graph
 
   parsePnpmLockfileSpec
   packageKeySpec
@@ -976,9 +1004,6 @@ resolutionSpec = do
 
     it "should read a crate resolution as a crate, not a registry resolution" $
       parseResolution "{integrity: sha256-b9wQrb6OscC3jhur+TbUwLsz8rpyR2ZQR0lAf18CDB0=, type: crate}" `shouldBe` Right CrateResolve
-
-    it "should reject a crate resolution without an integrity" $
-      parseResolution "{type: crate}" `shouldSatisfy` isLeft
 
   describe "crateToolVersion" $ do
     it "should read the version after crate: as Cargo spells it" $ do

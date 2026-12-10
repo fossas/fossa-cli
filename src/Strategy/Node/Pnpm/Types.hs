@@ -386,10 +386,13 @@ newtype DirectoryResolution = DirectoryResolution {directory :: Text} deriving (
 -- pnpm v12.29.0, where @From<ResolutionSerde> for LockfileResolution@
 -- (pnpm/crates/lockfile/src/resolution.rs) reads a resolution, a registry
 -- resolution has no @type@, and a @type: crate@ one is a @CrateResolution@
--- that must have an @integrity@.
+-- that must have an @integrity@. @CrateResolution@ is @deny_unknown_fields@,
+-- so it has nothing else; a @type: crate@ resolution with a git repo, tarball
+-- or directory comes from a pre-12.29 custom resolver and is read by those
+-- fields first, as any other custom type is.
 instance FromJSON Resolution where
   parseJSON = Yaml.withObject "Resolution" $ \obj ->
-    binaryRes obj <|> crateRes obj <|> gitRes obj <|> tarballRes obj <|> directoryRes obj <|> registryRes obj
+    binaryRes obj <|> gitRes obj <|> tarballRes obj <|> directoryRes obj <|> crateRes obj <|> registryRes obj
     where
       binaryRes :: Object -> Parser Resolution
       binaryRes obj = do
