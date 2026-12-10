@@ -70,7 +70,7 @@ import Strategy.Node.Pnpm.V4_8 (
   buildGraphConfigV678,
  )
 import Strategy.Node.Pnpm.V9 (buildGraphConfigV9)
-import Text.Megaparsec (Parsec, lookAhead, match, option, parseMaybe, skipManyTill, takeRest, takeWhileP, try)
+import Text.Megaparsec (Parsec, lookAhead, match, option, optional, parseMaybe, skipManyTill, takeRest, takeWhileP, try)
 import Text.Megaparsec.Char (char, eol, newline, space, string)
 
 -- | Label attached to direct dependencies so that hydrateDepEnvs can
@@ -419,9 +419,10 @@ decodeDocuments contents = case parseMaybe jsonMainDocument (decodeUtf8 contents
 -- | A stream whose main document is JSON, split into the YAML env document
 -- before it (empty when there is none) and the main document. pnpm finds
 -- the main document after the first document separator that follows a
--- leading @---@ (@extract_main_document@).
+-- leading @---@ (@extract_main_document@), after dropping a UTF-8
+-- byte-order mark (@normalize_lockfile_content@).
 jsonMainDocument :: Parsec Void Text (Text, Text)
-jsonMainDocument = (,) <$> option "" envDocument <*> (lookAhead (space *> char '{') *> takeRest)
+jsonMainDocument = optional (char '\xFEFF') *> ((,) <$> option "" envDocument <*> (lookAhead (space *> char '{') *> takeRest))
   where
     envDocument = try $ fst <$> match (separator *> skipManyTill line (lookAhead separator)) <* separator
     separator = try (string "---" *> eol)

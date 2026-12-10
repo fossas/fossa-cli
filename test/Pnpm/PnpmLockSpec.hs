@@ -186,7 +186,14 @@ spec = do
     -- package.json depends on is-number 7.0.0 and on
     -- `file:./vendor/<six 200-character directories>/lp`, whose package.json
     -- depends on is-odd 3.0.1. Both formats key lp by its path.
-    describe "v13 file: path" . checkGraph (currentDir </> $(mkRelFile "test/Pnpm/testdata/pnpm-13-long-key/pnpm-lock.yaml")) $ expectProd expected
+    let longKeyV13 = currentDir </> $(mkRelFile "test/Pnpm/testdata/pnpm-13-long-key/pnpm-lock.yaml")
+    describe "v13 file: path" . checkGraph longKeyV13 $ expectProd expected
+    -- pnpm strips a UTF-8 byte-order mark before it looks for a JSON document.
+    describe "v13 file: path after a byte-order mark" $ do
+      contents <- runIO $ BS.readFile (toString longKeyV13)
+      case parsePnpmLockfile ("\xEF\xBB\xBF" <> contents) of
+        Right lockfiles -> expectProd expected (buildGraph Nothing lockfiles)
+        Left err -> it "parses the lockfile" $ expectationFailure (toString err)
     describe "v9 file: path" . checkGraph (currentDir </> $(mkRelFile "test/Pnpm/testdata/pnpm-9-long-key/pnpm-lock.yaml")) $ expectProd expected
     -- package.json depends on 58 aliases of is-number 7.0.0 and on a file:
     -- package that takes each alias as a peer and depends on is-odd 3.0.1.
