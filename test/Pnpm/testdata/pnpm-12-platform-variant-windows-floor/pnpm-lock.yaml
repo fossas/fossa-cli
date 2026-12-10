@@ -1,0 +1,42 @@
+lockfileVersion: '9.0'
+
+settings:
+  autoInstallPeers: true
+  excludeLinksFromLockfile: false
+
+importers:
+
+  .:
+    dependencies:
+      '@fixture/r3-winfloor':
+        specifier: 1.0.0
+        version: 1.0.0
+
+packages:
+
+  '@fixture/r3-winfloor@1.0.0':
+    resolution:
+      type: variations
+      variants:
+        - resolution: {integrity: sha512-S1QeCFbTEiRwR/O0pxOyinTHQ1ilRDwd9O+yJBiEO5NEo9/uPAhLq3zUR1YkkZSVVgdu4ZRPs0oruaf35HVv0g==}
+          targets:
+            - any: true
+        - resolution: {integrity: sha512-Qzohik1FVYYJe8bDGABsd6s1JI7UlEmWmsGhH+Aw/L4cYxB7wtF+yvdyTd1lHFBUk651cneTgZUs+HN55Xtlrg==}
+          targets:
+            - cpu: x64
+              os: win32
+              osVersion: '10.0'
+
+  is-negative@2.1.0:
+    resolution: {integrity: sha512-+iCKT4ZcvjRnjkHnQjZ8/qfciLLGD8BFKS0GNR5VjDU6jEiwh899R0GSMkaYcuTNd7fEKXb3Qib0webe6HczNw==}
+    engines: {node: '>=0.10.0'}
+
+snapshots:
+
+  '@fixture/r3-winfloor@1.0.0': {}
+
+  '@fixture/r3-winfloor@1.0.0/variants/win32-x64-windows_10_0':
+    dependencies:
+      is-negative: 2.1.0
+
+  is-negative@2.1.0: {}

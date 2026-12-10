@@ -200,15 +200,16 @@ toResolvedDependency toEnv pkgs getPkgNameVersion mkPkg depName depVersion =
 -- some host installs it in.
 buildGraphCore :: Maybe ImporterEnvironments -> BuildGraphConfig -> PnpmLockfileBase -> Graphing Dependency
 buildGraphCore selection config base =
-  collapseNodes . sconcat $ buildHostGraph prune selection config base <$> bgcSnapshotEdges config
+  collapseNodes . sconcat $ buildHostGraph prune selection config base <$> either pure id (bgcSnapshotEdges config)
   where
     -- Every entry in `packages` is added as a deep node, so a scoped graph
     -- would otherwise still carry the whole workspace's dependencies, just
     -- with a smaller direct set, and a host's graph the packages only other
-    -- hosts install. Prune those to what the selected importers can reach on
-    -- that host. Unscoped analysis of a single graph retains every package.
+    -- hosts install, or only variants no host selects. Prune those to what
+    -- the selected importers can reach on that host. Unscoped analysis of a
+    -- lockfile without platform variants' snapshots retains every package.
     prune = case (selection, bgcSnapshotEdges config) of
-      (Nothing, _ :| []) -> id
+      (Nothing, Left _) -> id
       _ -> Graphing.pruneUnreachable
 
 buildHostGraph ::

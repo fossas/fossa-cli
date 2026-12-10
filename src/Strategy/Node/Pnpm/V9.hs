@@ -14,6 +14,7 @@ module Strategy.Node.Pnpm.V9 (
   buildGraphConfigV9,
 ) where
 
+import Data.Bifunctor (bimap)
 import Data.Containers.ListUtils (nubOrd)
 import Data.Either (partitionEithers)
 import Data.HashMap.Strict (HashMap)
@@ -91,7 +92,8 @@ buildGraphConfigV9 lockFile =
     , bgcToEnv = toEnvEmpty
     , bgcLabelingMode = LabelingOn
     , bgcSnapshotEdges =
-        HashMap.toList <$> hostSnapshots (lockfilePackages lockFile.lockfileBase) lockFile.lockfileSnapshots.snapshots
+        bimap HashMap.toList (fmap HashMap.toList) $
+          hostSnapshots (lockfilePackages lockFile.lockfileBase) lockFile.lockfileSnapshots.snapshots
     , bgcCatalogs = lockFile.lockfileCatalogs
     }
 
@@ -110,7 +112,7 @@ buildGraphConfigV9 lockFile =
 -- place of those of @<name>\@<version>(<peers>)@, if that snapshot exists.
 -- fossa-cli does this for every host in 'hosts', so that no dependency path
 -- goes through two hosts' variants. A lockfile without variant snapshots has
--- one set, its own.
+-- one set, its own ('Left').
 --
 -- pnpm also checks that the version is a registry version. pnpm writes no
 -- other variant snapshot, and only a registry version has a @variations@
@@ -119,8 +121,13 @@ buildGraphConfigV9 lockFile =
 hostSnapshots ::
   Map Text PackageData ->
   HashMap SnapshotDepName [(SnapshotDepName, SnapShotDepRev)] ->
-  NonEmpty (HashMap SnapshotDepName [(SnapshotDepName, SnapShotDepRev)])
-hostSnapshots packages allSnapshots = install <$> NonEmpty.nub (selectedOn <$> hosts platforms)
+  Either
+    (HashMap SnapshotDepName [(SnapshotDepName, SnapShotDepRev)])
+    (NonEmpty (HashMap SnapshotDepName [(SnapshotDepName, SnapShotDepRev)]))
+hostSnapshots packages allSnapshots =
+  if null variantSnapshots
+    then Left allSnapshots
+    else Right (install <$> NonEmpty.nub (selectedOn <$> hosts platforms))
   where
     (variantSnapshots, ordinary) = partitionEithers $ map classify (HashMap.toList allSnapshots)
     classify (key, edges) = maybe (Right (key, edges)) Left (variantSnapshot key edges)
@@ -161,6 +168,13 @@ variantKey = do
 -- combination of their floors and ABIs, or none of each. A host meets a
 -- floor when its version is at least as high, so these are all the
 -- combinations that select differently.
+--
+-- pnpm 12.18 links a registry package's variant for the running host
+-- (@host_platform_selector@), whose floors come from @host_floors::detect@
+-- (pnpm/crates/platform-variants/src/host_floors.rs at v12.18.0). That reads
+-- the ABI from @node@, so it is always a @node-\<abi\>@ one, and the OS
+-- version only on macOS. A floor the host doesn't report is never met, so no
+-- host selects a variant for an Electron ABI or with a Windows version floor.
 hosts :: [Platform] -> NonEmpty Platform
 hosts platforms = Platform Nothing Nothing Nothing Nothing Nothing Nothing Nothing False :| concatMap hostsOn (nubOrd $ map system native)
   where
@@ -169,9 +183,9 @@ hosts platforms = Platform Nothing Nothing Nothing Nothing Nothing Nothing Nothi
       let values field = nubOrd (Nothing : map field (filter ((== sys) . system) native))
        in Platform os cpu libc
             <$> values platformLibcVersion
-            <*> values platformOsVersion
+            <*> (if os == Just "darwin" then values platformOsVersion else [Nothing])
             <*> values platformNapi
-            <*> values platformNodeAbi
+            <*> filter (all ("node-" `Text.isPrefixOf`)) (values platformNodeAbi)
             <*> pure False
 
 system :: Platform -> (Maybe Text, Maybe Text, Maybe Text)

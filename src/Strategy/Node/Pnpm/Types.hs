@@ -617,9 +617,10 @@ data BuildGraphConfig = BuildGraphConfig
   -- ^ Derive environment from @dev@ field (or ignore for v9)
   , bgcLabelingMode :: LabelingMode
   -- ^ Whether to label direct deps for hydrateDepEnvs propagation
-  , bgcSnapshotEdges :: NonEmpty [(SnapshotDepName, [(SnapshotDepName, SnapShotDepRev)])]
-  -- ^ Additional edges from v9 snapshots: one set, or one for each host
-  -- that installs other platform variants' dependencies
+  , bgcSnapshotEdges :: Either [(SnapshotDepName, [(SnapshotDepName, SnapShotDepRev)])] (NonEmpty [(SnapshotDepName, [(SnapshotDepName, SnapShotDepRev)])])
+  -- ^ Additional edges from v9 snapshots: the lockfile's own ('Left'), or,
+  -- when it has platform variants' snapshots, one set for each host that
+  -- installs different variants ('Right')
   , bgcCatalogs :: PnpmCatalogs
   -- ^ Catalog name -> (package name -> resolved version) mappings
   }

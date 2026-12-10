@@ -234,6 +234,25 @@ spec = do
       it "should report the dependencies of the file dependency" $
         expectDeps [mkProdDep "is-positive@3.1.0"] graph
 
+  -- Written by pnpm 12.18.0. Each package's `any` archive has no
+  -- dependencies, and one variant depends on is-negative@2.1.0: for
+  -- @fixture/r3-electron, linux-x64 with the Electron ABI 127
+  -- (`linux-x64-electron127`); for @fixture/r3-winfloor, win32-x64 with
+  -- Windows 10.0 as its OS floor (`win32-x64-windows_10_0`). pnpm 12.18.0
+  -- matches floors and ABIs against `host_floors::detect`, which reads the
+  -- ABI from `node` (always `NodeAbi::Node`) and the OS version only on
+  -- macOS, so no host selects either variant: every host installs the `any`
+  -- archive, and none installs is-negative.
+  let pnpmLockV12VariantElectronAbi = currentDir </> $(mkRelFile "test/Pnpm/testdata/pnpm-12-platform-variant-electron-abi/pnpm-lock.yaml")
+  let pnpmLockV12VariantWindowsFloor = currentDir </> $(mkRelFile "test/Pnpm/testdata/pnpm-12-platform-variant-windows-floor/pnpm-lock.yaml")
+  describe "works with platform variants that no host pnpm 12.18 detects selects" $ do
+    checkGraph pnpmLockV12VariantElectronAbi $ \graph ->
+      it "should not report the dependencies of a variant for an Electron ABI" $
+        expectDeps [Dependency NodeJSType "@fixture/r3-electron" (Just $ CEq "1.0.0") mempty (Set.singleton EnvProduction) mempty] graph
+    checkGraph pnpmLockV12VariantWindowsFloor $ \graph ->
+      it "should not report the dependencies of a variant with a Windows version floor" $
+        expectDeps [Dependency NodeJSType "@fixture/r3-winfloor" (Just $ CEq "1.0.0") mempty (Set.singleton EnvProduction) mempty] graph
+
   parsePnpmLockfileSpec
   packageKeySpec
 
