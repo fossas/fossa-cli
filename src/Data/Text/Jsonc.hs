@@ -2,7 +2,7 @@ module Data.Text.Jsonc (
   stripJsonc,
 ) where
 
-import Data.Functor (($>))
+import Data.Functor (void, ($>))
 import Data.Text (Text)
 import Data.Text qualified as Text
 import Data.Void (Void)
@@ -13,8 +13,12 @@ import Text.Megaparsec (
   lookAhead,
   many,
   manyTill,
+  match,
+  notFollowedBy,
   runParser,
   satisfy,
+  skipMany,
+  skipSome,
   takeWhile1P,
   takeWhileP,
   try,
@@ -41,33 +45,29 @@ stripJsonc input = case runParser jsoncParser "jsonc" input of
   Left err -> Left (errorBundlePretty err)
   Right chunks -> Right (Text.concat chunks)
 
--- | Parse the entire JSONC input into chunks of valid JSON text.
+-- | Parse the entire JSONC input into chunks of valid JSON text. Each kept
+-- chunk is a slice of the input, so a large document is not copied one
+-- character at a time.
 jsoncParser :: Parser [Text]
-jsoncParser = manyTill chunk eof
+jsoncParser = manyTill (kept <|> dropped) eof
   where
-    chunk :: Parser Text
-    chunk =
+    kept :: Parser Text
+    kept = fst <$> match (skipSome keptPart)
+
+    dropped :: Parser Text
+    dropped = lineComment <|> blockComment <|> trailingComma
+
+    -- Anything but a comment or a trailing comma.
+    keptPart :: Parser ()
+    keptPart =
       quotedString
-        <|> lineComment
-        <|> blockComment
-        <|> trailingComma
-        <|> plainText
+        <|> void (takeWhile1P Nothing (\c -> c /= '"' && c /= '/' && c /= ','))
+        <|> (notFollowedBy (string "//" <|> string "/*") *> void (char '/'))
+        <|> (notFollowedBy trailingComma *> void (char ','))
 
--- | Parse a JSON string literal, preserving its contents verbatim.
-quotedString :: Parser Text
-quotedString = do
-  _ <- char '"'
-  contents <- manyTill stringChar (char '"')
-  pure $ "\"" <> Text.concat contents <> "\""
-  where
-    stringChar :: Parser Text
-    stringChar = escapedChar <|> (Text.singleton <$> anySingle)
-
-    escapedChar :: Parser Text
-    escapedChar = do
-      _ <- char '\\'
-      c <- anySingle
-      pure $ "\\" <> Text.singleton c
+-- | Skip a JSON string literal, including any escaped quotes in it.
+quotedString :: Parser ()
+quotedString = char '"' *> skipMany (void (takeWhile1P Nothing (\c -> c /= '"' && c /= '\\')) <|> (char '\\' *> void anySingle)) <* char '"'
 
 -- | Parse a @\/\/@ line comment and discard it.
 lineComment :: Parser Text
@@ -99,17 +99,6 @@ trailingComma = do
 
     isClosingBracket :: Char -> Bool
     isClosingBracket c = c == '}' || c == ']'
-
--- | Parse one or more characters that aren't special
--- (not a quote, slash, or comma).
-plainText :: Parser Text
-plainText = do
-  c <- anySingle
-  if c == '/'
-    then pure (Text.singleton c)
-    else do
-      rest <- takeWhileP Nothing (\x -> x /= '"' && x /= '/' && x /= ',')
-      pure $ Text.singleton c <> rest
 
 isJsonWhitespace :: Char -> Bool
 isJsonWhitespace c = c == ' ' || c == '\t' || c == '\n' || c == '\r'
