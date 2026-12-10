@@ -8,6 +8,9 @@ importers:
 
   .:
     dependencies:
+      '@acme/gadget':
+        specifier: 1.0.0
+        version: 1.0.0
       '@acme/widget':
         specifier: 1.0.0
         version: 1.0.0
@@ -17,11 +20,14 @@ importers:
 
 packages:
 
+  '@acme/gadget@1.0.0':
+    resolution: {integrity: sha512-KIS3d2y+nAhmdAYWyK9fT0nzDNtrlDmxH5PIO4uh10qiKcgrsyAxsPHnvaHIKUEYpQlnoqzC5FsPTx9E3MCxOw==, tarball: http://127.0.0.1:8766/download?path=/@acme/gadget/-/gadget-1.0.0.tgz}
+
   '@acme/widget@1.0.0':
-    resolution: {integrity: sha512-XJU9pSaMR1cnb2jF1oSG2PWikVL50qL2Y3Lh2kufPzfb3SrRRtysYXgO2CA18Fjj89z+x6cVAPr+n18FTo/S5g==, tarball: http://127.0.0.1:8766/@acme/widget/-/@acme/widget-1.0.0.tgz}
+    resolution: {integrity: sha512-HjoaO+yAEsY1tBeuh9ePtCrUe+bpTfGZUi0NpnuNosQfJPYQ0yw/SoO9bRgngVzv5uUFRTHzXc8TxjEOeBRj6g==, tarball: http://127.0.0.1:8766/@acme/widget/-/@acme/widget-1.0.0.tgz}
 
   '@octo-org/widget@1.0.0':
-    resolution: {integrity: sha512-4SO75vHakI5erJFUYJTNqiE8W7iLnoPSsPgRFphnFm/zLyKm01BOy6YLGaTycPW6G1eJSCZq1VUE9ZXeLwR78w==, tarball: http://127.0.0.1:8766/download/@octo-org/widget/1.0.0/61f2da7ca1a445225b009109c0eedeee80bb2bb5}
+    resolution: {integrity: sha512-co3KO7e84XhMWAWXCWeHhPatSW7UPejC50dBk9fVusLfKX+K0Y30YPy4sZb+L0xgk/c1+YRY2wRz8oJjQKxbIQ==, tarball: http://127.0.0.1:8766/download/@octo-org/widget/1.0.0/7190ac0a0b3313b8bae24f236137a8d681296348}
 
   is-number@6.0.0:
     resolution: {integrity: sha512-Wu1VHeILBK8KAWJUAiSZQX94GmOE45Rg6/538fKwiloUu21KncEkYGPqob2oSZ5mUT73vLGrHQjKw3KMPwfDzg==}
@@ -32,6 +38,10 @@ packages:
     engines: {node: '>=4'}
 
 snapshots:
+
+  '@acme/gadget@1.0.0':
+    dependencies:
+      is-odd: 3.0.1
 
   '@acme/widget@1.0.0':
     dependencies:

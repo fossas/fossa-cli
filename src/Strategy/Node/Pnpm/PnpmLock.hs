@@ -66,6 +66,7 @@ import Strategy.Node.Pnpm.V4_8 (
   buildGraphConfigV678,
  )
 import Strategy.Node.Pnpm.V9 (buildGraphConfigV9)
+import Text.URI qualified as URI
 
 -- | Label attached to direct dependencies so that hydrateDepEnvs can
 -- propagate environments to transitive successors. Used only for v9
@@ -146,15 +147,20 @@ withoutSymConstraint :: Text -> Text
 withoutSymConstraint version = fst $ Text.breakOn "_" version
 
 -- | Whether a tarball URL is where the npm registry keeps this package and
--- version: @<registry>/<name>/-/<unscoped name>-<version>.tgz@.
+-- version: its path is @/<name>/-/<unscoped name>-<version>.tgz@, after any
+-- path the registry itself is served under. A query string doesn't count, so
+-- @https://host/download?path=/widget/-/widget-1.0.0.tgz@ is not in this layout.
 --
 -- >> isRegistryTarball "@sindresorhus/is" "https://registry.npmjs.org/@sindresorhus/is/-/is-4.6.0.tgz" "4.6.0" = True
 -- >> isRegistryTarball "@acme/widget" "https://host/@acme/widget/-/@acme/widget-1.0.0.tgz" "1.0.0" = False
 isRegistryTarball :: Text -> Text -> Text -> Bool
-isRegistryTarball name url version =
-  ("/" <> name <> "/-/" <> unscopedName <> "-" <> version <> ".tgz") `Text.isSuffixOf` url
+isRegistryTarball name url version = maybe False (registryPath `Text.isSuffixOf`) urlPath
   where
     unscopedName = Text.takeWhileEnd (/= '/') name
+    registryPath = "/" <> name <> "/-/" <> unscopedName <> "-" <> version <> ".tgz"
+    urlPath = do
+      (_, pieces) <- URI.uriPath =<< URI.mkURI url
+      pure $ foldMap (("/" <>) . URI.unRText) pieces
 
 -- | Keep the lockfile key alongside the reportable dependency so peer
 -- contexts remain distinct during reachability and environment propagation.
