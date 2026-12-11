@@ -365,8 +365,18 @@ gomodParser = do
     -- This follows the "ignore" case of (*File).add in
     -- golang.org/x/mod/modfile/rule.go as vendored in Go 1.25.0: every line
     -- holds exactly one path, which parseString reads.
+    --
+    -- Go's lexer reads each of "()[]{}," as a token of its own, and any token
+    -- can be the path, so `ignore ,` ignores the path ",". The exceptions are
+    -- "(" after `ignore`, which always opens a block (parseStmt), and ")" at
+    -- the start of a line in a block, which always closes it (parseLineBlock).
     ignoreStatements :: Parser [Statement]
-    ignoreStatements = block "ignore" (lexeme (quotedPath <|> unquotedPath) $> IgnoreStatement)
+    ignoreStatements = do
+      _ <- lexeme (chunk "ignore")
+      parens (many (ignorePath '(' <* scn)) <|> (singleton <$> ignorePath ')')
+
+    ignorePath :: Char -> Parser Statement
+    ignorePath paren = lexeme (quotedPath <|> unquotedPath <|> void (oneOf (paren : "[]{},"))) $> IgnoreStatement
 
     -- An unquoted path is one identifier token of Go's lexer (readToken and
     -- isIdent in modfile/read.go): it ends at whitespace, at one of "()[]{},",

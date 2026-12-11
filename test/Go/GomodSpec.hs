@@ -264,6 +264,11 @@ spec_parse = do
       runParser gomodParser "" `shouldFailOn` "module m\nignore `a`\n"
       runParser gomodParser "" `shouldFailOn` "module m\nignore a'b\n"
       runParser gomodParser "" `shouldFailOn` "module m\nignore \"a\n"
+      runParser gomodParser "" `shouldFailOn` "module m\nignore ,x\n"
+      -- "(" after `ignore` always opens a block, and ")" at the start of a
+      -- block line always closes it, so neither is a path there.
+      runParser gomodParser "" `shouldFailOn` "module m\nignore (\n"
+      runParser gomodParser "" `shouldFailOn` "module m\nignore (\n\t)\n)\n"
 
 gomodWithRetract :: Gomod
 gomodWithRetract =
