@@ -1,0 +1,20 @@
+module example.com/ignored
+
+go 1.25
+
+// Directories the go command skips when matching package patterns.
+ignore ./node_modules // installed by npm
+
+ignore (
+	"third party/assets" // quoted: contains a space
+	../sibling //trailing comment, not part of the path
+	./web/dist
+	static
+)
+
+require (
+	github.com/google/uuid v1.6.0
+	golang.org/x/text v0.3.7
+)
+
+replace golang.org/x/text => golang.org/x/text v0.14.0

@@ -5,6 +5,7 @@
 - Bundler: Supports [Bundler 4.1 dependency overrides](https://github.com/ruby/rubygems/releases/tag/v4.1.0) in `Gemfile.lock`, and reports only the gems Bundler locks. ([#1891](https://github.com/fossas/fossa-cli/pull/1891))
 - pnpm: packages resolved through a named registry (`npmjs:`, `gh:` or one declared in `namedRegistries`, written by pnpm 11.20 and later) are now reported under their own version, such as `is-positive@1.0.0`, instead of `npmjs:1.0.0`. ([#1892](https://github.com/fossas/fossa-cli/pull/1892))
 - pnpm: A `crate:` tool in `devDependencies`, which pnpm 12.29+ builds from crates.io, is reported as a Cargo development dependency (`cargo+cargo-fixit$0.1.15`) instead of an npm package at version `crate:0.1.15`. ([#1902](https://github.com/fossas/fossa-cli/pull/1902))
+- Go modules: `go.mod` files with Go 1.25 `ignore` directives, or with a carriage return between the parts of a directive, no longer fail analysis. ([#1896](https://github.com/fossas/fossa-cli/pull/1896))
 
 ## 3.24.0
 
