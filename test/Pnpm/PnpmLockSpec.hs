@@ -141,6 +141,8 @@ spec = do
   let pnpmLockV9LocalDep = currentDir </> $(mkRelFile "test/Pnpm/testdata/pnpm-9-local-dep/pnpm-lock.yaml")
   let pnpmLockV9MultiVersion = currentDir </> $(mkRelFile "test/Pnpm/testdata/pnpm-9-multi-version/pnpm-lock.yaml")
   let pnpmLockV9Catalogs = currentDir </> $(mkRelFile "test/Pnpm/testdata/pnpm-9-catalogs/pnpm-lock.yaml")
+  -- Written by pnpm 11.23.0 for a project with `"x": "file:./libs/@acme/x"`.
+  let pnpmLockV9AtInPath = currentDir </> $(mkRelFile "test/Pnpm/testdata/pnpm-9-at-in-path/pnpm-lock.yaml")
 
   describe "works with v9 format" $ do
     checkGraph pnpmLockV9 pnpmLockV9GraphSpec
@@ -149,6 +151,7 @@ spec = do
     describe "local dep env propagation" $ checkGraph pnpmLockV9LocalDep pnpmLockV9LocalDepSpec
     describe "multi-version env labeling" $ checkGraph pnpmLockV9MultiVersion pnpmLockV9MultiVersionSpec
     describe "catalogs" $ checkGraph pnpmLockV9Catalogs pnpmLockV9CatalogsSpec
+    describe "file: directory with an @ in its path" $ checkGraph pnpmLockV9AtInPath pnpmLockV9AtInPathSpec
 
   let pnpmLockV11MultiDoc = currentDir </> $(mkRelFile "test/Pnpm/testdata/pnpm-11-multi-doc/pnpm-lock.yaml")
   describe "works with pnpm v11 multi-document lockfile" $
@@ -452,6 +455,8 @@ packageKeySpec = describe "package keys" $ do
     it "reads an unscoped key" $ getPkgNameVersionV9 "pkg-a@1.0.0" `shouldBe` Just ("pkg-a", "1.0.0")
     it "reads a key with a leading slash" $ getPkgNameVersionV9 "/pkg-a@1.0.0" `shouldBe` Just ("pkg-a", "1.0.0")
     it "reads a scoped key with a peer suffix" $ getPkgNameVersionV9 "@angular/core@1.0.0(babel@1.0.0)" `shouldBe` Just ("@angular/core", "1.0.0(babel@1.0.0)")
+    it "reads a file: key whose path has an @" $ getPkgNameVersionV9 "x@file:libs/@acme/x" `shouldBe` Just ("x", "file:libs/@acme/x")
+    it "reads a scoped file: key whose path has an @" $ getPkgNameVersionV9 "@acme/x@file:libs/@acme/x" `shouldBe` Just ("@acme/x", "file:libs/@acme/x")
     it "rejects a key without a version" $ getPkgNameVersionV9 "pkg-a" `shouldBe` Nothing
 
 -- A document that is valid YAML but not a valid lockfile fails the whole parse.
@@ -874,6 +879,12 @@ pnpmLockV9SharedDepSpec graph = do
 -- Bug 2 regression: transitive deps of a local (file:) package must inherit
 -- the environment from the importer that depends on it, even though the
 -- local package node itself is removed from the final graph.
+-- `pnpm list --prod` reports is-number 6.0.0 under x.
+pnpmLockV9AtInPathSpec :: Graphing Dependency -> Spec
+pnpmLockV9AtInPathSpec graph =
+  it "reports the dependencies of the file: directory" $
+    expectDirect [mkProdDep "is-number@6.0.0"] graph
+
 pnpmLockV9LocalDepSpec :: Graphing Dependency -> Spec
 pnpmLockV9LocalDepSpec graph = do
   let hasEdge :: Dependency -> Dependency -> Expectation
