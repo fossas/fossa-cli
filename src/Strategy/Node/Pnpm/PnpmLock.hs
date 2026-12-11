@@ -87,6 +87,8 @@ toDependency ::
   Dependency
 toDependency toEnv name maybeVersion (PackageData isDev _ (RegistryResolve _) _ _) =
   toRegistryDep toEnv name maybeVersion isDev
+toDependency toEnv name maybeVersion (PackageData isDev _ PlatformVariantsResolve _ _) =
+  toRegistryDep toEnv name maybeVersion isDev
 toDependency toEnv _ _ (PackageData isDev _ (GitResolve (GitResolution url rev)) _ _) =
   toDep toEnv GitType url (Just rev) isDev
 -- pnpm writes a tarball URL next to the integrity hash when it can't derive the URL from the
@@ -244,6 +246,7 @@ buildGraphCore selection BuildGraphConfig{bgcGetPkgNameVersion, bgcMkPkgKey, bgc
       -- A runtime pinned through @devEngines.runtime@ (@node\@runtime:24.19.0@)
       -- is a platform binary, not a dependency of the project: drop it here so
       -- that neither the importer that lists it nor the packages loop reports it.
+      -- A registry package with platform variants is kept; see 'Resolution'.
       pkgs =
         Map.filter (not . isBinary . resolution) $
           Map.union (Map.fromList $ mapMaybe snapshotPackage snapshotEdges) (lockfilePackages base)

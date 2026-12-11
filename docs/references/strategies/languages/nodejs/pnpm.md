@@ -168,6 +168,41 @@ CLI will infer the package name and version using `/${dependencyName}/${dependen
         engines: {node: '>=0.10.0'}
 ```
 
+* If the dependency is a registry package published with platform variants (pnpm 12.18 to 12.22 record it with a
+`type: variations` resolution that lists one archive per platform), FOSSA will analyze it as the registry package
+named by the package's key, whichever platform's archive an install would use.
+
+```yaml
+    # Resolves to npm dependency: @fixture/variant-cli with 4.0.0 version
+    '@fixture/variant-cli@4.0.0':
+      resolution:
+        type: variations
+        variants:
+          - resolution: {integrity: sha512-8FU+...}
+            targets:
+              - any: true
+          - resolution: {integrity: sha512-cs8z...}
+            targets:
+              - cpu: x64
+                os: linux
+```
+
+* A platform variant whose dependencies differ from those of the package's own archive has a snapshot of its own,
+keyed `<name>@<version>/variants/<tag>`. FOSSA does not pick the variant a particular platform installs: it reports
+the package's dependencies as those of its own snapshot plus those of every variant's snapshot. This may report a
+dependency that only another platform installs.
+
+```yaml
+snapshots:
+  # @fixture/variant-deps is reported with both ms and is-negative as dependencies
+  '@fixture/variant-deps@1.0.0':
+    dependencies:
+      ms: 2.1.3
+  '@fixture/variant-deps@1.0.0/variants/linux-x64+linux-x64-musl':
+    dependencies:
+      is-negative: 2.1.0
+```
+
 * Peer dependencies will be included in the analysis (they are treated like any other dependency).
 * Pnpm workspaces are supported.
 * Development dependencies (`dev: true`) are ignored by default from analysis. To include them in the analysis, execute CLI with `--include-unused` flag e.g. `fossa analyze --include-unused`.

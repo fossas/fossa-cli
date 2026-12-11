@@ -6,6 +6,7 @@ module Pnpm.PnpmLockSpec (
 
 import Data.ByteString qualified as BS
 import Data.ByteString.Char8 qualified as BS8
+import Data.Either (isLeft)
 import Data.Set qualified as Set
 import Data.String.Conversion (toString)
 import Data.Text (Text)
@@ -22,6 +23,7 @@ import GraphUtil (
   expectDeps,
   expectDirect,
   expectEdge,
+  expectEdges,
  )
 import Graphing (Graphing)
 import Graphing qualified
@@ -31,7 +33,7 @@ import Strategy.Node.Pnpm.PnpmLock (buildGraph, parsePnpmLockfile, resolveImport
 import Strategy.Node.Pnpm.Types (RegistryResolution (..), Resolution (..), crateToolVersion)
 import Strategy.Node.Pnpm.V4_8 (getPkgNameVersionV5, getPkgNameVersionV6)
 import Strategy.Node.Pnpm.V9 (getPkgNameVersionV9)
-import Test.Hspec (Expectation, Spec, describe, expectationFailure, it, runIO, shouldBe, shouldContain, shouldNotContain)
+import Test.Hspec (Expectation, Spec, describe, expectationFailure, it, runIO, shouldBe, shouldContain, shouldNotContain, shouldSatisfy)
 
 mkProdDep :: Text -> Dependency
 mkProdDep nameAtVersion = mkDep nameAtVersion (Just EnvProduction)
@@ -160,6 +162,42 @@ spec = do
     describe "variations resolution" $ checkGraph pnpmLockV11Runtime (pnpmLockV11RuntimeSpec "node")
     describe "binary resolution" $ checkGraph pnpmLockV11RuntimeBinary (pnpmLockV11RuntimeSpec "bun")
     resolutionSpec
+
+  -- Both lockfiles were written by pnpm 12.18.0 for a project that depends on
+  -- @fixture/variant-cli@4.0.0, published with platform variants to a pnpr
+  -- registry, and on is-positive@3.1.0. The second also pins a Node.js runtime
+  -- through devEngines.runtime, which uses the same `type: variations`
+  -- resolution with `type: binary` variants.
+  let pnpmLockV12PlatformVariants = currentDir </> $(mkRelFile "test/Pnpm/testdata/pnpm-12-platform-variants/pnpm-lock.yaml")
+  let pnpmLockV12PlatformVariantsRuntime = currentDir </> $(mkRelFile "test/Pnpm/testdata/pnpm-12-platform-variants-runtime/pnpm-lock.yaml")
+  describe "works with a registry package published with platform variants" $ do
+    checkGraph pnpmLockV12PlatformVariants pnpmLockV12PlatformVariantsSpec
+    describe "next to a devEngines.runtime entry" $
+      checkGraph pnpmLockV12PlatformVariantsRuntime pnpmLockV12PlatformVariantsSpec
+
+  -- Written by pnpm 12.18.0. @fixture/variant-deps@1.0.0's `any` archive
+  -- depends on ms@2.1.3; its linux-x64 variant depends on is-negative@2.1.0
+  -- instead, which pnpm records in a snapshot of its own,
+  -- `@fixture/variant-deps@1.0.0/variants/linux-x64+linux-x64-musl`. The
+  -- second project also has ms@2.1.3 as a devDependency. In the third,
+  -- @fixture/variant-peer@1.0.0 is a devDependency with a peer, so its
+  -- variant's snapshot key has a peer suffix,
+  -- `@fixture/variant-peer@1.0.0/variants/linux-x64(is-positive@3.1.0)`.
+  let pnpmLockV12VariantSnapshots = currentDir </> $(mkRelFile "test/Pnpm/testdata/pnpm-12-platform-variant-snapshots/pnpm-lock.yaml")
+  let pnpmLockV12VariantSnapshotsDev = currentDir </> $(mkRelFile "test/Pnpm/testdata/pnpm-12-platform-variant-snapshots-dev/pnpm-lock.yaml")
+  let pnpmLockV12VariantSnapshotsDevPeer = currentDir </> $(mkRelFile "test/Pnpm/testdata/pnpm-12-platform-variant-snapshots-dev-peer/pnpm-lock.yaml")
+  describe "works with a platform variant that has a snapshot of its own" $ do
+    checkGraph pnpmLockV12VariantSnapshots pnpmLockV12VariantSnapshotsSpec
+    checkGraph pnpmLockV12VariantSnapshotsDev pnpmLockV12VariantSnapshotsDevSpec
+    checkGraph pnpmLockV12VariantSnapshotsDevPeer pnpmLockV12VariantSnapshotsDevPeerSpec
+
+  -- Written by pnpm 12.18.0 for a project with a `file:` dependency in a
+  -- directory named `variants`, whose snapshot key holds `/variants/`.
+  let pnpmLockV12FileDepVariantsPath = currentDir </> $(mkRelFile "test/Pnpm/testdata/pnpm-12-file-dependency-variants-path/pnpm-lock.yaml")
+  describe "works with a file dependency in a directory named variants" $
+    checkGraph pnpmLockV12FileDepVariantsPath $ \graph ->
+      it "should report the dependencies of the file dependency" $
+        expectDeps [mkProdDep "is-positive@3.1.0"] graph
 
   -- Both lockfiles were written by pnpm 12.29.0 (`pnpm install`), next to the
   -- package.json they were generated from.
@@ -975,6 +1013,55 @@ pnpmLockV11RuntimeSpec runtime graph =
     it "should not report the pinned runtime as a dependency" $
       map dependencyName (Graphing.vertexList graph) `shouldNotContain` [runtime]
 
+pnpmLockV12PlatformVariantsSpec :: Graphing Dependency -> Spec
+pnpmLockV12PlatformVariantsSpec graph =
+  describe "buildGraph with a package that has platform variants" $ do
+    let variantCli = Dependency NodeJSType "@fixture/variant-cli" (Just $ CEq "4.0.0") mempty (Set.singleton EnvProduction) mempty
+    it "should report the package with platform variants as a direct dependency" $
+      expectDirect [variantCli, mkProdDep "is-positive@3.1.0"] graph
+
+    it "should report the dependencies of the package with platform variants" $ do
+      expectDeps [variantCli, mkProdDep "is-positive@3.1.0", mkProdDep "ms@2.1.3"] graph
+      expectEdge graph variantCli (mkProdDep "ms@2.1.3")
+
+    it "should not report a pinned runtime, whose variants are binaries" $
+      map dependencyName (Graphing.vertexList graph) `shouldNotContain` ["node"]
+
+variantDeps :: Dependency
+variantDeps = Dependency NodeJSType "@fixture/variant-deps" (Just $ CEq "1.0.0") mempty (Set.singleton EnvProduction) mempty
+
+pnpmLockV12VariantSnapshotsSpec :: Graphing Dependency -> Spec
+pnpmLockV12VariantSnapshotsSpec graph =
+  describe "buildGraph with a platform variant's own snapshot" $
+    it "should report the dependencies of the version's archive and of its variant" $ do
+      expectDirect [variantDeps] graph
+      expectDeps [variantDeps, mkProdDep "is-negative@2.1.0", mkProdDep "ms@2.1.3"] graph
+      expectEdges [(variantDeps, mkProdDep "is-negative@2.1.0"), (variantDeps, mkProdDep "ms@2.1.3")] graph
+
+-- ms is also a production dependency of variant-deps's own archive, so it is
+-- reported as production as well as development.
+pnpmLockV12VariantSnapshotsDevSpec :: Graphing Dependency -> Spec
+pnpmLockV12VariantSnapshotsDevSpec graph =
+  describe "buildGraph with a platform variant's own snapshot and a dev dependency" $
+    it "should report a devDependency the version's archive depends on as production" $ do
+      expectDirect [variantDeps, mkBothEnvDep "ms@2.1.3"] graph
+      expectDeps [variantDeps, mkProdDep "is-negative@2.1.0", mkBothEnvDep "ms@2.1.3"] graph
+
+pnpmLockV12VariantSnapshotsDevPeerSpec :: Graphing Dependency -> Spec
+pnpmLockV12VariantSnapshotsDevPeerSpec graph =
+  describe "buildGraph with a dev-only platform variant's own snapshot under a peer suffix" $ do
+    let variantPeer = Dependency NodeJSType "@fixture/variant-peer" (Just $ CEq "1.0.0") mempty (Set.singleton EnvDevelopment) mempty
+    it "should report the dependencies of the variant's snapshot" $
+      expectEdges
+        [ (variantPeer, mkDevDep "is-negative@2.1.0")
+        , (variantPeer, mkBothEnvDep "is-positive@3.1.0")
+        , (variantPeer, mkDevDep "ms@2.1.3")
+        ]
+        graph
+
+    it "should keep what only the dev dependency brings in dev-only" $
+      expectDeps [variantPeer, mkDevDep "is-negative@2.1.0", mkBothEnvDep "is-positive@3.1.0", mkDevDep "ms@2.1.3"] graph
+
 -- | A crate tool, reported as the crate it is built from.
 mkCargoDevDep :: Text -> Text -> Dependency
 mkCargoDevDep name version = Dependency CargoType name (Just $ CEq version) mempty (Set.singleton EnvDevelopment) mempty
@@ -1003,9 +1090,6 @@ pnpmLockV12CrateToolAliasSpec graph =
       expectDeps [mkCargoDevDep "cargo-fixit" "0.1.15", mkCargoDevDep "cargo-fixit" "0.1.17"] graph
       expectDirect [mkCargoDevDep "cargo-fixit" "0.1.15", mkCargoDevDep "cargo-fixit" "0.1.17"] graph
 
--- | The 'Resolution' parser on its own: a binary or a crate carries an
--- @integrity@ key like a registry resolution does, so it must be recognised
--- by its @type@ before the registry shape is tried.
 pnpmLockV11NamedRegistriesSpec :: Graphing Dependency -> Spec
 pnpmLockV11NamedRegistriesSpec graph =
   it "reports a package resolved through a named registry under its own version" $ do
@@ -1068,16 +1152,31 @@ pnpmLockV11NamedRegistriesTransitiveSpec graph =
     expectEdge graph (mkProdDep "loose-envify@1.4.0") (mkProdDep "js-tokens@4.0.0")
     expectEdge graph (mkProdDep "use-sync-external-store@1.2.0") (mkProdDep "react@18.2.0")
 
--- | The 'Resolution' parser on its own: a binary carries an @integrity@ key
--- like a registry resolution does, so it must be recognised by its @type@
--- before the registry shape is tried.
+-- | The 'Resolution' parser on its own: a binary or a crate carries an
+-- @integrity@ key like a registry resolution does, so it must be recognised
+-- by its @type@ before the registry shape is tried.
 resolutionSpec :: Spec
 resolutionSpec = do
   describe "Resolution parser" $ do
     let parseResolution :: BS.ByteString -> Either String Resolution
         parseResolution = either (Left . show) Right . Yaml.decodeEither'
-    it "should read a variations resolution as a binary" $
-      parseResolution "{type: variations, variants: []}" `shouldBe` Right BinaryResolve
+    it "should read a variations resolution with a binary variant as a runtime binary" $
+      parseResolution "{type: variations, variants: [{resolution: {type: binary, integrity: sha256-abc=, url: https://example.com/node.tar.gz}, targets: [{os: linux, cpu: x64}]}]}" `shouldBe` Right BinaryResolve
+
+    it "should read a variations resolution with a binary among other variants as a runtime binary" $
+      parseResolution "{type: variations, variants: [{resolution: {integrity: sha512-abc==}, targets: [{any: true}]}, {resolution: {type: binary, integrity: sha256-abc=, url: https://example.com/node.tar.gz}, targets: [{os: linux, cpu: x64}]}]}" `shouldBe` Right BinaryResolve
+
+    it "should read a variations resolution without a binary variant as a package with platform variants" $
+      parseResolution "{type: variations, variants: [{resolution: {integrity: sha512-abc==}, targets: [{any: true}]}, {resolution: {integrity: sha512-def==}, targets: [{os: linux, cpu: x64}]}]}" `shouldBe` Right PlatformVariantsResolve
+
+    it "should read a package's variants that are tarballs or git checkouts as a package with platform variants" $
+      parseResolution "{type: variations, revision: 2, variants: [{resolution: {tarball: https://cdn.example/widget-darwin-arm64.tgz, integrity: sha512-abc==}, targets: [{os: darwin, cpu: arm64}]}, {resolution: {type: git, repo: https://github.com/acme/widget, commit: abc123}, targets: [{os: linux, cpu: x64}]}]}" `shouldBe` Right PlatformVariantsResolve
+
+    it "should read a variations resolution with no variants as a package with platform variants" $
+      parseResolution "{type: variations, variants: []}" `shouldBe` Right PlatformVariantsResolve
+
+    it "should not read a variations resolution without variants" $
+      parseResolution "{type: variations}" `shouldSatisfy` isLeft
 
     it "should read a binary resolution with an integrity as a binary, not a registry resolution" $
       parseResolution "{type: binary, integrity: sha256-abc=, url: https://example.com/node.tar.gz}" `shouldBe` Right BinaryResolve
