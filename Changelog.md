@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- pnpm: the dependencies of a `file:` directory whose path contains an `@`, such as `libs/@acme/x`, are now reported as dependencies of the project. ([#1903](https://github.com/fossas/fossa-cli/pull/1903))
 - Bundler: Supports [Bundler 4.1 dependency overrides](https://github.com/ruby/rubygems/releases/tag/v4.1.0) in `Gemfile.lock`, and reports only the gems Bundler locks. ([#1891](https://github.com/fossas/fossa-cli/pull/1891))
 - pnpm: packages resolved through a named registry (`npmjs:`, `gh:` or one declared in `namedRegistries`, written by pnpm 11.20 and later) are now reported under their own version, such as `is-positive@1.0.0`, instead of `npmjs:1.0.0`. ([#1892](https://github.com/fossas/fossa-cli/pull/1892))
 
