@@ -635,10 +635,15 @@ analyze cfg = Diag.context "fossa-analyze" $ do
   -- 'uploadSuccessfulAnalysis', because only the locator the server issues
   -- there identifies the revision to the consumer. With both flags set, the two
   -- analyzers run one after the other, each through its own ficus run.
+  -- The workflow analyzers list the repository's files themselves, so they are
+  -- told the directories paths.exclude and --exclude-path name, and leave them
+  -- out. Glob entries and the default non-production directories are not
+  -- passed (see 'FicusTypes.workflowExcludedPathsEnv').
+  let excludedPaths = combinedPaths (excludeFilters (Config.filterSet cfg))
   let runWorkflow enabled phase program findings =
         ( Diag.errorBoundaryIO . diagToDebug $
             traverse
-              (\() -> timedPhase phase $ Workflow.analyzeWithWorkflow program basedir (Config.debugDir cfg) findings)
+              (\() -> timedPhase phase $ Workflow.analyzeWithWorkflow program basedir excludedPaths (Config.debugDir cfg) findings)
               (guard enabled :: Maybe ())
         )
           >>= \r -> do

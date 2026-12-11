@@ -17,6 +17,7 @@ import App.Fossa.Ficus.Types (
   WorkflowProgram (..),
   findingToWorkflowEvent,
   resultMatchesProgram,
+  workflowExcludedPathsEnv,
   workflowProgramEnv,
   workflowProgramName,
   workflowResultJson,
@@ -46,7 +47,8 @@ import Path (Abs, Dir, File, Path, Rel, mkRelFile, toFilePath, (</>))
 -- recorded in the debug bundle and returned for upload once the server has
 -- issued the revision locator; nothing is sent from here. The rendered findings
 -- document, when present, is written into the run's scratch dir for the child
--- to read.
+-- to read. @excluded@ is the directories the project excludes, relative to
+-- @target@, which the analyzer leaves out.
 analyzeWithWorkflow ::
   ( Has Debug sig m
   , Has Diagnostics sig m
@@ -55,24 +57,26 @@ analyzeWithWorkflow ::
   ) =>
   WorkflowProgram ->
   Path Abs Dir ->
+  [Path Rel Dir] ->
   Maybe FilePath ->
   Maybe Aeson.Value ->
   m Aeson.Value
-analyzeWithWorkflow program target maybeDebugDir findings =
+analyzeWithWorkflow program target excluded maybeDebugDir findings = do
+  logDebug $ "Directories the workflow analyzer leaves out: " <> pretty (Text.intercalate ", " (map (toText . toFilePath) excluded))
   withFicusBinary $ \bin ->
-    runWorkflowWith program (workflowCommand program . toText $ toPath bin) target maybeDebugDir findings
+    runWorkflowWith program (workflowCommand program excluded . toText $ toPath bin) target maybeDebugDir findings
 
 -- | @--config -@ puts the run artifact on stdin, so it never lands on the
 -- process table. ficus passes its environment through to the program, so a
 -- program's own variables ride on this command ('execFicusStreaming' applies
 -- them; the process spec pins that).
-workflowCommand :: WorkflowProgram -> Text -> Command
-workflowCommand program ficus =
+workflowCommand :: WorkflowProgram -> [Path Rel Dir] -> Text -> Command
+workflowCommand program excluded ficus =
   Command
     { cmdName = ficus
     , cmdArgs = ["x-workflow", "--config", "-"]
     , cmdAllowErr = Never
-    , cmdEnvVars = workflowProgramEnv program
+    , cmdEnvVars = workflowProgramEnv program <> workflowExcludedPathsEnv excluded
     }
 
 -- | The child runs with CWD set to the run artifact's @workingDirectory@

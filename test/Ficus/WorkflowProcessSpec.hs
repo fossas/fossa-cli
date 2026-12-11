@@ -1,4 +1,5 @@
 {-# LANGUAGE CPP #-}
+{-# LANGUAGE TemplateHaskell #-}
 
 module Ficus.WorkflowProcessSpec (spec) where
 
@@ -33,7 +34,7 @@ import Data.String.Conversion (decodeUtf8, toString, toText)
 import Data.Text (Text)
 import Data.Text qualified as Text
 import Effect.Exec (AllowErr (Never), Command (..), ExitCode (ExitFailure, ExitSuccess))
-import Path (Abs, Dir, Path, parseAbsDir, parseRelFile, toFilePath, (</>))
+import Path (Abs, Dir, Path, mkRelDir, parseAbsDir, parseRelFile, toFilePath, (</>))
 import System.Directory (getPermissions, setOwnerExecutable, setPermissions)
 import Test.Effect (expectFatal', itWithTempDir', shouldBe', shouldSatisfy')
 import Test.Hspec (Spec, describe)
@@ -205,7 +206,7 @@ streamingSpec = describe "execFicusStreaming" $ do
             "[ \"$CRYPTO_USAGE_TIME_BUDGET_SECONDS\" = 1620 ] || exit 9; [ -n \"$HOME\" ] || exit 10"
             happyPayloads
         )
-    let cmd = workflowCommand CryptoAnalyzer (cmdName script)
+    let cmd = workflowCommand CryptoAnalyzer [] (cmdName script)
     (_, exitCode, _) <-
       execFicusStreaming tmpDir cmd (Just runArtifactBytes) Nothing "fossa.ficus-workflow" collectMessages ([] :: [FicusMessage])
     exitCode `shouldBe'` ExitSuccess
@@ -218,7 +219,20 @@ streamingSpec = describe "execFicusStreaming" $ do
             "[ \"$AI_INVENTORY_TIME_BUDGET_SECONDS\" = 1620 ] || exit 9; [ -z \"$CRYPTO_USAGE_TIME_BUDGET_SECONDS\" ] || exit 11; [ -n \"$HOME\" ] || exit 10"
             happyPayloads
         )
-    let cmd = workflowCommand AiAnalyzer (cmdName script)
+    let cmd = workflowCommand AiAnalyzer [] (cmdName script)
+    (_, exitCode, _) <-
+      execFicusStreaming tmpDir cmd (Just runArtifactBytes) Nothing "fossa.ficus-workflow" collectMessages ([] :: [FicusMessage])
+    exitCode `shouldBe'` ExitSuccess
+
+  itWithTempDir' "runs ficus with the project's excluded directories beside the crypto budget" $ \tmpDir -> do
+    script <-
+      writeFakeFicusScript
+        tmpDir
+        ( fakeFicusGuarded
+            "[ \"$FOSSA_ANALYZER_EXCLUDED_PATHS\" = '[\"rules/\"]' ] || exit 9; [ \"$CRYPTO_USAGE_TIME_BUDGET_SECONDS\" = 1620 ] || exit 11"
+            happyPayloads
+        )
+    let cmd = workflowCommand CryptoAnalyzer [$(mkRelDir "rules")] (cmdName script)
     (_, exitCode, _) <-
       execFicusStreaming tmpDir cmd (Just runArtifactBytes) Nothing "fossa.ficus-workflow" collectMessages ([] :: [FicusMessage])
     exitCode `shouldBe'` ExitSuccess
@@ -228,7 +242,7 @@ streamingSpec = describe "execFicusStreaming" $ do
       writeFakeFicusScript
         tmpDir
         (fakeFicusGuarded "[ -z \"$CRYPTO_USAGE_TIME_BUDGET_SECONDS\" ] || exit 9; [ -n \"$HOME\" ] || exit 10" happyPayloads)
-    let cmd = workflowCommand DependencyUsageAnalyzer (cmdName script)
+    let cmd = workflowCommand DependencyUsageAnalyzer [] (cmdName script)
     (_, exitCode, _) <-
       execFicusStreaming tmpDir cmd (Just runArtifactBytes) Nothing "fossa.ficus-workflow" collectMessages ([] :: [FicusMessage])
     exitCode `shouldBe'` ExitSuccess

@@ -1,4 +1,5 @@
 {-# LANGUAGE CPP #-}
+{-# LANGUAGE TemplateHaskell #-}
 
 module Ficus.WorkflowSpec (spec) where
 
@@ -8,7 +9,9 @@ import App.Fossa.Ficus.Types (
   WorkflowEvent (..),
   WorkflowProgram (..),
   WorkflowTimeouts (WorkflowTimeouts),
+  excludedPathsVariable,
   findingToWorkflowEvent,
+  workflowExcludedPathsEnv,
   workflowProgramEnv,
   workflowProgramName,
   workflowProgramTimeouts,
@@ -23,7 +26,7 @@ import Data.Map.Strict qualified as Map
 import Data.String.Conversion (decodeUtf8)
 import Data.Text (Text)
 import Data.Text qualified as Text
-import Path (Abs, Dir, Path, parseAbsDir, toFilePath, (</>))
+import Path (Abs, Dir, Path, mkRelDir, parseAbsDir, toFilePath, (</>))
 import Path.IO qualified as PIO
 import System.Directory (doesFileExist)
 import Test.Hspec (Spec, describe, it, shouldBe, shouldReturn, shouldSatisfy)
@@ -103,6 +106,18 @@ spec = do
     it "gives the AI analyzer room for model calls and tells it its budget" $ do
       workflowProgramTimeouts AiAnalyzer `shouldBe` Just (WorkflowTimeouts 600 1800)
       workflowProgramEnv AiAnalyzer `shouldBe` Map.singleton "AI_INVENTORY_TIME_BUDGET_SECONDS" "1620"
+
+  describe "excluded paths" $ do
+    -- The expectation renders the paths, as the artifact expectations above do,
+    -- so it holds on Windows, where they render with backslashes.
+    it "tells the analyzer the project's excluded directories, as a JSON array" $ do
+      let excluded = [$(mkRelDir "packages/opengrep/rules"), $(mkRelDir "vendor")]
+          rendered = decodeUtf8 (Aeson.encode (map toFilePath excluded))
+      workflowExcludedPathsEnv excluded `shouldBe` Map.singleton excludedPathsVariable rendered
+      rendered `shouldSatisfy` Text.isInfixOf "opengrep"
+
+    it "sets nothing when the project excludes nothing" $
+      workflowExcludedPathsEnv [] `shouldBe` mempty
 
   describe "workflow programs" $ do
     -- ficus accepts exactly these names (WorkflowProgram in

@@ -33,6 +33,8 @@ module App.Fossa.Ficus.Types (
   workflowRunArtifact,
   workflowProgramTimeouts,
   workflowProgramEnv,
+  excludedPathsVariable,
+  workflowExcludedPathsEnv,
   findingToWorkflowEvent,
   workflowProgramName,
   workflowResultJson,
@@ -40,17 +42,18 @@ module App.Fossa.Ficus.Types (
 ) where
 
 import App.Types (ProjectRevision)
-import Data.Aeson (FromJSON (parseJSON), ToJSON (toJSON), Value (Object), decodeStrictText, object, withObject, withText, (.=))
+import Data.Aeson (FromJSON (parseJSON), ToJSON (toJSON), Value (Object), decodeStrictText, encode, object, withObject, withText, (.=))
 import Data.Aeson.KeyMap qualified as KeyMap
 import Data.Aeson.Types (Parser, (.:), (.:?))
+import Data.ByteString.Lazy qualified as BL
 import Data.Map.Strict (Map)
 import Data.Map.Strict qualified as Map
-import Data.String.Conversion (toString, toText)
+import Data.String.Conversion (decodeUtf8, toString, toText)
 import Data.Text (Text)
 import Data.Text qualified as Text
 import Fossa.API.Types
 import GHC.Generics (Generic)
-import Path (Abs, Dir, Path, toFilePath)
+import Path (Abs, Dir, Path, Rel, toFilePath)
 import Srclib.Types (SourceUnit)
 import Text.URI
 import Types (GlobFilter)
@@ -379,6 +382,27 @@ workflowProgramEnv program = case (program, workflowProgramTimeouts program) of
     budget variable timeouts =
       Map.singleton variable . toText . show $
         workflowTotalTimeoutSeconds timeouts - 180
+
+-- | The variable that tells a workflow analyzer which directories the project
+-- names in @paths.exclude@ (in @.fossa.yml@) or @--exclude-path@: a JSON array
+-- of paths relative to the analyzed directory. Only those literal directories
+-- are passed: glob entries, @paths.only@, target filters and the default
+-- non-production directories the dependency scan skips are not. A contract
+-- with the analyzer (@EXCLUDED_PATHS_VARIABLE@ in its
+-- @packages/repository-agent/src/repositoryTools.ts@), whose file listings
+-- leave those directories out.
+excludedPathsVariable :: Text
+excludedPathsVariable = "FOSSA_ANALYZER_EXCLUDED_PATHS"
+
+-- | The project's excluded directories, in 'excludedPathsVariable'. Set for
+-- every workflow program, since each lists the repository's files itself (the
+-- dependency-usage analyzer's codebase-exposure step included), and only when
+-- the project excludes something.
+workflowExcludedPathsEnv :: [Path Rel Dir] -> Map Text Text
+workflowExcludedPathsEnv excluded
+  | null excluded = Map.empty
+  | otherwise =
+      Map.singleton excludedPathsVariable . decodeUtf8 . BL.toStrict . encode $ map toFilePath excluded
 
 -- | The analyzers @ficus x-workflow@ downloads and runs. Each is its own
 -- executable in the analyzer release; ficus picks the release asset by the
