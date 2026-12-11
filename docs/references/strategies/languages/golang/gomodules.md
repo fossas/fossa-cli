@@ -117,7 +117,7 @@ The `go.mod` [file has a number of directives](https://go.dev/doc/modules/gomod-
 - toolchain - Specifies the toolchain to use during compilation. 
 - tool - Developer tools that should be imported with the project. Developer tools are excluded by default.
 - godebug - Specifies default GODEBUG settings.
-- ignore - Directories the go command skips when it matches package patterns. They do not change the module's dependencies.
+- ignore - Directories the go command skips when it matches package patterns such as `all` and `./...`.
 
 ### Why do I see a dependency in `go.mod`, but it is not reflected in FOSSA?
 

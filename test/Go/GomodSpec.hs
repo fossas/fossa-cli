@@ -269,6 +269,9 @@ spec_parse = do
       -- block line always closes it, so neither is a path there.
       runParser gomodParser "" `shouldFailOn` "module m\nignore (\n"
       runParser gomodParser "" `shouldFailOn` "module m\nignore (\n\t)\n)\n"
+      runParser gomodParser "" `shouldFailOn` "module m\nignore (\n\t./a ./b\n)\n"
+      -- An unclosed ignore block must not take in the require block after it.
+      runParser gomodParser "" `shouldFailOn` "module m\nignore (\n\t./a\nrequire (\n\tx.org/y v1.0.0\n)\n"
 
 gomodWithRetract :: Gomod
 gomodWithRetract =

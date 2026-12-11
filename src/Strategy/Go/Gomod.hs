@@ -51,7 +51,7 @@ import Strategy.Go.Types (
   mkGolangPackage,
  )
 import Text.Megaparsec (
-  MonadParsec (eof, notFollowedBy, takeWhile1P, try),
+  MonadParsec (eof, lookAhead, notFollowedBy, takeWhile1P, try),
   Parsec,
   anySingle,
   between,
@@ -370,10 +370,12 @@ gomodParser = do
     -- can be the path, so `ignore ,` ignores the path ",". The exceptions are
     -- "(" after `ignore`, which always opens a block (parseStmt), and ")" at
     -- the start of a line in a block, which always closes it (parseLineBlock).
+    -- A line in a block must end after its one path; otherwise an unclosed
+    -- `ignore (` would read a following `require (` block as ignore paths.
     ignoreStatements :: Parser [Statement]
     ignoreStatements = do
       _ <- lexeme (chunk "ignore")
-      parens (many (ignorePath '(' <* scn)) <|> (singleton <$> ignorePath ')')
+      parens (many (ignorePath '(' <* lookAhead (char '\n') <* scn)) <|> (singleton <$> ignorePath ')')
 
     ignorePath :: Char -> Parser Statement
     ignorePath paren = lexeme (quotedPath <|> unquotedPath <|> void (oneOf (paren : "[]{},"))) $> IgnoreStatement
