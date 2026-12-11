@@ -207,6 +207,7 @@ snapshots:
 * Pnpm workspaces are supported.
 * Development dependencies (`dev: true`) are ignored by default from analysis. To include them in the analysis, execute CLI with `--include-unused` flag e.g. `fossa analyze --include-unused`.
 * Optional dependencies are included in the analysis by default. They can be ignored in FOSSA UI.
+* A Rust tool that pnpm 12.29+ builds from crates.io (`"cargo-fixit": "crate:cargo-fixit@0.1.15"` in `devDependencies`, locked as `cargo-fixit@crate:0.1.15`) is reported as the Cargo crate it is built from, `cargo+cargo-fixit$0.1.15`, in the development environment. The crates its own `Cargo.lock` pins are not recorded in `pnpm-lock.yaml`, so they are not reported. Prebuilt tools (`aqua:`, `gh-release:`) and runtimes (`runtime:`) are not reported.
 * `fossa-cli` supports lockFileVersion: 4.x, 5.x, 6.x, 7.x, 8.x, and 9.x.
 
 ### Workspace Build Targets

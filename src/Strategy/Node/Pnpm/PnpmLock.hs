@@ -27,7 +27,7 @@ import Data.Text qualified as Text
 import Data.Yaml (decodeAllEither', prettyPrintParseException)
 import DepTypes (
   DepEnvironment (EnvDevelopment, EnvProduction),
-  DepType (GitType, NodeJSType, URLType, UserType),
+  DepType (CargoType, GitType, NodeJSType, URLType, UserType),
   Dependency (Dependency, dependencyEnvironments, dependencyType),
   VerConstraint (CEq),
   insertEnvironment,
@@ -57,6 +57,7 @@ import Strategy.Node.Pnpm.Types (
   ProjectMapDepMetadata (..),
   Resolution (..),
   TarballResolution (..),
+  crateToolVersion,
   registryQualifiedVersion,
   resolveCatalogVersion,
   withoutPeerDepSuffix,
@@ -85,9 +86,9 @@ toDependency ::
   PackageData ->
   Dependency
 toDependency toEnv name maybeVersion (PackageData isDev _ (RegistryResolve _) _ _) =
-  registryDep toEnv name maybeVersion isDev
+  toRegistryDep toEnv name maybeVersion isDev
 toDependency toEnv name maybeVersion (PackageData isDev _ PlatformVariantsResolve _ _) =
-  registryDep toEnv name maybeVersion isDev
+  toRegistryDep toEnv name maybeVersion isDev
 toDependency toEnv _ _ (PackageData isDev _ (GitResolve (GitResolution url rev)) _ _) =
   toDep toEnv GitType url (Just rev) isDev
 -- pnpm writes a tarball URL next to the integrity hash when it can't derive the URL from the
@@ -106,9 +107,36 @@ toDependency toEnv name _ (PackageData isDev Nothing (DirectoryResolve _) _ _) =
 -- should one ever reach here.
 toDependency toEnv name _ (PackageData isDev _ BinaryResolve _ _) =
   toDep toEnv UserType name Nothing isDev
+-- A crate tool is reported as the crate it is built from, not dropped like the
+-- binary tools above. pnpm downloads that crate's archive from crates.io and
+-- compiles it on the machine, and the key names it exactly: the key's name is
+-- the crate's, and its version is Cargo's. A Cargo locator lets FOSSA look up
+-- the crate, which an @aqua:@ or @gh-release:@ binary has no counterpart for.
+-- pnpm accepts @crate:@ only in a project's @devDependencies@, so it is a
+-- development dependency. The crates the crate's own @Cargo.lock@ pins are not
+-- in @pnpm-lock.yaml@ and are not reported.
+--
+-- A crate resolution under a key without a @crate:@ version is not a crate
+-- tool. pnpm v12.29.0 rejects that pairing in @shape_mismatch_reason@
+-- (pnpm/crates/lockfile-verification/src/verify_lockfile_resolutions/candidates.rs),
+-- but pnpm before 12.29.0 wrote it for a custom resolver that returned
+-- @{type: 'crate', integrity}@, since @crate@ was not a built-in type yet.
+-- Such an entry is reported as the registry package it was read as before
+-- crate tools existed.
+toDependency toEnv name maybeVersion (PackageData isDev _ CrateResolve _ _) =
+  case crateToolVersion =<< maybeVersion of
+    Just version -> toDep toEnv CargoType name (Just version) isDev
+    Nothing -> toRegistryDep toEnv name maybeVersion isDev
 
-registryDep :: (Bool -> Set.Set DepEnvironment) -> Text -> Maybe Text -> Bool -> Dependency
-registryDep toEnv name maybeVersion = toDep toEnv NodeJSType name (reportedVersion <$> maybeVersion)
+-- | Construct a 'Dependency' for a package from the npm registry.
+toRegistryDep ::
+  (Bool -> Set.Set DepEnvironment) ->
+  Text ->
+  Maybe Text ->
+  Bool ->
+  Dependency
+toRegistryDep toEnv name maybeVersion =
+  toDep toEnv NodeJSType name (reportedVersion <$> maybeVersion)
   where
     -- A named-registry version (@work:1.0.0@) is read before the cuts below:
     -- its registry name may contain the underscore 'withoutSymConstraint'
