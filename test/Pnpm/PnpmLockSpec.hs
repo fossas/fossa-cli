@@ -13,7 +13,7 @@ import Data.Text qualified as Text
 import Data.Yaml qualified as Yaml
 import DepTypes (
   DepEnvironment (EnvDevelopment, EnvProduction),
-  DepType (GitType, NodeJSType, URLType),
+  DepType (CargoType, GitType, NodeJSType, URLType),
   Dependency (..),
   VerConstraint (CEq),
  )
@@ -28,7 +28,7 @@ import Graphing qualified
 import Path (Abs, File, Path, mkRelFile, (</>))
 import Path.IO (getCurrentDir)
 import Strategy.Node.Pnpm.PnpmLock (buildGraph, parsePnpmLockfile, resolveImporterKey)
-import Strategy.Node.Pnpm.Types (RegistryResolution (..), Resolution (..))
+import Strategy.Node.Pnpm.Types (RegistryResolution (..), Resolution (..), crateToolVersion)
 import Strategy.Node.Pnpm.V4_8 (getPkgNameVersionV5, getPkgNameVersionV6)
 import Strategy.Node.Pnpm.V9 (getPkgNameVersionV9)
 import Test.Hspec (Expectation, Spec, describe, expectationFailure, it, runIO, shouldBe, shouldContain, shouldNotContain)
@@ -161,6 +161,52 @@ spec = do
     describe "binary resolution" $ checkGraph pnpmLockV11RuntimeBinary (pnpmLockV11RuntimeSpec "bun")
     resolutionSpec
 
+  -- Both lockfiles were written by pnpm 12.29.0 (`pnpm install`), next to the
+  -- package.json they were generated from.
+  let pnpmLockV12CrateTool = currentDir </> $(mkRelFile "test/Pnpm/testdata/pnpm-12-crate-tool/pnpm-lock.yaml")
+  let pnpmLockV12CrateToolAlias = currentDir </> $(mkRelFile "test/Pnpm/testdata/pnpm-12-crate-tool-alias/pnpm-lock.yaml")
+  describe "works with a crate: tool in a pnpm lockfile" $ do
+    checkGraph pnpmLockV12CrateTool pnpmLockV12CrateToolSpec
+    describe "under an alias" $ checkGraph pnpmLockV12CrateToolAlias pnpmLockV12CrateToolAliasSpec
+
+  -- Written by pnpm 12.18.0 (`pnpm install --lockfile-only`) with a
+  -- .pnpmfile.cjs resolver that returns `{type: 'crate', integrity}` for foo.
+  -- Before 12.29.0 `crate` was not a built-in type, so pnpm recorded it as a
+  -- custom resolution under the plain key `foo@1.0.0`.
+  let pnpmLockV12CustomCrateType = currentDir </> $(mkRelFile "test/Pnpm/testdata/pnpm-12-custom-resolution-type-crate/pnpm-lock.yaml")
+  describe "works with a custom resolution whose type is crate (pnpm 12.18.0)" $
+    checkGraph pnpmLockV12CustomCrateType $ \graph ->
+      it "should report foo@1.0.0 as an npm package next to is-positive" $
+        expectDeps [mkProdDep "foo@1.0.0", mkProdDep "is-positive@3.1.0"] graph
+
+  -- Written by pnpm 12.18.0 (`pnpm install --lockfile-only`) with a
+  -- .pnpmfile.cjs resolver that returns `{type: 'crate', integrity}` plus a
+  -- `tarball`, a `repo` and `commit`, or a `directory` for foo. Before the
+  -- crate fix these read as the tarball, git and directory resolutions they
+  -- carry, as for any other custom type.
+  let pnpmLockV12CustomCrateTypeTarball = currentDir </> $(mkRelFile "test/Pnpm/testdata/pnpm-12-custom-resolution-type-crate-tarball/pnpm-lock.yaml")
+  let pnpmLockV12CustomCrateTypeGit = currentDir </> $(mkRelFile "test/Pnpm/testdata/pnpm-12-custom-resolution-type-crate-git/pnpm-lock.yaml")
+  let pnpmLockV12CustomCrateTypeDirectory = currentDir </> $(mkRelFile "test/Pnpm/testdata/pnpm-12-custom-resolution-type-crate-directory/pnpm-lock.yaml")
+  describe "works with a custom resolution whose type is crate and that has a tarball (pnpm 12.18.0)" $
+    checkGraph pnpmLockV12CustomCrateTypeTarball $ \graph ->
+      it "should report foo as its tarball URL, as before" $
+        expectDeps
+          [ Dependency URLType "https://registry.npmjs.org/is-positive/-/is-positive-3.1.0.tgz" Nothing mempty (Set.singleton EnvProduction) mempty
+          , mkProdDep "is-positive@3.1.0"
+          ]
+          graph
+  describe "works with a custom resolution whose type is crate and that has a git repo (pnpm 12.18.0)" $
+    checkGraph pnpmLockV12CustomCrateTypeGit $ \graph ->
+      it "should report foo as its git repository, as before" $
+        expectDeps
+          [ Dependency GitType "https://github.com/kevva/is-positive.git" (Just $ CEq "97edff6f525f192a3f83cea1944765f769ae2678") mempty (Set.singleton EnvProduction) mempty
+          , mkProdDep "is-positive@3.1.0"
+          ]
+          graph
+  describe "works with a custom resolution whose type is crate and that has a directory (pnpm 12.18.0)" $
+    checkGraph pnpmLockV12CustomCrateTypeDirectory $ \graph ->
+      it "should leave foo out like any directory resolution, as before" $
+        expectDeps [mkProdDep "is-positive@3.1.0"] graph
   -- Both lockfiles were written by `pnpm install --lockfile-only`. The first,
   -- by pnpm 11.20.0, has `"is-positive": "npmjs:^1.0.0"`,
   -- `"positive": "npmjs:is-positive@^3.1.0"`, `"is-odd": "npmjs:^3.0.1"` and
@@ -929,6 +975,37 @@ pnpmLockV11RuntimeSpec runtime graph =
     it "should not report the pinned runtime as a dependency" $
       map dependencyName (Graphing.vertexList graph) `shouldNotContain` [runtime]
 
+-- | A crate tool, reported as the crate it is built from.
+mkCargoDevDep :: Text -> Text -> Dependency
+mkCargoDevDep name version = Dependency CargoType name (Just $ CEq version) mempty (Set.singleton EnvDevelopment) mempty
+
+-- | The project lists @is-positive@ in @dependencies@ and
+-- @"cargo-fixit": "crate:cargo-fixit\@0.1.15"@ in @devDependencies@; pnpm
+-- locks the crate as @cargo-fixit\@crate:0.1.15@ with a @type: crate@
+-- resolution.
+pnpmLockV12CrateToolSpec :: Graphing Dependency -> Spec
+pnpmLockV12CrateToolSpec graph =
+  describe "buildGraph with a <name>@crate:<version> package" $ do
+    it "should report the crate tool as a Cargo development dependency, next to the npm dependency" $
+      expectDeps [mkProdDep "is-positive@3.1.0", mkCargoDevDep "cargo-fixit" "0.1.15"] graph
+
+    it "should report both as direct dependencies" $
+      expectDirect [mkProdDep "is-positive@3.1.0", mkCargoDevDep "cargo-fixit" "0.1.15"] graph
+
+-- | The project lists @"fixit": "crate:cargo-fixit\@0.1.15"@ and
+-- @"cargo-fixit": "crate:cargo-fixit\@^0.1"@. pnpm keys a crate by the
+-- crate's name, so the alias's importer version names the key in full
+-- (@cargo-fixit\@crate:0.1.15@).
+pnpmLockV12CrateToolAliasSpec :: Graphing Dependency -> Spec
+pnpmLockV12CrateToolAliasSpec graph =
+  describe "buildGraph with a crate tool under an alias" $
+    it "should report each crate under its own name" $ do
+      expectDeps [mkCargoDevDep "cargo-fixit" "0.1.15", mkCargoDevDep "cargo-fixit" "0.1.17"] graph
+      expectDirect [mkCargoDevDep "cargo-fixit" "0.1.15", mkCargoDevDep "cargo-fixit" "0.1.17"] graph
+
+-- | The 'Resolution' parser on its own: a binary or a crate carries an
+-- @integrity@ key like a registry resolution does, so it must be recognised
+-- by its @type@ before the registry shape is tried.
 pnpmLockV11NamedRegistriesSpec :: Graphing Dependency -> Spec
 pnpmLockV11NamedRegistriesSpec graph =
   it "reports a package resolved through a named registry under its own version" $ do
@@ -995,7 +1072,7 @@ pnpmLockV11NamedRegistriesTransitiveSpec graph =
 -- like a registry resolution does, so it must be recognised by its @type@
 -- before the registry shape is tried.
 resolutionSpec :: Spec
-resolutionSpec =
+resolutionSpec = do
   describe "Resolution parser" $ do
     let parseResolution :: BS.ByteString -> Either String Resolution
         parseResolution = either (Left . show) Right . Yaml.decodeEither'
@@ -1007,6 +1084,22 @@ resolutionSpec =
 
     it "should still read a registry resolution" $
       parseResolution "{integrity: sha512-abc==}" `shouldBe` Right (RegistryResolve (RegistryResolution "sha512-abc=="))
+
+    it "should read a crate resolution as a crate, not a registry resolution" $
+      parseResolution "{integrity: sha256-b9wQrb6OscC3jhur+TbUwLsz8rpyR2ZQR0lAf18CDB0=, type: crate}" `shouldBe` Right CrateResolve
+
+  describe "crateToolVersion" $ do
+    it "should read the version after crate: as Cargo spells it" $ do
+      crateToolVersion "crate:0.1.15" `shouldBe` Just "0.1.15"
+      crateToolVersion "crate:1.0.0+001" `shouldBe` Just "1.0.0+001"
+
+    it "should leave out the patch_hash suffix of a patched crate tool" $
+      crateToolVersion "crate:0.1.15(patch_hash=0e9f6b2c)" `shouldBe` Just "0.1.15"
+
+    it "should not read a version that is not a crate tool's" $ do
+      crateToolVersion "0.1.15" `shouldBe` Nothing
+      crateToolVersion "runtime:1.2.3" `shouldBe` Nothing
+      crateToolVersion "crate:" `shouldBe` Nothing
 
 -- Bug 3 regression: when two workspace packages depend on different versions
 -- of the same package (one prod, one dev), each version must receive only its
