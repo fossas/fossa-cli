@@ -27,6 +27,7 @@ module Strategy.Node.Pnpm.Types (
   TarballResolution (..),
   RegistryResolution (..),
   DirectoryResolution (..),
+  crateToolVersion,
 
   -- * Graph configuration
   LabelingMode (..),
@@ -34,14 +35,15 @@ module Strategy.Node.Pnpm.Types (
 
   -- * Helpers
   withoutPeerDepSuffix,
+  registryQualifiedVersion,
 ) where
 
 import Control.Applicative ((<|>))
-
+import Control.Monad (unless, void, when)
 import Data.Aeson (FromJSON (..), withObject)
 import Data.Aeson.Extra (TextLike (..))
 import Data.Aeson.KeyMap (toHashMapText)
-import Data.Char (isDigit)
+import Data.Char (isAsciiLower, isAsciiUpper, isDigit, isSpace)
 import Data.HashMap.Strict qualified as HashMap
 import Data.Map (Map)
 import Data.Map qualified as Map
@@ -50,9 +52,12 @@ import Data.Set qualified as Set
 import Data.String.Conversion (toString)
 import Data.Text (Text)
 import Data.Text qualified as Text
+import Data.Void (Void)
 import Data.Yaml (Object, Parser, (.!=), (.:), (.:?))
 import Data.Yaml qualified as Yaml
 import DepTypes (DepEnvironment)
+import Text.Megaparsec (Parsec, between, chunk, eof, many, optional, parseMaybe, satisfy, sepBy1, takeRest, takeWhile1P, takeWhileP, (<?>))
+import Text.Megaparsec.Char (char)
 import Text.Read (readMaybe)
 
 -- | Pnpm Lockfile
@@ -354,11 +359,26 @@ data Resolution
   | RegistryResolve RegistryResolution
   | TarballResolve TarballResolution
   | DirectoryResolve DirectoryResolution
+  | -- | A registry package version published with platform variants: pnpm
+    -- 12.18 to 12.22 record it as
+    -- @resolution: {type: variations, variants: [...]}@, one archive per
+    -- platform plus the version's own archive, the variant whose @targets@ is
+    -- @[{any: true}]@ (pnpm 12.23 removed the format). It is the package its
+    -- key names, whichever archive a host installs. A variant with
+    -- dependencies of its own has a snapshot of its own; see
+    -- 'Strategy.Node.Pnpm.V9'.
+    PlatformVariantsResolve
   | -- | A platform binary rather than an npm package: pnpm 10.14+ records a
     -- runtime declared in @devEngines.runtime@ (e.g. @node\@runtime:24.19.0@)
-    -- with @resolution: {type: variations, variants: [...]}@, one download per
-    -- platform and no top-level @integrity@ or @tarball@.
+    -- with @resolution: {type: variations, variants: [...]}@ whose variants are
+    -- @type: binary@ downloads, one per platform, or with a single
+    -- @type: binary@ resolution.
     BinaryResolve
+  | -- | A tool pnpm 12.29+ builds from a crate's sources and links into
+    -- @node_modules/.bin@. Its key, @cargo-fixit\@crate:0.1.15@, names the
+    -- crate and its version; the resolution holds only the @integrity@ of the
+    -- crate's archive: @{integrity: sha256-..., type: crate}@.
+    CrateResolve
   deriving (Show, Eq, Ord)
 
 data GitResolution = GitResolution
@@ -373,16 +393,58 @@ newtype RegistryResolution = RegistryResolution {integrity :: Text} deriving (Sh
 
 newtype DirectoryResolution = DirectoryResolution {directory :: Text} deriving (Show, Eq, Ord)
 
+-- | A crate resolution carries an @integrity@ like a registry resolution, so
+-- it is told apart by its @type@ before the registry shape is tried. As in
+-- pnpm v12.29.0, where @From<ResolutionSerde> for LockfileResolution@
+-- (pnpm/crates/lockfile/src/resolution.rs) reads a resolution, a registry
+-- resolution has no @type@, and a @type: crate@ one is a @CrateResolution@
+-- that must have an @integrity@. @CrateResolution@ is @deny_unknown_fields@,
+-- so it has nothing else; a @type: crate@ resolution with a git repo, tarball
+-- or directory comes from a pre-12.29 custom resolver and is read by those
+-- fields first, as any other custom type is.
 instance FromJSON Resolution where
   parseJSON = Yaml.withObject "Resolution" $ \obj ->
-    binaryRes obj <|> gitRes obj <|> tarballRes obj <|> directoryRes obj <|> registryRes obj
+    typedRes obj <|> gitRes obj <|> tarballRes obj <|> directoryRes obj <|> crateRes obj <|> registryRes obj
     where
-      binaryRes :: Object -> Parser Resolution
-      binaryRes obj = do
+      -- A binary carries an @integrity@, so it is told apart by its @type@
+      -- before the registry shape is tried.
+      typedRes :: Object -> Parser Resolution
+      typedRes obj = do
         resolutionType <- obj .: "type"
-        if resolutionType `elem` ["variations", "binary" :: Text]
-          then pure BinaryResolve
-          else fail ("not a binary resolution: " <> toString resolutionType)
+        case resolutionType :: Text of
+          "binary" -> pure BinaryResolve
+          "variations" -> variationsRes obj
+          _ -> fail ("not a binary or variations resolution: " <> toString resolutionType)
+
+      -- A runtime and a registry package with platform variants share
+      -- @type: variations@. pnpm tells them apart with
+      -- @VariationsResolution::is_runtime@
+      -- (pnpm/crates/lockfile/src/resolution/variants.rs at v12.18.0): the
+      -- archives are a runtime's when any variant's resolution is
+      -- @type: binary@. Every other variations resolution is a registry
+      -- package's, whatever its variants are (integrity only, a tarball URL,
+      -- a git checkout) and even when it lists none. pnpm requires
+      -- @variants@, and each variant's @resolution@ is an object.
+      variationsRes :: Object -> Parser Resolution
+      variationsRes obj = do
+        variants :: [Yaml.Value] <- obj .: "variants"
+        variantTypes <- traverse variantType variants
+        pure $
+          if Just "binary" `elem` variantTypes
+            then BinaryResolve
+            else PlatformVariantsResolve
+
+      variantType :: Yaml.Value -> Parser (Maybe Text)
+      variantType = withObject "PlatformAssetResolution" $ \variant -> do
+        variantResolution <- variant .: "resolution"
+        withObject "variant resolution" (.:? "type") variantResolution
+
+      crateRes :: Object -> Parser Resolution
+      crateRes obj = do
+        resolutionType <- obj .: "type"
+        if resolutionType == ("crate" :: Text)
+          then CrateResolve <$ (obj .: "integrity" :: Parser Text)
+          else fail ("not a crate resolution: " <> toString resolutionType)
 
       directoryRes :: Object -> Parser Resolution
       directoryRes obj = DirectoryResolve . DirectoryResolution <$> obj .: "directory"
@@ -512,9 +574,136 @@ data BuildGraphConfig = BuildGraphConfig
 -- Helpers
 --
 
+-- | The version of a crate tool, from the version part of its package key, as
+-- @PkgVerPeer::crate_version@ in pnpm v12.29.0
+-- (pnpm/crates/lockfile/src/pkg_ver_peer.rs) reads it: the text after
+-- @crate:@, kept as Cargo spells it, so build metadata stays. A crate tool
+-- with @patchedDependencies@ has a @(patch_hash=...)@ suffix, which is not
+-- part of the version.
+--
+-- >> crateToolVersion "crate:0.1.15" = Just "0.1.15"
+-- >> crateToolVersion "crate:1.0.0+001" = Just "1.0.0+001"
+-- >> crateToolVersion "crate:0.1.15(patch_hash=abc)" = Just "0.1.15"
+-- >> crateToolVersion "0.1.15" = Nothing
+crateToolVersion :: Text -> Maybe Text
+crateToolVersion = parseMaybe crateVersionPart
+  where
+    crateVersionPart :: Parsec Void Text Text
+    crateVersionPart =
+      chunk "crate:"
+        *> takeWhile1P (Just "crate version") (/= '(')
+        <* takeRest
+
 -- | Strip peer dependency suffix from version strings.
 --
 -- >> withoutPeerDepSuffix "1.2.0" = "1.2.0"
 -- >> withoutPeerDepSuffix "1.2.0(babel@1.0.0)" = "1.2.0"
 withoutPeerDepSuffix :: Text -> Text
 withoutPeerDepSuffix = fst . Text.breakOn "("
+
+-- | The version of a package that pnpm 11.20+ resolved through a named
+-- registry, from a version slot of the form @<registryName>:<semver>@ with
+-- any peer and patch suffixes. Such a package is keyed @is-positive\@npmjs:1.0.0@,
+-- and importers and snapshot dependencies refer to it as @npmjs:1.0.0@; its
+-- version is @1.0.0@. Any other version form is 'Nothing'.
+--
+-- >> registryQualifiedVersion "npmjs:1.0.0" = Just "1.0.0"
+-- >> registryQualifiedVersion "work:1.2.0(react@work:18.2.0)" = Just "1.2.0"
+-- >> registryQualifiedVersion "link:../foo" = Nothing
+-- >> registryQualifiedVersion "1.0.0" = Nothing
+--
+-- This follows pnpm's own reader of the version slot at v11.20.0: @parse()@
+-- in @deps/path@, which cuts the trailing balanced @(...)@ groups and then
+-- calls @parseRegistryQualifiedVersion@. The registry name is everything
+-- before the first colon; it must match @/^[A-Z][\w.-]*$/i@ and not be one of
+-- pnpm's reserved prefixes, so @file:@, @link:@, @npm:@, @runtime:@, URLs and
+-- the like are not read as registries. The rest must be a version node-semver's
+-- @valid()@ accepts, and is returned as written.
+registryQualifiedVersion :: Text -> Maybe Text
+registryQualifiedVersion = parseMaybe registryQualifiedVersionParser
+
+registryQualifiedVersionParser :: Parsec Void Text Text
+registryQualifiedVersionParser = do
+  registryName <- Text.cons <$> satisfy isAsciiLetter <*> takeWhileP Nothing isRegistryNameChar <?> "registry name"
+  when (registryName `elem` reservedVersionPrefixes) $ fail ("reserved version prefix: " <> toString registryName)
+  void $ char ':'
+  -- A valid version has no parenthesis, so the suffix starts at the first one.
+  version <- takeWhileP Nothing (/= '(')
+  void $ many balancedGroup
+  eof
+  unless (isNodeSemver version) $ fail ("not a valid semver version: " <> toString version)
+  pure version
+  where
+    isRegistryNameChar c = isAsciiLetter c || isDigit c || c `elem` ['_', '.', '-']
+
+    -- A peer suffix @(react\@18.2.0)@ or patch suffix @(patch_hash=...)@,
+    -- whose peers may carry suffixes of their own.
+    balancedGroup :: Parsec Void Text ()
+    balancedGroup = between (char '(') (char ')') . void . many $ void (takeWhile1P Nothing (`notElem` ['(', ')'])) <|> balancedGroup
+
+-- | pnpm's @RESERVED_VERSION_PREFIXES@: version-slot prefixes with a fixed
+-- meaning, which a named registry may not use.
+reservedVersionPrefixes :: [Text]
+reservedVersionPrefixes =
+  [ "bitbucket"
+  , "catalog"
+  , "custom"
+  , "file"
+  , "git"
+  , "github"
+  , "gitlab"
+  , "http"
+  , "https"
+  , "jsr"
+  , "link"
+  , "npm"
+  , "runtime"
+  , "ssh"
+  , "workspace"
+  ]
+
+-- | node-semver's @valid(version)@ with default options: at most 256
+-- characters, surrounding whitespace ignored as JavaScript's @trim()@ does,
+-- an optional @v@, and major, minor and patch numbers no larger than
+-- @Number.MAX_SAFE_INTEGER@.
+isNodeSemver :: Text -> Bool
+isNodeSemver version =
+  Text.length version <= 256
+    && maybe False (all (<= maxSafeInteger)) (parseMaybe nodeSemverParser (Text.dropAround isJsWhitespace version))
+  where
+    maxSafeInteger :: Integer
+    maxSafeInteger = 9007199254740991
+
+    -- 'isSpace' covers JavaScript's whitespace except these three.
+    isJsWhitespace c = isSpace c || c `elem` ['\xFEFF', '\x2028', '\x2029']
+
+-- | node-semver's strict @FULL@ pattern, returning the major, minor and patch
+-- numbers. Numbers have no leading zeros, nor do numeric prerelease
+-- identifiers; build identifiers are any run of letters, digits and dashes.
+nodeSemverParser :: Parsec Void Text [Integer]
+nodeSemverParser = do
+  void . optional $ char 'v'
+  major <- numericIdentifier
+  minor <- char '.' *> numericIdentifier
+  patch <- char '.' *> numericIdentifier
+  void . optional $ char '-' *> sepBy1 prereleaseIdentifier (char '.')
+  void . optional $ char '+' *> sepBy1 identifierChars (char '.')
+  eof
+  pure [major, minor, patch]
+  where
+    identifierChars = takeWhile1P (Just "letter, digit or dash") (\c -> isAsciiLetter c || isDigit c || c == '-')
+
+    numericIdentifier :: Parsec Void Text Integer
+    numericIdentifier = do
+      digits <- takeWhile1P (Just "digit") isDigit
+      when (hasLeadingZero digits) $ fail "leading zero"
+      maybe (fail "not a number") pure (readMaybe (toString digits))
+
+    prereleaseIdentifier = do
+      identifier <- identifierChars
+      when (Text.all isDigit identifier && hasLeadingZero identifier) $ fail "leading zero in numeric prerelease identifier"
+
+    hasLeadingZero digits = Text.length digits > 1 && "0" `Text.isPrefixOf` digits
+
+isAsciiLetter :: Char -> Bool
+isAsciiLetter c = isAsciiLower c || isAsciiUpper c

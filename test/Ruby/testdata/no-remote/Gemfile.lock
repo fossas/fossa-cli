@@ -1,0 +1,17 @@
+GEM
+  specs:
+    rake (13.1.0)
+
+PLATFORMS
+  ruby
+  x86_64-linux
+
+DEPENDENCIES
+  rake
+
+CHECKSUMS
+  bundler (4.1.0) sha256=d7b7a797b988e544a0677a9c6ed78146f2f63d05ae1af8bc7d9426cf88b46377
+  rake (13.1.0)
+
+BUNDLED WITH
+  4.1.0
