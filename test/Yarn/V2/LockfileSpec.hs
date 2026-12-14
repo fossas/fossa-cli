@@ -128,10 +128,10 @@ spec = do
         ]
         graph
 
-    -- yarn.lock-jsr was written by yarn 4.9.0 for a package.json depending on
-    -- "@std/path": "jsr:^1.0.8", "left-pad": "1.3.0" and
-    -- "my-assert": "jsr:@std/assert@^1.0.0". The packages are the ones
-    -- `yarn info --all --recursive` lists under the npm protocol.
+    -- Yarn 4.9.0 wrote yarn.lock-jsr for a package.json with these
+    -- dependencies: "@std/path": "jsr:^1.0.8", "left-pad": "1.3.0" and
+    -- "my-assert": "jsr:@std/assert@^1.0.0". The expected packages are the
+    -- npm packages that `yarn info --all --recursive` lists.
     it' "should report jsr: packages under their @jsr npm names" $ do
       curdir <- getCurrentDir
       let yarnfile = curdir </> $(mkRelFile "test/Yarn/V2/testdata/yarn.lock-jsr")

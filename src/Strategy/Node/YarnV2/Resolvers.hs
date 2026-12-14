@@ -155,29 +155,32 @@ npmResolver =
 jsrProtocol :: Text
 jsrProtocol = "jsr:"
 
--- | A resolver for packages from the JSR registry (@jsr:@ protocol, yarn 4.9+)
+-- | A resolver for @jsr:@ locators, which Yarn 4.9 and later writes for
+-- packages from the JSR registry.
 --
--- Yarn writes a jsr package's locator under the package's JSR name, with the
--- npm reference behind the @jsr:@ protocol:
+-- For @"\@std/path": "jsr:^1.0.8"@ in @package.json@, Yarn writes this
+-- locator to @yarn.lock@:
 --
 -- @
 --     \@std/path\@jsr:1.1.6::__archiveUrl=...
 -- @
 --
--- The package itself comes from JSR's npm registry under an @\@jsr@-scoped
--- name, which is how yarn fetches and lists it. We convert the locator the
--- same way yarn does and resolve it as an npm locator:
+-- JSR also publishes every package on its npm registry, under the @\@jsr@
+-- scope with the original scope and name joined by @__@. Yarn installs
+-- @\@std/path@ from there as @\@jsr/std__path@, and @yarn info@ lists it
+-- under that name. This resolver converts the locator the same way Yarn
+-- does, then resolves it as an npm locator:
 --
 -- @
 --     \@jsr/std__path\@npm:1.1.6::__archiveUrl=...
 -- @
 --
--- An unscoped name keeps its name under the @\@jsr@ scope (@foo@ becomes
--- @\@jsr/foo@). An aliased dependency (@my-path: jsr:\@std/path\@^1@) is
--- locked under the JSR package's name, not the alias, so its locator converts
--- the same way.
+-- A name without a scope goes under the @\@jsr@ scope unchanged: @foo@
+-- becomes @\@jsr/foo@. For an alias such as @my-path: jsr:\@std/path\@^1@,
+-- Yarn writes the locator with the JSR package's name, not the alias, so it
+-- converts the same way.
 --
--- See: JsrResolver.resolve, convertLocatorFromJsrToNpm and
+-- Yarn's code: JsrResolver.resolve, convertLocatorFromJsrToNpm and
 -- structUtils.wrapIdentIntoScope at https://github.com/yarnpkg/berry/tree/%40yarnpkg/cli/4.9.0/packages/plugin-jsr/sources
 jsrResolver :: Resolver
 jsrResolver =
@@ -187,9 +190,9 @@ jsrResolver =
     , resolverLocatorToPackage = resolverLocatorToPackage npmResolver . convertLocatorFromJsrToNpm
     }
 
--- | Yarn's convertLocatorFromJsrToNpm: wrap the ident into the @jsr@ scope
--- (@\@scope/name@ becomes @\@jsr/scope__name@) and swap the @jsr:@ protocol
--- for @npm:@
+-- | Converts a @jsr:@ locator to the locator of the npm package that Yarn
+-- installs, as Yarn's convertLocatorFromJsrToNpm does:
+-- @\@std/path\@jsr:1.1.6@ becomes @\@jsr/std__path\@npm:1.1.6@.
 convertLocatorFromJsrToNpm :: Locator -> Locator
 convertLocatorFromJsrToNpm loc =
   Locator
