@@ -66,23 +66,25 @@ import App.Fossa.Config.ConfigFile (
   ExperimentalGradleConfigs (..),
   OrgWideCustomLicenseConfigPolicy (..),
   ReachabilityConfigFile (..),
+  UvConfig,
   VendoredDependencyConfigs (..),
   mergeFileCmdMetadata,
   resolveConfigFile,
  )
 import App.Fossa.Config.EnvironmentVars (EnvVars (..))
 import App.Fossa.Lernie.Types (GrepEntry (..), GrepOptions (..))
+import App.Fossa.ProjectInference (inferGitRemote)
 import App.Fossa.Reachability.Types (ReachabilityConfig (..))
 import App.Fossa.Subcommand (EffStack, GetCommonOpts (getCommonOpts), GetSeverity (getSeverity), SubCommand (SubCommand))
 import App.Fossa.VSI.Types qualified as VSI
 import App.Types (
-  BaseDir,
+  BaseDir (..),
   FirstPartyScansFlag (..),
   Mode (..),
   OverrideDynamicAnalysisBinary (..),
   OverrideProject (OverrideProject),
   ProjectMetadata (projectLabel),
-  ProjectRevision,
+  ProjectRevision (projectGitRemote),
  )
 import Control.Effect.Diagnostics (
   Diagnostics,
@@ -317,6 +319,7 @@ data StrategyConfig = StrategyConfig
   -- ^ Read Go module lists from the buildinfo embedded in compiled Go
   -- binaries. Opt-in: @fossa analyze@ otherwise reports only what package
   -- managers declare.
+  , uvConfig :: Maybe UvConfig
   }
   deriving (Eq, Ord, Show, Generic)
 
@@ -571,9 +574,13 @@ mergeStandardOpts ::
 mergeStandardOpts maybeDebugDir maybeConfig envvars cliOpts@AnalyzeCliOpts{..} = do
   let basedir = collectBaseDir analyzeBaseDir
       scanDestination = collectScanDestination maybeConfig envvars cliOpts
-      revisionData =
-        collectRevisionData' basedir maybeConfig WriteOnly $
-          OverrideProject (optProjectName commons) (optProjectRevision commons) (analyzeBranch)
+      revisionData = do
+        revision <-
+          collectRevisionData' basedir maybeConfig WriteOnly $
+            OverrideProject (optProjectName commons) (optProjectRevision commons) (analyzeBranch)
+        -- Read on its own, so the upload carries it even when --project names the project.
+        gitRemote <- inferGitRemote . unBaseDir =<< basedir
+        pure revision{projectGitRemote = gitRemote}
       vsiModeOpts = collectVsiModeOptions cliOpts
       filters = collectFilters maybeConfig cliOpts
       mavenScopeFilters = collectMavenScopeFilters maybeConfig
@@ -716,6 +723,7 @@ collectStrategyConfig maybeCfg AnalyzeCliOpts{analyzePathDependencies = shouldAn
     shouldAnalyzePathDependencies
     (UseGitBackedCargoLocators True)
     analyzeGoBinaryAnalysis
+    (maybeCfg >>= configUv)
 
 collectVendoredDeps ::
   (Has Diagnostics sig m) =>

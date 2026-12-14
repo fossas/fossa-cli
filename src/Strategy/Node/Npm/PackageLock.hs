@@ -18,12 +18,15 @@ import Control.Effect.Diagnostics (
 import Control.Monad (when)
 import Data.Aeson (
   FromJSON (parseJSON),
-  Value (Bool, String),
+  Object,
+  Value (Bool, Object, String),
   withObject,
   (.!=),
   (.:),
   (.:?),
  )
+import Data.Aeson.Key qualified as Key
+import Data.Aeson.Types (JSONPathElement (Key), Parser, (<?>))
 import Data.Foldable (asum, traverse_)
 import Data.Functor (void)
 import Data.Map.Strict (Map)
@@ -95,9 +98,7 @@ data PkgLockDependency = PkgLockDependency
 instance FromJSON PkgLockJson where
   parseJSON = withObject "PkgLockJson" $ \obj ->
     PkgLockJson
-      -- npm omits "dependencies" entirely when the project has no
-      -- dependencies, so a missing key means an empty dependency map.
-      <$> obj .:? "dependencies" .!= Map.empty
+      <$> dependencyEntries obj
       <*> obj .:? "packages" .!= Map.empty
 
 newtype NpmResolved = NpmResolved {unNpmResolved :: Maybe Text}
@@ -115,7 +116,23 @@ instance FromJSON PkgLockDependency where
       <*> obj .:? "dev" .!= False
       <*> obj .:? "resolved" .!= NpmResolved Nothing
       <*> obj .:? "requires" .!= mempty
-      <*> obj .:? "dependencies" .!= mempty
+      <*> dependencyEntries obj
+
+-- | The packages under an object's @dependencies@ key. npm omits the key
+-- entirely when there are none, so a missing key means an empty map.
+--
+-- Only object entries are packages. People annotate lockfiles with string
+-- entries such as @"_comment": "..."@, which npm reads without complaint, so
+-- those are skipped instead of failing the whole file with
+-- @parsing PkgLockDependency failed, expected Object, but encountered String@.
+dependencyEntries :: Object -> Parser (Map Text PkgLockDependency)
+dependencyEntries obj = do
+  entries <- obj .:? "dependencies" .!= Map.empty
+  Map.traverseMaybeWithKey entry entries <?> Key "dependencies"
+  where
+    entry :: Text -> Value -> Parser (Maybe PkgLockDependency)
+    entry name value@(Object _) = Just <$> (parseJSON value <?> Key (Key.fromText name))
+    entry _ _ = pure Nothing
 
 analyze :: (Has ReadFS sig m, Has Diagnostics sig m) => Path Abs File -> FlatDeps -> WorkspacePackageNames -> m (Graphing Dependency)
 analyze file flatdeps workspacePackages = context "Analyzing Npm Lockfile" $ do

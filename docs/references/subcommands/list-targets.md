@@ -48,6 +48,16 @@ Running `fossa analyze` with this configuration selects the same workspace membe
 
 Use the same filter under `targets.exclude` to leave that member out instead. See [analysis target configuration](../files/fossa-yml.md#analysis-target-configuration) for more examples.
 
+#### Default filters
+
+Like `fossa analyze`, `list-targets` can exclude the default non-production directories (`node_modules/`, `vendor/`, `test/`, ...) from its output. Because listing unfiltered targets is how these exclusions are authored, this is opt-in:
+
+```bash
+$ fossa list-targets --with-default-filters
+```
+
+Without the flag, the command lists every discovered target — including projects under directories `fossa analyze` would skip — with a warning to that effect.
+
 #### Command output formats
 
 The list-targets command supports the following formats (via `fossa list-targets --format=<OPTION>`):

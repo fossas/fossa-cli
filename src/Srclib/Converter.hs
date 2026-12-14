@@ -13,7 +13,7 @@ module Srclib.Converter (
 import Prelude
 
 import Algebra.Graph.AdjacencyMap qualified as AM
-import App.Fossa.Analyze.Project (ProjectResult (..), shouldKeepUnreachableDeps)
+import App.Fossa.Analyze.Project (ProjectResult (..), shouldKeepUnreachableDeps, unPublishedGraph)
 import Control.Applicative ((<|>))
 import Data.Aeson qualified as Aeson
 import Data.Set qualified as Set
@@ -53,7 +53,7 @@ import Types (DiscoveredProjectType, GraphBreadth (..))
 
 projectToSourceUnit :: Bool -> ProjectResult -> SourceUnit
 projectToSourceUnit leaveUnfiltered ProjectResult{..} =
-  toSourceUnit leaveUnfiltered renderedPath projectResultGraph projectResultType projectResultGraphBreadth originPaths
+  toSourceUnit leaveUnfiltered renderedPath (unPublishedGraph projectResultGraph) projectResultType projectResultGraphBreadth originPaths
   where
     renderedPath = toText (toFilePath projectResultPath)
     originPaths = map somePathToOriginPath projectResultManifestFiles
@@ -157,6 +157,7 @@ depTypeToFetcher :: DepType -> Text
 depTypeToFetcher = \case
   ArchiveType -> "archive"
   BowerType -> "bower"
+  BuildrootType -> "buildroot"
   CarthageType -> "cart"
   CargoType -> "cargo"
   ComposerType -> "comp"
@@ -192,6 +193,7 @@ depTypeToFetcher = \case
 fetcherToDepType :: Text -> Maybe DepType
 fetcherToDepType fetcher | depTypeToFetcher ArchiveType == fetcher = Just ArchiveType
 fetcherToDepType fetcher | depTypeToFetcher BowerType == fetcher = Just BowerType
+fetcherToDepType fetcher | depTypeToFetcher BuildrootType == fetcher = Just BuildrootType
 fetcherToDepType fetcher | depTypeToFetcher CarthageType == fetcher = Just CarthageType
 fetcherToDepType fetcher | depTypeToFetcher CargoType == fetcher = Just CargoType
 fetcherToDepType fetcher | depTypeToFetcher ComposerType == fetcher = Just ComposerType

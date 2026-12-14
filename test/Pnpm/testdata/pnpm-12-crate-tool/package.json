@@ -1,0 +1,1 @@
+{"name":"crate-tools-app","version":"1.0.0","dependencies":{"is-positive":"3.1.0"},"devDependencies":{"cargo-fixit":"crate:cargo-fixit@0.1.15"}}

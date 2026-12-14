@@ -341,6 +341,7 @@ projectRevision =
     { App.projectName = "testProjectName"
     , App.projectRevision = "testRevision"
     , App.projectBranch = Just "testBranch"
+    , App.projectGitRemote = Nothing
     }
 
 diffRevision :: DiffRevision
@@ -655,6 +656,7 @@ fixtureStrategyConfig =
     , resolvePathDependencies = False
     , useGitBackedCargoLocators = ANZ.UseGitBackedCargoLocators True
     , enableGoBinaryAnalysis = False
+    , uvConfig = Nothing
     }
 
 vendoredDepsOptions :: VendoredDependencyOptions

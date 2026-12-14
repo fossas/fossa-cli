@@ -61,7 +61,7 @@ import Path (Abs, Dir, Path, Rel, dirname, isProperPrefixOf, mkRelDir, parent, p
 import System.FilePath qualified as FilePath
 import System.FilePattern qualified as FilePattern
 import Text.Megaparsec (
-  MonadParsec (eof, takeWhile1P, try),
+  MonadParsec (eof, takeWhileP, try),
   Parsec,
   satisfy,
   some,
@@ -579,4 +579,4 @@ targetFilterParser = (try targetFilter <|> try projectFilter <|> typeFilter) <* 
         Right a -> pure a
 
     target :: Parser BuildTarget
-    target = BuildTarget <$> takeWhile1P Nothing (const True)
+    target = BuildTarget <$> takeWhileP Nothing (const True)

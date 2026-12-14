@@ -16,6 +16,7 @@ module Types (
   DiscoveredProjectType (..),
   LicenseScanPathFilters (..),
   projectTypeToText,
+  renderGraphType,
 ) where
 
 import Data.Aeson (
@@ -67,6 +68,7 @@ data DiscoveredProjectType
   = AlpineDatabaseProjectType
   | BerkeleyDBProjectType
   | BinaryDepsProjectType
+  | BuildrootProjectType
   | BunProjectType
   | BundlerProjectType
   | CabalProjectType
@@ -122,6 +124,7 @@ projectTypeToText = \case
   AlpineDatabaseProjectType -> "apkdb"
   BerkeleyDBProjectType -> "berkeleydb"
   BinaryDepsProjectType -> "binary-deps"
+  BuildrootProjectType -> "buildroot"
   BunProjectType -> "bun"
   BundlerProjectType -> "bundler"
   CabalProjectType -> "cabal"
@@ -221,11 +224,11 @@ instance FromJSON GraphBreadth where
 instance ToJSON GraphBreadth where
   -- render as text
   toJSON = toJSON . renderGraphType
-    where
-      renderGraphType :: GraphBreadth -> Text
-      renderGraphType = \case
-        Complete -> "complete"
-        Partial -> "partial"
+
+renderGraphType :: GraphBreadth -> Text
+renderGraphType = \case
+  Complete -> "complete"
+  Partial -> "partial"
 
 newtype BuildTarget = BuildTarget {unBuildTarget :: Text}
   deriving (Eq, Ord, Show, ToJSON)

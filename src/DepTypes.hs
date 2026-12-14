@@ -7,6 +7,7 @@ module DepTypes (
   insertLocation,
   hydrateDepEnvs,
   DepEnvironment (..),
+  renderEnvironment,
   DepType (..),
   VerConstraint (..),
 ) where
@@ -58,6 +59,17 @@ data DepEnvironment
     EnvOther Text
   deriving (Eq, Ord, Show)
 
+instance ToJSON DepEnvironment where
+  toJSON = toJSON . renderEnvironment
+
+-- | Canonical wire spelling of an environment.
+renderEnvironment :: DepEnvironment -> Text
+renderEnvironment = \case
+  EnvProduction -> "production"
+  EnvDevelopment -> "development"
+  EnvTesting -> "testing"
+  EnvOther other -> "other:" <> other
+
 hydrateDepEnvs :: Graphing Dependency -> Graphing Dependency
 hydrateDepEnvs = hydrate dependencyEnvironments $ \envs dep ->
   dep{dependencyEnvironments = envs}
@@ -68,6 +80,8 @@ data DepType
     ArchiveType
   | -- | Bower dependency
     BowerType
+  | -- | Buildroot package, defined in the Buildroot tree or a br2-external tree
+    BuildrootType
   | -- | A first-party subproject
     SubprojectType
   | -- | Dependency found from the conan fetcher.
