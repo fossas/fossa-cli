@@ -33,7 +33,8 @@ import Control.Effect.Diagnostics (
   warnOnErr,
  )
 import Control.Effect.Reader (Reader)
-import Control.Monad (void, when, (<=<))
+import Control.Monad (mfilter, void, when, (<=<))
+import Data.Foldable (for_)
 import Data.Glob (Glob)
 import Data.Glob qualified as Glob
 import Data.List.Extra (singleton)
@@ -361,6 +362,17 @@ detectNpmLockVersion ::
   Path Abs File ->
   m NpmLockVersion
 detectNpmLockVersion npmLockFile = do
+  -- npm refuses a lockfile newer than it can read (ELOCKFILEVERSION in
+  -- Shrinkwrap.load, workspaces/arborist/lib/shrinkwrap.js at v12.0.0).
+  -- The v1 reader would find no dependencies in one and report nothing.
+  declared <- recover $ readContentsJson @PackageLockV3.LockfileVersion npmLockFile
+  for_ (mfilter (> PackageLockV3.maxLockfileVersion) (PackageLockV3.unLockfileVersion =<< declared)) $ \version ->
+    fatalText $
+      "Unsupported lockfileVersion "
+        <> toText (show version)
+        <> " in package-lock.json. npm reads lockfileVersion "
+        <> toText (show PackageLockV3.maxLockfileVersion)
+        <> " and older."
   isV3Compatible <- recover $ readContentsJson @PackageLockV3.PackageLockV3 npmLockFile
   if isJust isV3Compatible
     then pure NpmLockV3Compatible

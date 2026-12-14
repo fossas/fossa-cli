@@ -11,7 +11,7 @@ import Data.Map qualified as Map
 import Data.Set qualified as Set
 import Data.Set.NonEmpty (nonEmpty)
 import Data.Tagged (applyTag)
-import DepTypes (DepEnvironment (EnvDevelopment, EnvProduction), Dependency (dependencyEnvironments, dependencyName, dependencyVersion), VerConstraint (CCompatible))
+import DepTypes (DepEnvironment (EnvDevelopment, EnvProduction), Dependency (dependencyEnvironments, dependencyName, dependencyVersion), VerConstraint (CCompatible, CEq))
 import Discovery.Filters (AllFilters (..), comboInclude)
 import Discovery.Walk (walkWithFilters')
 import Graphing qualified
@@ -38,7 +38,7 @@ import Strategy.Node.PackageJson (
   PkgJsonWorkspaces (PkgJsonWorkspaces, unWorkspaces),
   Production,
  )
-import Test.Effect (expectationFailure', it', shouldBe', shouldSatisfy')
+import Test.Effect (expectFatal', expectationFailure', it', shouldBe', shouldSatisfy')
 import Test.Hspec (Spec, describe, it, runIO, shouldBe)
 import Types (
   BuildTarget (BuildTarget),
@@ -62,6 +62,8 @@ spec = do
   dotslashWorkspaceSpec currDir
   selfLoopWorkspaceSpec currDir
   npmLockAnalysisSpec currDir
+  npmLockfileVersionSpec currDir
+  npmLockfileV4ReviewSpec currDir
   workspaceBuildTargetsSpec currDir
   extractDepListsForTargetsSpec currDir
   resolveNpmV3WorkspacePathsSpec currDir
@@ -250,6 +252,106 @@ npmLockAnalysisSpec currDir = do
           do
             depGraph <- getDeps projectBuildTargets projectData
             depGraph `shouldBe'` discoveredWorkSpaceProjDeps currDir
+
+-- | The v4 fixture was written by npm 12.0.0 (@npm install --package-lock-only@)
+-- for a project that patches is-number through @patchedDependencies@. The
+-- expected packages come from @npm ls --package-lock-only --all@ on it,
+-- marked with the two that @--omit=dev@ leaves out:
+--
+-- > patched-root@1.0.0
+-- > +-- debug@4.3.4
+-- > | `-- ms@2.1.2
+-- > +-- is-number@7.0.0 [patched: patches/is-number@7.0.0.patch]
+-- > `-- is-odd@3.0.1            (dev)
+-- >   `-- is-number@6.0.0       (dev)
+npmLockfileVersionSpec :: Path Abs Dir -> Spec
+npmLockfileVersionSpec currDir = describe "NPM lockfileVersion" $ do
+  let analyzeDir dir = do
+        discoveredProjects <- discover dir
+        traverse (\DiscoveredProject{..} -> dependencyGraph <$> getDeps projectBuildTargets projectData) discoveredProjects
+      packagesOf =
+        Set.fromList
+          . map (\dep -> (dependencyName dep, dependencyVersion dep, dependencyEnvironments dep))
+          . Graphing.vertexList
+
+  it' "Reads a version 4 lockfile written for a patched dependency" $ do
+    graphs <- analyzeDir $ currDir </> $(mkRelDir "test/Node/testdata/npm-lockfile-v4-patched")
+    map packagesOf graphs
+      `shouldBe'` [ Set.fromList
+                      [ ("debug", Just (CEq "4.3.4"), Set.singleton EnvProduction)
+                      , ("ms", Just (CEq "2.1.2"), Set.singleton EnvProduction)
+                      , ("is-number", Just (CEq "7.0.0"), Set.singleton EnvProduction)
+                      , ("is-odd", Just (CEq "3.0.1"), Set.singleton EnvDevelopment)
+                      , ("is-number", Just (CEq "6.0.0"), Set.singleton EnvDevelopment)
+                      ]
+                  ]
+
+  -- The v4 fixture with its lockfileVersion raised to 5. npm 12.0.0 refuses
+  -- it with ELOCKFILEVERSION.
+  it' "Fails on a lockfile newer than version 4" $
+    expectFatal' . analyzeDir $
+      currDir </> $(mkRelDir "test/Node/testdata/npm-lockfile-v5")
+
+-- | Version 4 lockfiles written by npm 12.0.0 (@npm install --package-lock-only
+-- --ignore-scripts@; @packageExtensions@ forces version 4). The expected
+-- packages are what @npm ls --package-lock-only --all --json --omit=dev --long@
+-- (npm 12.0.0) lists for the root project, by each entry's @name@ and
+-- @version@, leaving out workspace members and @file:@ directories.
+npmLockfileV4ReviewSpec :: Path Abs Dir -> Spec
+npmLockfileV4ReviewSpec currDir = describe "NPM lockfileVersion 4 (review)" $ do
+  let rootPackages dir = do
+        discoveredProjects <- discover dir
+        graphs <-
+          traverse
+            (\DiscoveredProject{..} -> (,) projectPath . dependencyGraph <$> getDeps projectBuildTargets projectData)
+            discoveredProjects
+        pure
+          . Set.fromList
+          . map (\dep -> (dependencyName dep, dependencyVersion dep))
+          . concatMap
+            ( filter ((== Set.singleton EnvProduction) . dependencyEnvironments)
+                . Graphing.vertexList
+                . snd
+            )
+          $ filter ((== dir) . fst) graphs
+
+  -- npm ls: my-isnum@npm:is-number@7.0.0, listed as {"name": "is-number"}.
+  it' "Reports an npm: alias under the aliased package's name" $ do
+    let dir = currDir </> $(mkRelDir "test/Node/testdata/npm-lockfile-v4-alias")
+    pkgs <- rootPackages dir
+    pkgs
+      `shouldBe'` Set.fromList
+        [ ("debug", Just (CEq "4.3.4"))
+        , ("isarray", Just (CEq "2.0.5"))
+        , ("ms", Just (CEq "2.1.2"))
+        , ("is-number", Just (CEq "7.0.0"))
+        ]
+
+  -- npm ls: inner@0.1.0 -> ./libs/inner, whose own dependency is ms@2.0.0.
+  it' "Does not report a file: directory dependency" $ do
+    let dir = currDir </> $(mkRelDir "test/Node/testdata/npm-lockfile-v4-file-dep")
+    pkgs <- rootPackages dir
+    pkgs
+      `shouldBe'` Set.fromList
+        [ ("debug", Just (CEq "4.3.4"))
+        , ("isarray", Just (CEq "2.0.5"))
+        , ("ms", Just (CEq "2.1.2"))
+        , ("ms", Just (CEq "2.0.0"))
+        ]
+
+  -- npm ls: the root depends on its member ws-b@1.0.0 -> ./packages/b.
+  it' "Does not report a workspace member the root depends on" $ do
+    let dir = currDir </> $(mkRelDir "test/Node/testdata/npm-lockfile-v4-workspace-dep")
+    pkgs <- rootPackages dir
+    pkgs
+      `shouldBe'` Set.fromList
+        [ ("debug", Just (CEq "4.3.4"))
+        , ("isarray", Just (CEq "2.0.5"))
+        , ("ms", Just (CEq "2.1.2"))
+        , ("is-odd", Just (CEq "3.0.1"))
+        , ("is-number", Just (CEq "6.0.0"))
+        , ("is-number", Just (CEq "7.0.0"))
+        ]
 
 workspaceBuildTargetsSpec :: Path Abs Dir -> Spec
 workspaceBuildTargetsSpec currDir = describe "findWorkspaceBuildTargets" $ do

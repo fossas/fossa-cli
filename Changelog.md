@@ -6,6 +6,7 @@
 - pnpm: packages resolved through a named registry (`npmjs:`, `gh:` or one declared in `namedRegistries`, written by pnpm 11.20 and later) are now reported under their own version, such as `is-positive@1.0.0`, instead of `npmjs:1.0.0`. ([#1892](https://github.com/fossas/fossa-cli/pull/1892))
 - pnpm: Packages published with platform variants (pnpm 12.18 to 12.22) are now reported instead of dropped, along with the dependencies of every platform's variant. ([#1901](https://github.com/fossas/fossa-cli/pull/1901))
 - pnpm: A `crate:` tool in `devDependencies`, which pnpm 12.29+ builds from crates.io, is reported as a Cargo development dependency (`cargo+cargo-fixit$0.1.15`) instead of an npm package at version `crate:0.1.15`. ([#1902](https://github.com/fossas/fossa-cli/pull/1902))
+- npm: `package-lock.json` files with `lockfileVersion: 4`, which npm 12 writes when a dependency is patched or extended, are now analyzed. Before, no dependencies were reported for them. A `lockfileVersion` newer than 4 now fails analysis, as it does in npm. In version 3 and 4 lockfiles, `npm:` aliases are now reported under the real package name, and workspace members and `file:` directories are no longer reported as packages without a version. ([#1897](https://github.com/fossas/fossa-cli/pull/1897))
 
 ## 3.24.0
 

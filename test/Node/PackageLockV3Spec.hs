@@ -154,8 +154,11 @@ isV3CompatibleSpec = do
     it "should return true for version 3" $
       (isV3Compatible 3) `shouldBe` True
 
-    it "should return false for version 4" $
-      (isV3Compatible 4) `shouldBe` False
+    it "should return true for version 4" $
+      (isV3Compatible 4) `shouldBe` True
+
+    it "should return false for version 5" $
+      (isV3Compatible 5) `shouldBe` False
 
 parsePathKeySpec :: Spec
 parsePathKeySpec = do
@@ -526,7 +529,7 @@ simplePackageLockScopingSpec pkgLockV3 = do
 workspaceLinksGraphSpec :: PackageLockV3 -> Spec
 workspaceLinksGraphSpec pkgLockV3 = do
   describe "buildGraph with cross-workspace links" $ do
-    it "should report link stubs as versionless deps when unscoped (pre-scoping behavior)" $ do
+    it "should not report link stubs when unscoped" $ do
       let graph = buildGraph Nothing pkgLockV3
 
       expectDirect
@@ -534,10 +537,9 @@ workspaceLinksGraphSpec pkgLockV3 = do
         , mkProdDep "external-a@1.0.0"
         , mkProdDep "external-b@1.0.0"
         , mkProdDep "external-c@1.0.0"
-        , mkLinkStubDep "@scope/ws-a" "packages/a"
-        , mkLinkStubDep "@scope/ws-b" "packages/b"
         ]
         graph
+      expectNoVersionlessDeps graph
 
     it "should attribute a linked sibling workspace's dependencies to the selected workspace" $ do
       let graph = buildGraph (scopeTo ["packages/a"]) pkgLockV3
@@ -652,13 +654,6 @@ namelessWorkspaceScopingSpec pkgLockV3 = do
 -- target names.
 scopeTo :: [Text] -> Maybe (Set Text)
 scopeTo = Just . Set.fromList
-
--- | The versionless dependency currently produced for a workspace link stub
--- (e.g. @"node_modules/ws-name": { "resolved": "packages/a", "link": true }@)
--- by the unscoped analysis.
-mkLinkStubDep :: Text -> Text -> Dependency
-mkLinkStubDep name path =
-  Dependency NodeJSType name Nothing [path] (Set.singleton EnvProduction) mempty
 
 expectNoDepNamed :: Text -> Graphing Dependency -> Expectation
 expectNoDepNamed name graph =

@@ -1,0 +1,1 @@
+{"name":"patched-root","version":"1.0.0","dependencies":{"is-number":"7.0.0","debug":"4.3.4"},"devDependencies":{"is-odd":"3.0.1"},"patchedDependencies":{"is-number@7.0.0":"patches/is-number@7.0.0.patch"}}

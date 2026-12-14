@@ -9,6 +9,8 @@ module Strategy.Node.Npm.PackageLockV3 (
   NpmLockV3Resolved (..),
   buildGraph,
   isV3Compatible,
+  LockfileVersion (..),
+  maxLockfileVersion,
   parsePathKey,
   vendorPrefixes,
 ) where
@@ -80,8 +82,28 @@ instance FromJSON PackageLockV3 where
 -- Although v2 lockfile is forward compatible
 -- We intentionally mark them incompatible for now, give large blast zone.
 -- TODO: make v2 lockfile also compatible with v3 after this analysis has been used in prod for some time.
+--
+-- npm 12 writes version 4 when a package is patched (@patchedDependencies@)
+-- or extended (@packageExtensions@, @.npm-extension@). The @packages@ layout
+-- is the same as version 3; entries only gain fields such as @patched@.
+-- npm's reader, @Shrinkwrap.load@ in workspaces/arborist/lib/shrinkwrap.js
+-- (v12.0.0), reads @packages@ whatever the version and refuses any version
+-- above 'maxLockfileVersion'.
 isV3Compatible :: Int -> Bool
-isV3Compatible = (3 ==)
+isV3Compatible v = v >= 3 && v <= maxLockfileVersion
+
+-- | The newest lockfileVersion npm reads (@maxLockfileVersion@ in
+-- workspaces/arborist/lib/shrinkwrap.js at v12.0.0). @Shrinkwrap.load@ fails
+-- with @ELOCKFILEVERSION@ on anything newer.
+maxLockfileVersion :: Int
+maxLockfileVersion = 4
+
+-- | Only the @lockfileVersion@ of a package-lock.json, read to choose a reader.
+newtype LockfileVersion = LockfileVersion {unLockfileVersion :: Maybe Int}
+  deriving (Show, Eq, Ord)
+
+instance FromJSON LockfileVersion where
+  parseJSON = withObject "package-lock.json" $ \obj -> LockfileVersion <$> obj .:? "lockfileVersion"
 
 -- | Primary identifier in package-lock.json v3 `packages`.
 --
@@ -139,7 +161,8 @@ instance FromJSON PackageName where
 
 -- | Describes package and it's dependencies.
 data PackageLockV3Package = PackageLockV3Package
-  { plV3PkgVersion :: Maybe Text
+  { plV3PkgName :: Maybe Text
+  , plV3PkgVersion :: Maybe Text
   , plV3PkgResolved :: NpmLockV3Resolved
   , plV3PkgDependencies :: Map PackageName Text
   , plV3PkgDevDependencies :: Map PackageName Text
@@ -153,7 +176,8 @@ data PackageLockV3Package = PackageLockV3Package
 instance FromJSON PackageLockV3Package where
   parseJSON = withObject "PackageLockV3Package" $ \obj ->
     PackageLockV3Package
-      <$> obj .:? "version"
+      <$> obj .:? "name"
+      <*> obj .:? "version"
       <*> obj .:? "resolved" .!= (NpmLockV3Resolved Nothing)
       <*> obj .:? "dependencies" .!= mempty
       <*> obj .:? "devDependencies" .!= mempty
@@ -409,18 +433,14 @@ buildGraph selectedPaths pkgLockV3 = pruneIfScoped . run . evalGrapher $ do
                   , plV3PkgOptionalDependencies pkgMetadata
                   ]
 
-        -- When scoping, drop edges to workspace link stubs: they have no
-        -- version, and the linked workspace's deps are attributed via
-        -- 'resolveDirectDeps' when that workspace (or a consumer) is selected.
+        -- 'toDependency' drops edges to link stubs (workspace members and
+        -- @file:@ directories). The linked entry's deps are attributed via
+        -- 'resolveDirectDeps' when it (or a consumer) is selected.
         let resolvedDeepDeps :: [Dependency]
-            resolvedDeepDeps =
-              mapMaybe toDependency $
-                if isScoped
-                  then filter (not . isLinkEntry) deepDeps
-                  else deepDeps
+            resolvedDeepDeps = mapMaybe toDependency deepDeps
 
         case currentDep of
-          Nothing -> pure () -- This will never happen, given that we are iterating on same package path.
+          Nothing -> pure () -- A link stub, which is not reported.
           Just parentDep -> do
             for_ resolvedDeepDeps $ edge parentDep
   where
@@ -437,9 +457,12 @@ buildGraph selectedPaths pkgLockV3 = pruneIfScoped . run . evalGrapher $ do
     pruneIfScoped = if isScoped then Graphing.pruneUnreachable else id
 
     -- Converts the resolved direct dependency paths of a root/workspace entry
-    -- to dependencies. When scoping, workspace link stubs are expanded into
-    -- the linked workspace's own dependencies (see 'expandLinks'); unscoped
-    -- analysis reports them as-is to preserve pre-scoping output.
+    -- to dependencies. Link stubs (workspace members and @file:@ directories)
+    -- are never reported themselves: 'toDependency' drops them. When scoping,
+    -- they are expanded into the linked entry's own dependencies (see
+    -- 'expandLinks'). When unscoped, every linked entry is also analyzed as a
+    -- top-level entry, so expanding would add nothing, and it can visit
+    -- chains of workspaces once per path.
     resolveDirectDeps :: PackagePath -> [PackagePath] -> [Dependency]
     resolveDirectDeps selfPath depPaths
       | isScoped =
@@ -476,9 +499,6 @@ buildGraph selectedPaths pkgLockV3 = pruneIfScoped . run . evalGrapher $ do
       Just meta | plV3PkgLink meta -> parsePathKey <$> unNpmLockV3Resolved (plV3PkgResolved meta)
       _ -> Nothing
 
-    isLinkEntry :: PackagePath -> Bool
-    isLinkEntry pkgPath = maybe False plV3PkgLink $ Map.lookup pkgPath $ packages pkgLockV3
-
     -- Prefer resolution path in following order of precedent:
     --
     --  1) {prefix}/node_modules/{pkgName}
@@ -501,22 +521,31 @@ buildGraph selectedPaths pkgLockV3 = pruneIfScoped . run . evalGrapher $ do
       map (`PackageLockV3PathKey` pkgName) $
         vendorPrefixes prefix (getRootWorkspace prefix)
 
+    -- An entry's package name is its @name@ field, else its folder name, as
+    -- in @#loadNode@ (workspaces/arborist/lib/arborist/load-virtual.js at
+    -- npm v12.0.0). npm writes @name@ only when the two differ, as for an
+    -- @npm:@ alias: "node_modules/my-alias" has @"name": "real-package"@.
+    -- Dependency specs still resolve by folder name, so 'PackagePath' keeps it.
+    -- Link stubs are not reported: the analyzed project owns their targets.
     toDependency :: PackagePath -> Maybe Dependency
     toDependency pkgPath =
       case (pkgPath, Map.lookup pkgPath $ packages pkgLockV3) of
         (PackageLockV3PathKey _ packageName, Just meta) ->
-          Just $
-            Dependency
-              { dependencyType = NodeJSType
-              , dependencyName = unPackageName packageName
-              , dependencyVersion = CEq <$> (plV3PkgVersion meta)
-              , dependencyLocations = catMaybes [unNpmLockV3Resolved $ plV3PkgResolved meta]
-              , dependencyEnvironments =
-                  if plV3PkgDev meta
-                    then Set.singleton EnvDevelopment
-                    else Set.singleton EnvProduction
-              , dependencyTags = Map.empty
-              }
+          if plV3PkgLink meta
+            then Nothing
+            else
+              Just $
+                Dependency
+                  { dependencyType = NodeJSType
+                  , dependencyName = fromMaybe (unPackageName packageName) (plV3PkgName meta)
+                  , dependencyVersion = CEq <$> (plV3PkgVersion meta)
+                  , dependencyLocations = catMaybes [unNpmLockV3Resolved $ plV3PkgResolved meta]
+                  , dependencyEnvironments =
+                      if plV3PkgDev meta
+                        then Set.singleton EnvDevelopment
+                        else Set.singleton EnvProduction
+                  , dependencyTags = Map.empty
+                  }
         _ -> Nothing -- don't report workspace or root project as dependency, or pkg not found
     allDependencyPackages :: Map PackagePath PackageLockV3Package
     allDependencyPackages =

@@ -1,0 +1,1 @@
+{"name":"fileproj","version":"1.0.0","dependencies":{"debug":"4.3.4","inner":"file:./libs/inner"},"packageExtensions":{"debug":{"dependencies":{"isarray":"2.0.5"}}}}

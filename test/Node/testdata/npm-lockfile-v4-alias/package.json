@@ -1,0 +1,1 @@
+{"name":"alias-root","version":"1.0.0","dependencies":{"debug":"4.3.4","my-isnum":"npm:is-number@7.0.0"},"packageExtensions":{"debug":{"dependencies":{"isarray":"2.0.5"}}}}

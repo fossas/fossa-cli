@@ -1,0 +1,8 @@
+--- a/index.js	
++++ b/index.js	
+@@ -15,4 +15,5 @@
+     return Number.isFinite ? Number.isFinite(+num) : isFinite(+num);
+   }
+   return false;
+ };
++// patched

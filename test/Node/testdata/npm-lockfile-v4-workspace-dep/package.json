@@ -1,0 +1,1 @@
+{"name":"wsproj","version":"1.0.0","workspaces":["packages/*"],"dependencies":{"debug":"4.3.4","ws-b":"1.0.0"},"packageExtensions":{"debug":{"dependencies":{"isarray":"2.0.5"}}}}
