@@ -16,6 +16,7 @@ import Strategy.Node.YarnV2.Resolvers (
   execResolver,
   fileResolver,
   gitResolver,
+  jsrResolver,
   libResolver,
   linkResolver,
   npmResolver,
@@ -43,6 +44,15 @@ spec = do
       (Locator Nothing "packagename" "npm:1.0.0", NpmPackage Nothing "packagename" "1.0.0")
     , -- with a scope
       (Locator (Just "withscope") "packagename" "npm:1.0.0", NpmPackage (Just "withscope") "packagename" "1.0.0")
+    ]
+
+  -- locators from yarn 4.9.0's lockfile for @std/path@jsr:^1.0.8 and my-assert@jsr:@std/assert@^1.0.0
+  testResolver
+    jsrResolver
+    [ (Locator (Just "std") "path" "jsr:1.1.6::__archiveUrl=https%3A%2F%2Fnpm.jsr.io%2F~%2F11%2F%40jsr%2Fstd__path%2F1.1.6.tgz", NpmPackage (Just "jsr") "std__path" "1.1.6")
+    , (Locator (Just "std") "assert" "jsr:1.0.19::__archiveUrl=https%3A%2F%2Fnpm.jsr.io%2F~%2F11%2F%40jsr%2Fstd__assert%2F1.0.19.tgz", NpmPackage (Just "jsr") "std__assert" "1.0.19")
+    , -- without a scope
+      (Locator Nothing "packagename" "jsr:1.0.0", NpmPackage (Just "jsr") "packagename" "1.0.0")
     ]
 
   testResolver

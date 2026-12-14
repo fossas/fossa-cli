@@ -18,6 +18,7 @@ module Strategy.Node.YarnV2.Resolvers (
   -- * Individual resolvers
   workspaceResolver,
   npmResolver,
+  jsrResolver,
   gitResolver,
   tarResolver,
   fileResolver,
@@ -79,6 +80,7 @@ allResolvers :: [Resolver]
 allResolvers =
   [ workspaceResolver
   , npmResolver
+  , jsrResolver
   , -- Ensure that tarResolver appears before gitResolver in this list.
     -- Currently there are some package locators that the git resolver matches that are actually tarballs.
     -- To get around this, the tarResolver gets to examine a locator first.
@@ -146,6 +148,57 @@ npmResolver =
     , resolverSupportsLocator = (npmProtocol `Text.isPrefixOf`) . locatorReference
     , resolverLocatorToPackage = \loc ->
         Right $ NpmPackage (locatorScope loc) (locatorName loc) (Text.takeWhile (/= ':') (dropPrefix npmProtocol (locatorReference loc)))
+    }
+
+---------- JsrResolver
+
+jsrProtocol :: Text
+jsrProtocol = "jsr:"
+
+-- | A resolver for @jsr:@ locators, which Yarn 4.9 and later writes for
+-- packages from the JSR registry.
+--
+-- For @"\@std/path": "jsr:^1.0.8"@ in @package.json@, Yarn writes this
+-- locator to @yarn.lock@:
+--
+-- @
+--     \@std/path\@jsr:1.1.6::__archiveUrl=...
+-- @
+--
+-- JSR also publishes every package on its npm registry, under the @\@jsr@
+-- scope with the original scope and name joined by @__@. Yarn installs
+-- @\@std/path@ from there as @\@jsr/std__path@, and @yarn info@ lists it
+-- under that name. This resolver converts the locator the same way Yarn
+-- does, then resolves it as an npm locator:
+--
+-- @
+--     \@jsr/std__path\@npm:1.1.6::__archiveUrl=...
+-- @
+--
+-- A name without a scope goes under the @\@jsr@ scope unchanged: @foo@
+-- becomes @\@jsr/foo@. For an alias such as @my-path: jsr:\@std/path\@^1@,
+-- Yarn writes the locator with the JSR package's name, not the alias, so it
+-- converts the same way.
+--
+-- Yarn's code: JsrResolver.resolve, convertLocatorFromJsrToNpm and
+-- structUtils.wrapIdentIntoScope at https://github.com/yarnpkg/berry/tree/%40yarnpkg/cli/4.9.0/packages/plugin-jsr/sources
+jsrResolver :: Resolver
+jsrResolver =
+  Resolver
+    { resolverName = "JsrResolver"
+    , resolverSupportsLocator = (jsrProtocol `Text.isPrefixOf`) . locatorReference
+    , resolverLocatorToPackage = resolverLocatorToPackage npmResolver . convertLocatorFromJsrToNpm
+    }
+
+-- | Converts a @jsr:@ locator to the locator of the npm package that Yarn
+-- installs, as Yarn's convertLocatorFromJsrToNpm does:
+-- @\@std/path\@jsr:1.1.6@ becomes @\@jsr/std__path\@npm:1.1.6@.
+convertLocatorFromJsrToNpm :: Locator -> Locator
+convertLocatorFromJsrToNpm loc =
+  Locator
+    { locatorScope = Just "jsr"
+    , locatorName = maybe (locatorName loc) (\scope -> scope <> "__" <> locatorName loc) (locatorScope loc)
+    , locatorReference = npmProtocol <> dropPrefix jsrProtocol (locatorReference loc)
     }
 
 ---------- GitResolver
