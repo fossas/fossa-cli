@@ -1,0 +1,38 @@
+PLUGIN SOURCE
+  remote: pluginsourcegem
+  type: mpath
+  specs:
+    pluginsourcegem (0.1.0)
+      rack (= 3.1.8)
+
+PATH
+  remote: mpath-plugin
+  specs:
+    bundler-source-mpath (1.0)
+
+GEM
+  remote: https://rubygems.org/
+  specs:
+    rack (3.1.8)
+    rake (13.4.2)
+
+PLATFORMS
+  ruby
+  x86_64-linux
+
+DEPENDENCIES
+  bundler
+  bundler-source-mpath!
+  pluginsourcegem!
+  rake (= 13.4.2)
+  wdm
+
+CHECKSUMS
+  bundler (4.1.0) sha256=d7b7a797b988e544a0677a9c6ed78146f2f63d05ae1af8bc7d9426cf88b46377
+  bundler-source-mpath (1.0)
+  pluginsourcegem (0.1.0)
+  rack (3.1.8) sha256=d3fbcbca43dc2b43c9c6d7dfbac01667ae58643c42cea10013d0da970218a1b1
+  rake (13.4.2) sha256=cb825b2bd5f1f8e91ca37bddb4b9aaf345551b4731da62949be002fa89283701
+
+BUNDLED WITH
+  4.1.0

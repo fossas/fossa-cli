@@ -1,0 +1,62 @@
+lockfileVersion: '9.0'
+
+settings:
+  autoInstallPeers: true
+  excludeLinksFromLockfile: false
+
+importers:
+
+  .:
+    dependencies:
+      is-positive:
+        specifier: 3.1.0
+        version: 3.1.0
+    devDependencies:
+      '@fixture/variant-peer':
+        specifier: 1.0.0
+        version: 1.0.0(is-positive@3.1.0)
+
+packages:
+
+  '@fixture/variant-peer@1.0.0':
+    resolution:
+      type: variations
+      variants:
+        - resolution: {integrity: sha512-0RbDoNXrqM0A3pAdc4/o62Zpn2MM3W0B1CkT9bkpeSveSOAHYbF+KsB7ia9id7+RSd7gzpMVa2lYz214H/KTLg==}
+          targets:
+            - any: true
+        - resolution: {integrity: sha512-FJHqGN7b1cYXWlXaon17+1pjgH69jLYvzI1YkcfXAnNu39RKKtJGxL7GgfiqPBt+kQ2Kie7j2IN33YHtd6GCfw==}
+          targets:
+            - cpu: x64
+              os: linux
+    peerDependencies:
+      is-positive: ^3.0.0
+
+  is-negative@2.1.0:
+    resolution: {integrity: sha512-+iCKT4ZcvjRnjkHnQjZ8/qfciLLGD8BFKS0GNR5VjDU6jEiwh899R0GSMkaYcuTNd7fEKXb3Qib0webe6HczNw==}
+    engines: {node: '>=0.10.0'}
+
+  is-positive@3.1.0:
+    resolution: {integrity: sha512-8ND1j3y9/HP94TOvGzr69/FgbkX2ruOldhLEsTWwcJVfo4oRjwemJmJxt7RJkKYH8tz7vYBP9JcKQY8CLuJ90Q==}
+    engines: {node: '>=0.10.0'}
+
+  ms@2.1.3:
+    resolution: {integrity: sha512-6FlzubTLZG3J2a/NVCAleEhjzq5oxgHyaCU9yYXvcLsvoVaHJq/s5xXI6/XXP6tz7R9xAOtHnSO/tXtF3WRTlA==}
+
+snapshots:
+
+  '@fixture/variant-peer@1.0.0(is-positive@3.1.0)':
+    dependencies:
+      is-positive: 3.1.0
+      ms: 2.1.3
+
+  '@fixture/variant-peer@1.0.0/variants/linux-x64(is-positive@3.1.0)':
+    dependencies:
+      is-negative: 2.1.0
+      is-positive: 3.1.0
+
+  is-negative@2.1.0: {}
+
+  is-positive@3.1.0: {}
+
+  ms@2.1.3: {}

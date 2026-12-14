@@ -25,4 +25,7 @@ rails =
 
 spec :: Spec
 spec = do
-  testSuiteDepResultSummary NonStrict rails BundlerProjectType (DependencyResultsSummary 206 70 293 1 Complete)
+  -- Bundler locks no spec for five of rails's DEPENDENCIES (the JRuby
+  -- adapters, tzinfo-data and wdm, for platforms the lockfile doesn't list) or
+  -- for railties's dependency on bundler, so none of them are reported.
+  testSuiteDepResultSummary NonStrict rails BundlerProjectType (DependencyResultsSummary 200 65 292 1 Complete)
