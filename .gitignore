@@ -15,6 +15,7 @@ vendor/*
 vendor-bins/
 .vscode/
 sandbox/
+.unipi/
 
 # Executables
 /fossa
