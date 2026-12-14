@@ -1,0 +1,50 @@
+lockfileVersion: '9.0'
+
+settings:
+  autoInstallPeers: true
+  excludeLinksFromLockfile: false
+
+importers:
+
+  .:
+    dependencies:
+      '@fixture/variant-cli':
+        specifier: 4.0.0
+        version: 4.0.0
+      is-positive:
+        specifier: 3.1.0
+        version: 3.1.0
+
+packages:
+
+  '@fixture/variant-cli@4.0.0':
+    resolution:
+      type: variations
+      variants:
+        - resolution: {integrity: sha512-8FU+WTOQdMpR37FrURnAL2f9IlaCW+Eal9SazZ1vLoYRQUm4NBBJ1Nw1GCgDxyhYa8fwvVsASC/SaQvnOchZ8w==}
+          targets:
+            - any: true
+        - resolution: {integrity: sha512-cs8zGCbY17Q17/lW7kfLu4mNzwfzfMU6AanH4KhRvBZ1iQUY8As9qG0oqAxQwfcQ/Co0xLstNT7/vKItBhkxbQ==}
+          targets:
+            - cpu: x64
+              os: linux
+            - cpu: x64
+              os: linux
+              libc: musl
+
+  is-positive@3.1.0:
+    resolution: {integrity: sha512-8ND1j3y9/HP94TOvGzr69/FgbkX2ruOldhLEsTWwcJVfo4oRjwemJmJxt7RJkKYH8tz7vYBP9JcKQY8CLuJ90Q==}
+    engines: {node: '>=0.10.0'}
+
+  ms@2.1.3:
+    resolution: {integrity: sha512-6FlzubTLZG3J2a/NVCAleEhjzq5oxgHyaCU9yYXvcLsvoVaHJq/s5xXI6/XXP6tz7R9xAOtHnSO/tXtF3WRTlA==}
+
+snapshots:
+
+  '@fixture/variant-cli@4.0.0':
+    dependencies:
+      ms: 2.1.3
+
+  is-positive@3.1.0: {}
+
+  ms@2.1.3: {}

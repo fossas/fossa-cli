@@ -1,0 +1,9 @@
+source "https://rubygems.org"
+
+gem "terminal-table", "3.0.2"
+gem "kramdown-parser-gfm", "1.1.0"
+gem "ffi", "1.17.4"
+gem "localgem", path: "localgem"
+
+override "unicode-display_width", with: "colorize", in: "terminal-table"
+override "kramdown", with: nil, in: "kramdown-parser-gfm"
