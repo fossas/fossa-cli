@@ -19,7 +19,7 @@ module Strategy.Go.Gomod (
 
 import Control.Algebra (Has)
 import Control.Effect.Diagnostics (Diagnostics, context, recover, warnOnErr)
-import Data.Char (isSpace)
+import Data.Char (isPrint, isSpace)
 import Data.Either (partitionEithers)
 import Data.Foldable (traverse_)
 import Data.Functor (void, ($>))
@@ -51,15 +51,18 @@ import Strategy.Go.Types (
   mkGolangPackage,
  )
 import Text.Megaparsec (
-  MonadParsec (eof, takeWhile1P, try),
+  MonadParsec (eof, lookAhead, notFollowedBy, takeWhile1P, try),
   Parsec,
+  anySingle,
   between,
   chunk,
   count,
   many,
+  noneOf,
   oneOf,
   optional,
   parse,
+  satisfy,
   sepBy,
   some,
   (<|>),
@@ -95,6 +98,10 @@ data Statement
   | -- | Specifies the default GODEBUG settings.
     -- Refer to: https://go.dev/doc/modules/gomod-ref#godebug
     GoDebugStatements Text
+  | -- | Directories the go command skips when it matches package patterns
+    -- (Go 1.25+). They do not change the module's dependencies.
+    -- Refer to: https://go.dev/ref/mod#go-mod-file-ignore
+    IgnoreStatement
   deriving (Eq, Ord, Show)
 
 type PackageName = Text
@@ -246,6 +253,7 @@ gomodParser = do
         <|> replaceStatements
         <|> excludeStatements
         <|> retractStatements
+        <|> ignoreStatements
 
     -- go version statement
     -- e.g., go 1.12
@@ -346,6 +354,49 @@ gomodParser = do
     multipleRetract :: Parser Statement
     multipleRetract = squareBrackets (version `sepBy` (symbol ",")) $> RetractStatement
 
+    -- ignore statements (Go 1.25+)
+    -- e.g.:
+    --   ignore ./node_modules
+    --   ignore (
+    --       ./web/dist
+    --       "third party/assets"
+    --   )
+    --
+    -- This follows the "ignore" case of (*File).add in
+    -- golang.org/x/mod/modfile/rule.go as vendored in Go 1.25.0: every line
+    -- holds exactly one path, which parseString reads.
+    --
+    -- Go's lexer reads each of "()[]{}," as a token of its own, and any token
+    -- can be the path, so `ignore ,` ignores the path ",". The exceptions are
+    -- "(" after `ignore`, which always opens a block (parseStmt), and ")" at
+    -- the start of a line in a block, which always closes it (parseLineBlock).
+    -- A line in a block must end after its one path; otherwise an unclosed
+    -- `ignore (` would read a following `require (` block as ignore paths.
+    ignoreStatements :: Parser [Statement]
+    ignoreStatements = do
+      _ <- lexeme (chunk "ignore")
+      parens (many (ignorePath '(' <* lookAhead (char '\n') <* scn)) <|> (singleton <$> ignorePath ')')
+
+    ignorePath :: Char -> Parser Statement
+    ignorePath paren = lexeme (quotedPath <|> unquotedPath <|> void (oneOf (paren : "[]{},"))) $> IgnoreStatement
+
+    -- An unquoted path is one identifier token of Go's lexer (readToken and
+    -- isIdent in modfile/read.go): it ends at whitespace, at one of "()[]{},",
+    -- or where a "//" comment starts, so "./a//b" is the path "./a". Go's
+    -- parseString then rejects quote characters in an unquoted string.
+    unquotedPath :: Parser ()
+    unquotedPath = void $ some (notFollowedBy (chunk "//") *> satisfy isPathChar)
+
+    isPathChar :: Char -> Bool
+    isPathChar c = isPrint c && not (isSpace c) && c `notElem` ("()[]{},\"'`" :: String)
+
+    -- A quoted path is a double-quoted Go string literal. Go's lexer only looks
+    -- for the closing quote, skipping the character after each backslash; the
+    -- path itself is not needed, so its escapes are not decoded. Go rejects
+    -- backquoted paths.
+    quotedPath :: Parser ()
+    quotedPath = void $ between (char '"') (char '"') (many ((char '\\' *> anySingle) <|> noneOf ['"', '\\', '\n']))
+
     version :: Parser PackageVersion
     version = parsePackageVersion lexeme
 
@@ -400,8 +451,10 @@ gomodParser = do
     anyToken = lexeme (takeWhile1P (Just "any token") (not . isSpace))
 
     -- space consumer WITHOUT newlines (for use with Text.Megaparsec.Char.Lexer combinators)
+    -- Go's lexer (readToken in modfile/read.go) skips '\r' between tokens as it
+    -- does ' ' and '\t', so `ignore\r./a` is one directive.
     sc :: Parser ()
-    sc = L.space (void $ some (char ' ' <|> char '\t')) (L.skipLineComment "//") (L.skipBlockComment "/*" "*/")
+    sc = L.space (void $ some (char ' ' <|> char '\t' <|> char '\r')) (L.skipLineComment "//") (L.skipBlockComment "/*" "*/")
 
     -- space consumer with newlines
     scn :: Parser ()

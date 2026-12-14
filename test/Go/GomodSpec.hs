@@ -177,6 +177,8 @@ spec :: Spec
 spec = do
   spec_buildGraph
   spec_parse
+  spec_ignoreCarriageReturn
+  spec_ignorePunctuationPath
 
 spec_buildGraph :: Spec
 spec_buildGraph =
@@ -193,11 +195,18 @@ spec_buildGraph =
       let result = buildGraph localReplaceGomod & graphingGolang & run
       result `shouldBe` localReplaceGraph
 
+    -- The packages `go mod edit -json` (Go 1.25.0) lists for go.mod.ignore.
+    it "reports the requirements of a go.mod with ignore directives" $ do
+      let result = buildGraph gomodWithIgnore & graphingGolang & run
+      result `shouldBe` ignoreGraph
+
 spec_parse :: Spec
 spec_parse = do
   trivialInput <- runIO (TIO.readFile "test/Go/testdata/go.mod.trivial")
   edgecaseInput <- runIO (TIO.readFile "test/Go/testdata/go.mod.edgecases")
   versionsInput <- runIO (TIO.readFile "test/Go/testdata/go.mod.versions")
+  -- Written by `go mod edit -fmt` (Go 1.25.0).
+  ignoreInput <- runIO (TIO.readFile "test/Go/testdata/go.mod.ignore")
 
   describe "gomod parser" $ do
     it "parses a trivial example" $ do
@@ -241,6 +250,28 @@ spec_parse = do
     -- as sourcehut paths do; these used to fail with `unexpected '~'`.
     it "parses module paths containing a tilde" $ do
       runParser gomodParser "" goModWithTildePaths `shouldParse` gomodWithTildePaths
+
+    -- Go 1.25 added the ignore directive; it used to fail with `unexpected 'i'`.
+    it "parses ignore directives" $ do
+      runParser gomodParser "" ignoreInput `shouldParse` gomodWithIgnore
+      runParser gomodParser "" goModWithIgnoreEdgeCases `shouldParse` gomodWithIgnoreEdgeCases
+
+    -- Go 1.25.0 rejects each of these with "ignore directive expects exactly one
+    -- argument", "invalid quoted string" or "unexpected newline in string".
+    it "fails on ignore directives Go rejects" $ do
+      runParser gomodParser "" `shouldFailOn` "module m\nignore a b\n"
+      runParser gomodParser "" `shouldFailOn` "module m\nignore\n"
+      runParser gomodParser "" `shouldFailOn` "module m\nignore `a`\n"
+      runParser gomodParser "" `shouldFailOn` "module m\nignore a'b\n"
+      runParser gomodParser "" `shouldFailOn` "module m\nignore \"a\n"
+      runParser gomodParser "" `shouldFailOn` "module m\nignore ,x\n"
+      -- "(" after `ignore` always opens a block, and ")" at the start of a
+      -- block line always closes it, so neither is a path there.
+      runParser gomodParser "" `shouldFailOn` "module m\nignore (\n"
+      runParser gomodParser "" `shouldFailOn` "module m\nignore (\n\t)\n)\n"
+      runParser gomodParser "" `shouldFailOn` "module m\nignore (\n\t./a ./b\n)\n"
+      -- An unclosed ignore block must not take in the require block after it.
+      runParser gomodParser "" `shouldFailOn` "module m\nignore (\n\t./a\nrequire (\n\tx.org/y v1.0.0\n)\n"
 
 gomodWithRetract :: Gomod
 gomodWithRetract =
@@ -464,3 +495,90 @@ gomodWithTildePaths =
     , modLocalReplaces = mempty
     , modExcludes = []
     }
+
+gomodWithIgnore :: Gomod
+gomodWithIgnore =
+  Gomod
+    { modName = "example.com/ignored"
+    , modRequires =
+        [ Require "github.com/google/uuid" (semver 1 6 0)
+        , Require "golang.org/x/text" (semver 0 3 7)
+        ]
+    , modReplaces = Map.fromList [("golang.org/x/text", Require "golang.org/x/text" (semver 0 14 0))]
+    , modLocalReplaces = mempty
+    , modExcludes = []
+    }
+
+ignoreGraph :: Graphing Dependency
+ignoreGraph = run . evalGrapher $ do
+  direct $ dep "github.com/google/uuid" "v1.6.0"
+  direct $ dep "golang.org/x/text" "v0.14.0"
+
+-- Go 1.25.0 reads these ignore paths as "./a", "./b c", "c", "d<TAB>e", "./e",
+-- "x\"y" and "é" (`go mod edit -json`), and still lists x.org/y.
+goModWithIgnoreEdgeCases :: Text
+goModWithIgnoreEdgeCases =
+  [r|module m
+ignore ./a // c
+ignore "./b c"
+ignore ( // x
+	c
+	"d\te" // y
+
+	./e//f
+)
+ignore ()
+ignore "x\"y"
+ignore "\u00e9"
+require x.org/y v1.0.0
+|]
+
+gomodWithIgnoreEdgeCases :: Gomod
+gomodWithIgnoreEdgeCases =
+  Gomod
+    { modName = "m"
+    , modRequires = [Require "x.org/y" (semver 1 0 0)]
+    , modReplaces = mempty
+    , modLocalReplaces = mempty
+    , modExcludes = []
+    }
+
+-- Go 1.25.0's lexer (readToken in modfile/read.go) skips '\r' like a space
+-- between tokens, so `go mod edit -json` accepts each file below and lists
+-- x.org/y v1.0.0 for it.
+spec_ignoreCarriageReturn :: Spec
+spec_ignoreCarriageReturn =
+  describe "ignore directive with a carriage return between tokens" $ do
+    it "parses `ignore\\r./a`" $
+      runParser gomodParser "" "module m\nignore\r./a\nrequire x.org/y v1.0.0\n" `shouldParse` ignoreCrGomod
+    it "parses `ignore\\r(` blocks" $
+      runParser gomodParser "" "module m\nignore\r(\n./a\n)\nrequire x.org/y v1.0.0\n" `shouldParse` ignoreCrGomod
+    it "parses `require\\rx.org/y`" $
+      runParser gomodParser "" "module m\nrequire\rx.org/y v1.0.0\n" `shouldParse` ignoreCrGomod
+
+ignoreCrGomod :: Gomod
+ignoreCrGomod =
+  Gomod
+    { modName = "m"
+    , modRequires = [Require "x.org/y" (semver 1 0 0)]
+    , modReplaces = mempty
+    , modLocalReplaces = mempty
+    , modExcludes = []
+    }
+
+-- Go 1.25.0's lexer (readToken in modfile/read.go) reads each of "()[]{},"
+-- as a token of its own, and parseLine/parseStmt pass it to the "ignore" case
+-- of (*File).add as the one argument; parseString accepts it because it has no
+-- quote. So `go mod edit -json` accepts each file below, lists
+-- x.org/y v1.0.0 and reports the punctuation character as the ignored path.
+spec_ignorePunctuationPath :: Spec
+spec_ignorePunctuationPath =
+  describe "ignore directive whose path is a punctuation token" $ do
+    it "parses `ignore ,`" $
+      runParser gomodParser "" "module m\nignore ,\nrequire x.org/y v1.0.0\n" `shouldParse` ignoreCrGomod
+    it "parses `ignore )`" $
+      runParser gomodParser "" "module m\nignore )\nrequire x.org/y v1.0.0\n" `shouldParse` ignoreCrGomod
+    it "parses `ignore [`, `ignore ]`, `ignore {` and `ignore }`" $
+      runParser gomodParser "" "module m\nignore [\nignore ]\nignore {\nignore }\nrequire x.org/y v1.0.0\n" `shouldParse` ignoreCrGomod
+    it "parses an ignore block with `(`, `,`, `[`, `]`, `{` and `}` lines" $
+      runParser gomodParser "" "module m\nignore (\n\t(\n\t,\n\t[\n\t]\n\t{\n\t}\n)\nrequire x.org/y v1.0.0\n" `shouldParse` ignoreCrGomod
