@@ -93,7 +93,7 @@ common deps
     , attoparsec-aeson             ^>=2.2
     , base64-bytestring            ^>=1.2.1.0
     , binary                       ^>=0.8.8.0
-    , bytestring                   ^>=0.11 || ^>=0.12
+    , bytestring                   ^>=0.11     || ^>=0.12
     , bzlib                        ^>=0.5.1.0
     , cgroup-rts-threads           ^>=0.2.0.0
     , codec-rpm                    ^>=0.2.3
@@ -101,11 +101,11 @@ common deps
     , conduit                      ^>=1.3.2
     , conduit-extra                ^>=1.3.5
     , conduit-zstd                 ^>=0.0.2.0
-    , containers                   ^>=0.6.8 || ^>=0.7
+    , containers                   ^>=0.6.8    || ^>=0.7
     , cpio-conduit                 ^>=0.7.0
     , crypton                      ^>=1.0.0
     , crypton-connection           ^>=0.4.1
-    , data-default-class           ^>=0.1.2.0 || ^>=0.2
+    , data-default-class           ^>=0.1.2.0  || ^>=0.2
     , deepseq                      ^>=1.4.8    || ^>=1.5
     , direct-sqlite                ^>=2.3.27
     , directory                    ^>=1.3.6.1
@@ -151,7 +151,7 @@ common deps
     , strip-ansi-escape            ^>=0.1
     , tar                          ^>=0.6.2.0
     , template-haskell
-    , text                         ^>=2.0.0 || ^>=2.1
+    , text                         ^>=2.0.0    || ^>=2.1
     , th-lift-instances            ^>=0.1.17
     , time                         >=1.9       && <1.15
     , tls                          ^>=2.0
