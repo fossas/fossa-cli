@@ -601,7 +601,9 @@ test-suite unit-tests
     App.Fossa.BinaryDeps.WhlSpec
     App.Fossa.CirceSpec
     App.Fossa.Config.AnalyzeSpec
+    App.Fossa.Config.CommonSpec
     App.Fossa.Config.ReleaseGroup.CreateSpec
+    App.Fossa.Config.SBOM.CommonSpec
     App.Fossa.Config.TestSpec
     App.Fossa.Config.Utils
     App.Fossa.Configuration.ConfigurationSpec
