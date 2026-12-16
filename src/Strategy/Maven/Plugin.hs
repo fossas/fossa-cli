@@ -363,17 +363,13 @@ mavenPluginDependenciesCmd workdir outputdir plugin = do
     args =
       [ group plugin <> ":" <> artifact plugin <> ":" <> version plugin <> ":aggregate"
       , -- The text format has no artifact type or classifier, so it cannot tell a
-        -- jar apart from the test-jar of the same package.
+        -- jar apart from the test-jar of the same package. The json format
+        -- reports every attribute of an artifact, so it needs no @show*@ flags.
         "-DgraphFormat=json"
       , -- display deps that appear multiple times in different scopes as a single node
         "-DmergeScopes"
       , -- Don't omit edges for deps appearing in multiple places in the graph
         "-DreduceEdges=false"
-      , "-DshowVersions=true"
-      , "-DshowGroupIds=true"
-      , -- Deps that are optional in the graph will be tagged optional in the cli's output
-        -- this does not exclude them from sourceUnits.
-        "-DshowOptional=true"
       , "-DoutputDirectory=" <> toText outputdir
       ]
 
