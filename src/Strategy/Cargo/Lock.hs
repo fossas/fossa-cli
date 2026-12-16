@@ -10,16 +10,25 @@ module Strategy.Cargo.Lock (
 
   -- * Workspace manifest analysis
   WorkspaceMember (..),
+  DepKind (..),
+  ManifestAnalysis (..),
   enumerateWorkspaceMembers,
+  analyzeManifests,
+  reqSatisfies,
 ) where
 
+import Control.Applicative ((<|>))
 import Control.Effect.Diagnostics (Diagnostics, Has, warn)
+import Data.Char qualified as Char
 import Data.Function (on)
 import Data.List (dropWhileEnd, foldl', intercalate, isPrefixOf, nub, nubBy, sortBy, unsnoc)
 import Data.Map.Strict qualified as Map
 import Data.Maybe (catMaybes, fromMaybe, mapMaybe)
+import Data.SemVer (fromText)
+import Data.SemVer.Internal (Version (..))
+import Data.Set qualified as Set
 import Data.String.Conversion (toString, toText)
-import Data.Text (Text)
+import Data.Text (Text, splitOn)
 import Data.Text qualified as Text
 import Diag.Diagnostic (ToDiagnostic (..))
 import Discovery.Walk (WalkStep (WalkSkipSome), walk')
@@ -31,6 +40,8 @@ import Toml (Result (Failure, Success), Table' (MkTable), Value, Value' (..), de
 import Toml.Schema qualified
 
 type CrateName = Text
+
+type Requirement = Text
 
 -- | A parsed Cargo.lock file.
 data CargoLock = CargoLock
@@ -122,13 +133,30 @@ stripSourceSuffix s =
 -- Workspace manifest analysis
 --
 -- Given the directory 'findProjects' discovered as a Cargo project root, these
--- helpers determine which directories are workspace members.
+-- helpers determine (1) which directories are workspace members and (2) the
+-- production / dev / build kinds with which each member declares dependencies.
 
 -- | A single workspace member: the @Cargo.toml@ directory plus the crate name
 -- declared in its @\[package\]@ table.
 data WorkspaceMember = WorkspaceMember
   { memberName :: CrateName
   , memberDir :: Path Abs Dir
+  }
+  deriving (Eq, Show)
+
+-- | The kind of a dependency as declared in a member's manifest.
+data DepKind
+  = DepProd
+  | DepDev
+  | DepBuild
+  deriving (Eq, Ord, Show)
+
+-- | The result of analyzing every member manifest of a workspace.
+data ManifestAnalysis = ManifestAnalysis
+  { depKindMap :: Map.Map (CrateName, CrateName) (Set.Set DepKind)
+  , depKindReqs :: Map.Map (CrateName, CrateName) [(Requirement, DepKind)]
+  , manifestPathDeps :: Map.Map Text (Path Abs Dir)
+  , manifestWarnings :: [Text]
   }
   deriving (Eq, Show)
 
@@ -203,6 +231,236 @@ unresolvableMemberMsg :: Text -> Text
 unresolvableMemberMsg entry =
   "Cargo workspace member entry '" <> entry <> "' did not resolve to a manifest with a [package] table; omitted from the dependency graph."
 
+analyzeManifests ::
+  (Has ReadFS sig m, Has Diagnostics sig m) =>
+  Path Abs Dir ->
+  [WorkspaceMember] ->
+  m ManifestAnalysis
+analyzeManifests rootDir members = do
+  rootM <- readContentsToml @(Map.Map Text Value) (rootDir </> $(mkRelFile "Cargo.toml"))
+  let wsDeps = topTable rootM "workspace" >>= (\ws -> ws .!? "dependencies" >>= vMap)
+  perMember <-
+    traverse
+      ( \mem -> do
+          m <- readContentsToml @(Map.Map Text Value) (memberDir mem </> $(mkRelFile "Cargo.toml"))
+          pure (memberName mem, memberDir mem, m)
+      )
+      members
+  pure (combineMembers wsDeps perMember)
+
+combineMembers :: Maybe (Map.Map Text Value) -> [(Text, Path Abs Dir, Map.Map Text Value)] -> ManifestAnalysis
+combineMembers wsDeps perMember =
+  let triples = map (\(name, dir, m) -> collectMemberDeps name dir m wsDeps) perMember
+      (ks, paths, warns) = unzip3 triples
+      kindMap =
+        Map.unionsWith Set.union $
+          map
+            ( \klist ->
+                Map.fromListWith Set.union $ do
+                  (k, _, knd) <- klist
+                  pure (k, Set.singleton knd)
+            )
+            ks
+      reqKinds =
+        let byReq :: Map.Map (Text, Text) (Map.Map Text (Set.Set DepKind))
+            byReq =
+              Map.unionsWith
+                (Map.unionWith Set.union)
+                ( map
+                    ( \klist ->
+                        Map.fromListWith (Map.unionWith Set.union) $ do
+                          (k, Just r, knd) <- klist
+                          pure (k, Map.singleton r (Set.singleton knd))
+                    )
+                    ks
+                )
+         in Map.map
+              ( \(m :: Map.Map Text (Set.Set DepKind)) -> do
+                  (r, set) <- Map.toList m
+                  kd <- Set.toList set
+                  pure (r, kd)
+              )
+              byReq
+      pathDeps = Map.unions (map Map.fromList paths)
+      warnings = nub (concat warns)
+   in ManifestAnalysis kindMap reqKinds pathDeps warnings
+
+collectMemberDeps ::
+  CrateName ->
+  Path Abs Dir ->
+  Map.Map Text Value ->
+  Maybe (Map.Map Text Value) ->
+  ([((Text, Text), Maybe Text, DepKind)], [(Text, Path Abs Dir)], [Text])
+collectMemberDeps memberName memberDir m wsDeps =
+  let perTable (knd, mTbl) =
+        case mTbl of
+          Nothing -> ([], [], [])
+          Just tbl ->
+            let entries = fmap (depEntry memberName memberDir knd wsDeps) (Map.toList tbl)
+                (entryKs, entryPaths, entryWarns) = unzip3 entries
+             in (concat entryKs, concat entryPaths, concat entryWarns)
+      (ks, paths, warns) = unzip3 (map perTable (allDepTables m))
+   in (concat ks, concat paths, concat warns)
+
+allDepTables :: Map.Map Text Value -> [(DepKind, Maybe (Map.Map Text Value))]
+allDepTables m =
+  [ (DepProd, m .!? "dependencies" >>= vMap)
+  , (DepDev, m .!? "dev-dependencies" >>= vMap)
+  , (DepBuild, m .!? "build-dependencies" >>= vMap)
+  ]
+    ++ concatMap fromTarget (Map.toList (fromMaybe Map.empty (topTable m "target")))
+  where
+    fromTarget (_, targetVal) =
+      let t = fromMaybe Map.empty (vMap targetVal)
+       in [ (DepProd, t .!? "dependencies" >>= vMap)
+          , (DepDev, t .!? "dev-dependencies" >>= vMap)
+          , (DepBuild, t .!? "build-dependencies" >>= vMap)
+          ]
+
+depEntry ::
+  Text ->
+  Path Abs Dir ->
+  DepKind ->
+  Maybe (Map.Map Text Value) ->
+  (Text, Value) ->
+  ([((Text, Text), Maybe Text, DepKind)], [(Text, Path Abs Dir)], [Text])
+depEntry memberName memberDir knd wsDeps (key, v) =
+  let (crateName, warns) = resolveCrateName wsDeps key v
+      req = depVersionReq wsDeps key v
+      pathStr = vMap v >>= (\t -> t .!? "path" >>= vText)
+      pathAbs = pathStr >>= resolveManifestPath memberDir
+   in ( [((memberName, crateName), req, knd)]
+      , case pathAbs of
+          Just d -> [(crateName, d)]
+          Nothing -> []
+      , warns
+      )
+
+resolveCrateName :: Maybe (Map.Map Text Value) -> Text -> Value -> (Text, [Text])
+resolveCrateName wsDeps key v =
+  case vText v of
+    Just _ -> (key, [])
+    Nothing ->
+      let t = fromMaybe Map.empty (vMap v)
+          pkg = t .!? "package" >>= vText
+          ws = t .!? "workspace" >>= vBool
+       in case ws of
+            Just True ->
+              case wsDeps >>= (.!? key) of
+                Nothing -> (key, [warnMsg])
+                Just entry -> (fromMaybe key (vMap entry >>= (\et -> et .!? "package" >>= vText)), [])
+            _ -> (fromMaybe key pkg, [])
+  where
+    warnMsg =
+      "Cargo manifest dependency '"
+        <> key
+        <> "' uses workspace inheritance but no matching [workspace.dependencies] entry was found; classified as Production."
+
+depVersionReq :: Maybe (Map.Map Text Value) -> Text -> Value -> Maybe Text
+depVersionReq wsDeps key v =
+  case vMap v >>= (.!? "workspace") >>= vBool of
+    Just True -> wsDeps >>= (.!? key) >>= versionReqOf
+    _ -> versionReqOf v
+  where
+    versionReqOf :: Value -> Maybe Text
+    versionReqOf x = vText x <|> (vMap x >>= (.!? "version") >>= vText)
+
+-- ===========================================================================
+-- Cargo version-requirement matching (pure)
+
+-- | The operator a manifest version requirement was declared with.
+data CargoReqOp
+  = CaretReq
+  | TildeReq
+  | ReqEq
+  | ReqGte
+  | ReqLte
+  | ReqGt
+  | ReqLt
+  deriving (Eq, Show)
+
+-- | Whether a resolved crate version satisfies a member's manifest version
+-- requirement, implementing Cargo's documented caret rules (pinned by the
+-- reqSatisfies spec).
+reqSatisfies :: Requirement -> Requirement -> Bool
+reqSatisfies reqText resolvedText =
+  case fromText resolvedText of
+    Left _ -> False
+    Right v ->
+      let ver = (_versionMajor v, _versionMinor v, _versionPatch v)
+          -- A requirement without a prerelease never matches a prerelease resolution.
+          isPreRelease = not (null (_versionRelease v))
+          matchesPart part =
+            case parseCargoReq (Text.strip part) of
+              Nothing -> False
+              Just (op, parts) -> satisfiesCargoOp op parts ver && (not isPreRelease || "-" `Text.isInfixOf` part)
+       in all matchesPart (splitOn "," reqText)
+
+parseCargoReq :: Text -> Maybe (CargoReqOp, [Int])
+parseCargoReq t =
+  case parseVersionParts rest of
+    Nothing -> Nothing
+    Just parts -> Just (op, parts)
+  where
+    (op, rest) = pickReqOp t
+
+pickReqOp :: Text -> (CargoReqOp, Text)
+pickReqOp t
+  | Just r <- Text.stripPrefix ">=" t = (ReqGte, r)
+  | Just r <- Text.stripPrefix "<=" t = (ReqLte, r)
+  | Just r <- Text.stripPrefix "^" t = (CaretReq, r)
+  | Just r <- Text.stripPrefix "~" t = (TildeReq, r)
+  | Just r <- Text.stripPrefix "=" t = (ReqEq, r)
+  | Just r <- Text.stripPrefix ">" t = (ReqGt, r)
+  | Just r <- Text.stripPrefix "<" t = (ReqLt, r)
+  | otherwise = (CaretReq, t)
+
+parseVersionParts :: Text -> Maybe [Int]
+parseVersionParts t
+  | Text.null t = Nothing
+  | otherwise =
+      let parts = splitOn "." t
+          parsed = traverse parseIntPart parts
+       in if length parts > 3 then Nothing else parsed
+  where
+    parseIntPart :: Text -> Maybe Int
+    parseIntPart p
+      | Text.null p || not (Text.all Char.isDigit p) = Nothing
+      | otherwise = Just (read (toString p))
+
+satisfiesCargoOp :: CargoReqOp -> [Int] -> (Int, Int, Int) -> Bool
+satisfiesCargoOp op parts v =
+  case op of
+    CaretReq -> v >= lower && maybe True (v <) caretUpper
+    TildeReq -> v >= lower && v < upper
+    ReqEq -> v == lower
+    ReqGte -> v >= lower
+    ReqLte -> v <= lower
+    ReqGt -> v > lower
+    ReqLt -> v < lower
+  where
+    (maj, mnr, pat) = padParts parts
+    lower = (maj, mnr, pat)
+
+    upper =
+      case parts of
+        (_ : _ : _) -> (maj, mnr + 1, 0)
+        _ -> (maj + 1, 0, 0)
+
+    caretUpper
+      | maj > 0 = Just (maj + 1, 0, 0)
+      | mnr > 0 = Just (0, mnr + 1, 0)
+      | pat > 0 = Just (0, 0, pat + 1)
+      | otherwise = Nothing
+
+padParts :: [Int] -> (Int, Int, Int)
+padParts =
+  \case
+    [a] -> (a, 0, 0)
+    [a, b] -> (a, b, 0)
+    [a, b, c] -> (a, b, c)
+    _ -> (0, 0, 0)
+
 -- ===========================================================================
 -- Pure TOML value navigation helpers (private)
 
@@ -232,6 +490,10 @@ vMap _ = Nothing
 vText :: Value -> Maybe Text
 vText (Text' () t) = Just t
 vText _ = Nothing
+
+vBool :: Value -> Maybe Bool
+vBool (Bool' () b) = Just b
+vBool _ = Nothing
 
 vStringList :: Value -> Maybe [Text]
 vStringList (List' () xs) = Just (mapMaybe vText xs)
