@@ -389,10 +389,18 @@ resolveNpmV3WorkspacePaths = resolveWorkspacePathKeys ""
 -- @pnpm-lock.yaml@ uses: @"."@ for the root, @"packages/a"@ for a member.
 -- 'Nothing' means no target filter, so no scoping is applied.
 --
--- Identical to 'resolveNpmV3WorkspacePaths' apart from how the two lockfile
--- formats spell the workspace root.
+-- Selecting every target offered is no target filter either. pnpm's importers
+-- can include members fossa has no manifest for, such as one under a
+-- directory the scan skips (@examples/@) or one matched by a glob fossa cannot
+-- match (@packages/{a,b}@); scoping to the members fossa found would drop
+-- their dependencies.
+--
+-- Otherwise identical to 'resolveNpmV3WorkspacePaths' apart from how the two
+-- lockfile formats spell the workspace root.
 resolvePnpmImporterKeys :: FoundTargets -> PkgJsonGraph -> Maybe (Set Text)
-resolvePnpmImporterKeys = resolveWorkspacePathKeys "."
+resolvePnpmImporterKeys targets graph
+  | targets == findWorkspaceBuildTargets graph = Nothing
+  | otherwise = resolveWorkspacePathKeys "." targets graph
 
 -- | Shared implementation of 'resolveNpmV3WorkspacePaths' and
 -- 'resolvePnpmImporterKeys', parameterized by the key the lockfile format uses

@@ -260,7 +260,9 @@ Peer resolution contexts are kept separate while following the graph, so a
 selected member uses its own resolved peer versions.
 
 With no target filtering, all targets are selected and every member's
-dependencies are included.
+dependencies are included, from every importer in `pnpm-lock.yaml`. That covers
+members `fossa-cli` does not offer as targets, such as one under a directory the
+scan skips by default (like `examples/`).
 
 ### Included workspace settings
 
@@ -276,8 +278,8 @@ include:
 `fossa-cli` reads `packages` and the catalogs from the local files listed under
 `include` (those written as `./` or `../` paths) as if they were written in
 `pnpm-workspace.yaml`, so their members are part of the workspace rather than
-separate projects. As in pnpm, relative paths in an included file, such as
-`packages: ['../packages/*']`, are measured from that file's directory. An
+separate projects. As in pnpm, the globs in an included file's `packages`, such
+as `'../packages/*'`, are measured from that file's directory. An
 include that names a config dependency instead of a file is skipped: its
 settings are only available once pnpm has installed it, and pnpm never lets one
 define `packages`.

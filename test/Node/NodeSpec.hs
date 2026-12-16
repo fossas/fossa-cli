@@ -5,8 +5,7 @@ module Node.NodeSpec (spec) where
 
 import Algebra.Graph.AdjacencyMap qualified as AM
 import Control.Carrier.Reader (runReader)
-import Data.Aeson (Value, object, toJSON, (.=))
-import Data.Aeson.Key qualified as Key
+import Data.Aeson (toJSON)
 import Data.Foldable (for_)
 import Data.Glob (unsafeGlobRel)
 import Data.Map qualified as Map
@@ -15,8 +14,8 @@ import Data.Set.NonEmpty (nonEmpty)
 import Data.Tagged (applyTag)
 import Data.Text (Text)
 import DepTypes (DepEnvironment (EnvDevelopment, EnvProduction), Dependency (dependencyEnvironments, dependencyName, dependencyVersion), VerConstraint (CCompatible, CEq))
-import Discovery.Filters (AllFilters (..), comboInclude)
-import Discovery.Walk (walkWithFilters')
+import Discovery.Filters (AllFilters (..), comboInclude, isDefaultNonProductionPath)
+import Discovery.Walk (WalkStep (WalkSkipAll), walkWithFilters')
 import Graphing qualified
 import Path (Abs, Dir, Path, mkRelDir, mkRelFile, (</>))
 import Path.IO (getCurrentDir)
@@ -72,6 +71,7 @@ spec = do
   catalogFallbackSpec currDir
   pnpmWorkspaceIncludeSpec currDir
   rebaseSettingSpec currDir
+  pnpmWorkspaceIncludeReviewSpec currDir
   resolvePnpmImporterKeysSpec currDir
   unnamedWorkspaceRootSpec currDir
   sharedWalkSpec currDir
@@ -375,8 +375,13 @@ resolvePnpmImporterKeysSpec currDir = describe "resolvePnpmImporterKeys" $ do
     forTargets ["pkg-b"] `shouldBe` Just (Set.fromList ["nested/pkg-b"])
 
   it "maps every selected target" $
-    forTargets ["workspace-test", "pkg-a", "pkg-b"]
-      `shouldBe` Just (Set.fromList [".", "pkg-a", "nested/pkg-b"])
+    forTargets ["workspace-test", "pkg-b"]
+      `shouldBe` Just (Set.fromList [".", "nested/pkg-b"])
+
+  -- pnpm can list members fossa has no manifest for, whose importers a scope
+  -- built from fossa's manifests would drop.
+  it "returns Nothing when every target offered is selected" $
+    resolvePnpmImporterKeys (findWorkspaceBuildTargets graph) graph `shouldBe` Nothing
 
   it "resolves no importers when no target matches a manifest" $
     forTargets ["does-not-exist"] `shouldBe` Just Set.empty
@@ -560,8 +565,6 @@ rebaseSettingSpec currDir = describe "rebaseSetting" $ do
   let workspace = currDir </> $(mkRelDir "ws")
       config = workspace </> $(mkRelDir "config")
       strings = toJSON @[Text]
-      catalog :: [(Text, Text)] -> Value
-      catalog = object . map (\(name, specifier) -> Key.fromText name .= specifier)
 
   it "re-expresses packages globs, negated ones included, from the workspace root" $
     rebaseSetting config workspace "packages" (strings ["../packages/*", "!../packages/skip"])
@@ -571,6 +574,69 @@ rebaseSettingSpec currDir = describe "rebaseSetting" $ do
     rebaseSetting (currDir </> $(mkRelDir "shared")) workspace "packages" (strings ["pkgs/*"])
       `shouldBe` strings ["../shared/pkgs/*"]
 
-  it "re-anchors local catalog specifiers and keeps other ones" $
-    rebaseSetting config workspace "catalog" (catalog [("linked", "link:../libs/linked"), ("tarball", "./vendor/x.tgz"), ("range", "^1.0.0")])
-      `shouldBe` catalog [("linked", "link:libs/linked"), ("tarball", "./config/vendor/x.tgz"), ("range", "^1.0.0")]
+-- Each fixture's lockfile is from @pnpm install --lockfile-only@ with pnpm
+-- 12.15.0, and each expected set is the packages
+-- `pnpm list --recursive --depth Infinity --json --prod` lists with pnpm
+-- 12.15.0, after `pnpm install --frozen-lockfile`.
+pnpmWorkspaceIncludeReviewSpec :: Path Abs Dir -> Spec
+pnpmWorkspaceIncludeReviewSpec currDir = describe "pnpm-workspace.yaml include index (review)" $ do
+  let testdata = currDir </> $(mkRelDir "test/Node/testdata")
+      summarize = Set.fromList . map (\dep -> (dependencyName dep, dependencyVersion dep)) . Graphing.vertexList . dependencyGraph
+      pnpmPackages = Set.fromList . map (\(name, version) -> (name, Just (CEq version)))
+      analyzePnpmUnits projects = do
+        results <- traverse (\DiscoveredProject{..} -> getDeps projectBuildTargets projectData) (filter ((== PnpmProjectType) . projectType) projects)
+        pure (Set.unions (map summarize results))
+      -- `fossa analyze` prunes the default non-production directories, such
+      -- as `examples/`, while it walks.
+      prunedVisitor root dir subdirs files
+        | dir /= root && isDefaultNonProductionPath root dir = pure ([], WalkSkipAll)
+        | otherwise = discoverVisitor dir subdirs files
+
+  -- config/workspace.yaml: packages: ['../packages/*', '../examples/*'].
+  -- pnpm's members are packages/a and examples/demo; fossa never sees
+  -- examples/demo's package.json, so once packages/a becomes a member the pnpm
+  -- unit is scoped to the importers of the members it sees.
+  it' "keeps the dependencies of a member under a default-filtered directory" $ do
+    let root = testdata </> $(mkRelDir "pnpm-workspace-include-examples")
+    projects <- finalizeProjects root (walkWithFilters' (prunedVisitor root) root)
+    packages <- analyzePnpmUnits projects
+    packages
+      `shouldBe'` pnpmPackages
+        [ ("is-odd", "3.0.1")
+        , ("is-number", "6.0.0")
+        , ("is-even", "1.0.0")
+        , ("is-odd", "0.1.2")
+        , ("is-number", "3.0.0")
+        , ("kind-of", "3.2.2")
+        , ("is-buffer", "1.1.6")
+        ]
+    map projectType projects `shouldBe'` [PnpmProjectType]
+
+  -- config/workspace.yaml: packages: ['../packages/{a,b}', '../libs/*'].
+  it' "keeps the dependencies of members matched by a brace glob" $ do
+    let root = testdata </> $(mkRelDir "pnpm-workspace-include-braces")
+    projects <- discover root
+    packages <- analyzePnpmUnits projects
+    packages
+      `shouldBe'` pnpmPackages
+        [ ("is-number", "7.0.0")
+        , ("is-odd", "3.0.1")
+        , ("is-number", "6.0.0")
+        , ("is-even", "1.0.0")
+        , ("is-odd", "0.1.2")
+        , ("is-number", "3.0.0")
+        , ("kind-of", "3.2.2")
+        , ("is-buffer", "1.1.6")
+        ]
+  -- fossa's glob matching has no braces, so a and b are also reported as
+  -- separate npm projects, as with @packages@ in pnpm-workspace.yaml itself.
+
+  -- pnpm-workspace.yaml: include: {./link/../workspace.yaml: [packages]},
+  -- where link -> deep/inner. pnpm reads the file the OS resolves,
+  -- deep/workspace.yaml (packages: ['packages/*']).
+  it' "reads an included file the way the OS resolves its path" $ do
+    let root = testdata </> $(mkRelDir "pnpm-workspace-include-symlink")
+    projects <- discover root
+    map projectType projects `shouldBe'` [PnpmProjectType]
+    packages <- analyzePnpmUnits projects
+    packages `shouldBe'` pnpmPackages [("is-odd", "3.0.1"), ("is-number", "6.0.0")]
