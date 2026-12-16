@@ -234,7 +234,9 @@ mkFsFromChangeset ContainerLayer{layerChangeSets, layerDigest} = do
           pure (emptyDirs, insert (toSomePath . toText $ path) (Just offset) tree)
     applyChangeSet (Whiteout path) (emptyDirs, tree) = do
       logDebug $ "[BuildLayer] Remove " <> pretty path
-      pure (emptyDirs, remove (toSomePath . toText $ path) tree)
+      -- A whiteout path has no "/" suffix even when it names a directory, so remove both the
+      -- file and the directory (with everything under it) at that path.
+      pure (emptyDirs, remove (toSomePath . toText $ path <> "/") $ remove (toSomePath . toText $ path) tree)
 
 -- | True if tar entry is for a file or a symlink, otherwise False
 isFileOrLinkTarget :: Tar.Entry -> Bool
