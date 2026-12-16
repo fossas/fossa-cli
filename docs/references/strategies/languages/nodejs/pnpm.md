@@ -284,12 +284,13 @@ define `packages`. As for members listed in `pnpm-workspace.yaml` itself, a
 member under a directory `fossa-cli` skips by default, such as `examples/`, is
 left out unless you pass `--without-default-filters`.
 
-### Braces in workspace globs
+### Globs fossa-cli cannot match
 
-As in pnpm, a `packages` glob can list alternatives in braces, which can nest:
-`packages/{a,b}` matches `packages/a` and `packages/b`, and
-`packages/{a,b{c,d}}` matches `packages/a`, `packages/bc` and `packages/bd`.
-There are no numeric ranges: `packages/v{1..3}` matches only `packages/v1..3`.
+`fossa-cli` matches `packages` globs with `*` and `**` only. A member that only
+a glob with braces, character classes or `?` matches, such as `packages/a` for
+`packages/{a,b}`, has no build target, so no target filter can leave it out: its
+dependencies are always reported in the pnpm project, and it is also reported
+as its own npm project.
 
 > 📘 Note
 >

@@ -451,8 +451,12 @@ lockfileVersion (LockfileV9 v) = lockfileRawVersion (lockfileBase v)
 -- keys (@"."@ for the root, @"packages/a"@ for a member), as resolved from the
 -- selected build targets by 'Strategy.Node.resolvePnpmImporterKeys'. 'Nothing'
 -- means no target filter is applied, so the whole workspace is graphed.
-analyze :: (Has ReadFS sig m, Has Logger sig m, Has Diagnostics sig m) => Maybe (Set.Set Text) -> Path Abs File -> m (Graphing Dependency)
-analyze selectedImporters file = context "Analyzing Pnpm Lockfile" $ do
+--
+-- The scope also keeps every importer the predicate says no build target can
+-- stand for (see 'Strategy.Node.isPnpmImporterMatchable'): no target filter
+-- could have left it out.
+analyze :: (Has ReadFS sig m, Has Logger sig m, Has Diagnostics sig m) => Maybe (Set.Set Text) -> (Text -> Bool) -> Path Abs File -> m (Graphing Dependency)
+analyze targetImporters isMatchable file = context "Analyzing Pnpm Lockfile" $ do
   lockfiles <- context "Parsing pnpm-lock file" $
     context ("Parsing YAML file '" <> toText (toString file) <> "'") $ do
       contents <- readContentsBS file
@@ -474,10 +478,12 @@ analyze selectedImporters file = context "Analyzing Pnpm Lockfile" $ do
     LockfileV678 _ -> pure ()
     LockfileV9 _ -> pure ()
 
+  let unmatchable = foldMap (Set.filter (not . isMatchable) . Map.keysSet . lockfileImporters . lockfileBaseOf) lockfiles
+      selectedImporters = (<> unmatchable) <$> targetImporters
   -- The project document is last, and its importers are the workspace members
   -- the selection keys refer to.
   let scoped = scopedImporters selectedImporters (lockfileBaseOf (Data.List.NonEmpty.last lockfiles))
-  case (selectedImporters, scoped) of
+  case (targetImporters, scoped) of
     (Just keys, Just selected) ->
       when (Map.null selected) . logWarn . pretty $
         "Target filter (resolved importer keys: "

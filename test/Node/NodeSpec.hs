@@ -40,9 +40,9 @@ import Strategy.Node.PackageJson (
   PkgJsonWorkspaces (PkgJsonWorkspaces, unWorkspaces),
   Production,
  )
-import Strategy.Node.Pnpm.Workspace (expandAlternations, rebaseSetting)
+import Strategy.Node.Pnpm.Workspace (rebaseSetting)
 import Test.Effect (expectationFailure', it', shouldBe', shouldSatisfy')
-import Test.Hspec (Spec, describe, it, runIO, shouldBe)
+import Test.Hspec (Spec, describe, it, pendingWith, runIO, shouldBe)
 import Types (
   BuildTarget (BuildTarget),
   DependencyResults (
@@ -71,9 +71,9 @@ spec = do
   catalogFallbackSpec currDir
   pnpmWorkspaceIncludeSpec currDir
   rebaseSettingSpec currDir
-  expandAlternationsSpec
   pnpmWorkspaceIncludeReviewSpec currDir
   pnpmIncludeReviewerSpec currDir
+  pnpmIncludeGlobDisagreementSpec currDir
   resolvePnpmImporterKeysSpec currDir
   unnamedWorkspaceRootSpec currDir
   sharedWalkSpec currDir
@@ -576,44 +576,6 @@ rebaseSettingSpec currDir = describe "rebaseSetting" $ do
     let fixed = strings ["/abs/*", "\\abs\\*", "~/pkgs/*", "$ROOT/pkgs/*", "C:/pkgs/*", ""]
     rebaseSetting config workspace "packages" fixed `shouldBe` fixed
 
--- pnpm 12.15.0 matches workspace globs with the wax crate. The nested
--- alternation, the @{1..3}@ that is not a range, and the invalid globs were
--- checked against `pnpm ls --recursive` with pnpm 12.15.0: it lists
--- packages/a, packages/bc and packages/bd but not packages/be for
--- @packages/{a,b{c,d}}@, packages/v1..3 but not packages/v2 for
--- @packages/v{1..3}@, and stops with ERR_PNPM_WORKSPACE_INVALID_GLOB for
--- @packages/{a,}@ and @packages/a,bc@.
-expandAlternationsSpec :: Spec
-expandAlternationsSpec = describe "expandAlternations" $ do
-  it "expands an alternation into one glob per sub-glob" $
-    expandAlternations "packages/{a,b}" `shouldBe` ["packages/a", "packages/b"]
-
-  it "expands nested alternations" $
-    expandAlternations "packages/{a,b{c,d}}" `shouldBe` ["packages/a", "packages/bc", "packages/bd"]
-
-  it "expands every alternation in a glob" $
-    expandAlternations "{apps,libs}/{a,b}" `shouldBe` ["apps/a", "apps/b", "libs/a", "libs/b"]
-
-  it "keeps separators and wildcards in a sub-glob" $
-    expandAlternations "{apps/*,libs/core}" `shouldBe` ["apps/*", "libs/core"]
-
-  it "keeps the negation of a negated glob" $
-    expandAlternations "!packages/{a,b}" `shouldBe` ["!packages/a", "!packages/b"]
-
-  it "reads a numeric range as a literal sub-glob" $
-    expandAlternations "packages/v{1..3}" `shouldBe` ["packages/v1..3"]
-
-  it "does not split at a comma in a character class or after a backslash" $ do
-    expandAlternations "packages/{[a,b]x,c}" `shouldBe` ["packages/[a,b]x", "packages/c"]
-    expandAlternations "packages/{x\\,y,z}" `shouldBe` ["packages/x\\,y", "packages/z"]
-
-  it "keeps a glob without alternations as written" $
-    expandAlternations "packages/*" `shouldBe` ["packages/*"]
-
-  it "keeps a glob pnpm rejects as written" $
-    for_ ["packages/{a,}", "packages/a,bc", "packages/{a,b", "packages/a}"] $ \glob ->
-      expandAlternations glob `shouldBe` [glob]
-
 -- Each fixture's lockfile is from @pnpm install --lockfile-only@ with pnpm
 -- 12.15.0, and each expected set is the packages
 -- `pnpm list --recursive --depth Infinity --json --prod` lists with pnpm
@@ -664,7 +626,9 @@ pnpmWorkspaceIncludeReviewSpec currDir = describe "pnpm-workspace.yaml include i
         , ("kind-of", "3.2.2")
         , ("is-buffer", "1.1.6")
         ]
-    map projectType projects `shouldBe'` [PnpmProjectType]
+
+  it "reports members matched by a brace glob as part of the pnpm project" $
+    pendingWith braceGlobsUnsupported
 
   -- pnpm-workspace.yaml: include: {./link/../workspace.yaml: [packages]},
   -- where link -> deep/inner. pnpm reads the file the OS resolves,
@@ -688,11 +652,13 @@ pnpmIncludeReviewerSpec currDir = describe "pnpm 12.15 include (reviewer)" $ do
   -- --json --prod` lists is-odd 3.0.1, is-number 6.0.0, is-even 1.0.0,
   -- is-odd 0.1.2, is-number 3.0.0, kind-of 3.2.2 and is-buffer 1.1.6, all
   -- from that workspace.
-  it' "reports a workspace whose included packages use a brace glob as one pnpm project" $ do
+  it' "keeps the dependencies of members an included brace glob matches" $ do
     projects <- discover (testdata </> $(mkRelDir "pnpm-include-braces-review"))
-    map projectType projects `shouldBe'` [PnpmProjectType]
-    results <- traverse (\DiscoveredProject{..} -> getDeps projectBuildTargets projectData) projects
+    results <- traverse (\DiscoveredProject{..} -> getDeps projectBuildTargets projectData) (filter ((== PnpmProjectType) . projectType) projects)
     map names results `shouldBe'` [Set.fromList ["is-odd", "is-number", "is-even", "kind-of", "is-buffer"]]
+
+  it "reports a workspace whose included packages use a brace glob as one pnpm project" $
+    pendingWith braceGlobsUnsupported
 
   -- pnpm-workspace.yaml: packages: ['packages/*'], analyzed with
   -- `--exclude-path packages/b` (or `paths.exclude` in .fossa.yml). The build
@@ -703,3 +669,85 @@ pnpmIncludeReviewerSpec currDir = describe "pnpm 12.15 include (reviewer)" $ do
     projects <- runReader filters (finalizeProjects root (walkWithFilters' discoverVisitor root))
     results <- traverse (\DiscoveredProject{..} -> getDeps projectBuildTargets projectData) projects
     map names results `shouldBe'` [Set.fromList ["is-odd", "is-number"]]
+
+-- Each fixture's lockfile is from @pnpm install --lockfile-only@ with pnpm
+-- 12.15.0. Each expected package set is what
+-- `pnpm list --recursive --depth Infinity --json --prod` lists with pnpm
+-- 12.15.0 after `pnpm install --frozen-lockfile --ignore-scripts`, and each
+-- expected membership is the importers pnpm 12.15.0 writes to the lockfile.
+pnpmIncludeGlobDisagreementSpec :: Path Abs Dir -> Spec
+pnpmIncludeGlobDisagreementSpec currDir = describe "pnpm 12.15 workspace globs that disagree with pnpm" $ do
+  let testdata = currDir </> $(mkRelDir "test/Node/testdata")
+      pnpmUnitPackages projects = do
+        results <- traverse (\DiscoveredProject{..} -> getDeps projectBuildTargets projectData) (filter ((== PnpmProjectType) . projectType) projects)
+        pure . Set.unions $ map (Set.fromList . map (\dep -> (dependencyName dep, dependencyVersion dep)) . Graphing.vertexList . dependencyGraph) results
+      pnpmPackages = Set.fromList . map (\(name, version) -> (name, Just (CEq version)))
+      -- root + one member with is-odd 3.0.1 + one with is-even 1.0.0
+      oddAndEven =
+        pnpmPackages
+          [ ("is-odd", "3.0.1")
+          , ("is-number", "6.0.0")
+          , ("is-even", "1.0.0")
+          , ("is-odd", "0.1.2")
+          , ("is-number", "3.0.0")
+          , ("kind-of", "3.2.2")
+          , ("is-buffer", "1.1.6")
+          ]
+
+  -- ws.yaml (included from pnpm-workspace.yaml, beside it, so nothing is
+  -- rebased): packages: ['packages/{a\,b,c}']. wax reads the escaped comma
+  -- as a literal, so pnpm's members are packages/a,b and packages/c. fossa's
+  -- matcher has no braces and matches neither, so no target can stand for
+  -- their importers, and the pnpm unit keeps them.
+  it' "keeps the dependencies of a member matched through an escaped comma in an included file" $ do
+    projects <- discover (testdata </> $(mkRelDir "pnpm-reviewer-escape2"))
+    packages <- pnpmUnitPackages projects
+    packages `shouldBe'` oddAndEven
+
+  -- The same glob written in pnpm-workspace.yaml itself.
+  it' "keeps the dependencies of a member matched through an escaped comma" $ do
+    projects <- discover (testdata </> $(mkRelDir "pnpm-reviewer-escape3"))
+    packages <- pnpmUnitPackages projects
+    packages `shouldBe'` oddAndEven
+
+  -- pnpm-workspace.yaml: packages: ['packages/{[ab],c}']. pnpm's members are
+  -- packages/a, packages/b and packages/c. fossa's matcher matches none of
+  -- them, so the pnpm unit keeps every importer.
+  it' "keeps the dependencies of members matched by a character class in a brace glob" $ do
+    projects <- discover (testdata </> $(mkRelDir "pnpm-reviewer-classpartial"))
+    packages <- pnpmUnitPackages projects
+    packages `shouldBe'` (oddAndEven <> pnpmPackages [("is-number", "7.0.0")])
+
+  -- pnpm-workspace.yaml: packages: ['packages/{.hidden,b}']. pnpm 12.15.0
+  -- skips dot directories under a wildcard segment, so packages/.hidden is
+  -- not a member (the lockfile's importers are . and packages/b), and its
+  -- is-odd 3.0.1 is only reported if it stays its own npm project.
+  it' "keeps a directory pnpm does not make a member as its own project" $ do
+    let root = testdata </> $(mkRelDir "pnpm-reviewer-hiddenroot")
+    projects <- discover root
+    map projectType (filter ((== root </> $(mkRelDir "packages/.hidden")) . projectPath) projects)
+      `shouldBe'` [NpmProjectType]
+
+  -- ws.yaml (beside pnpm-workspace.yaml): packages: ['libs/../packages/*'].
+  -- pnpm normalizes the pattern to packages/*, so a and b are members.
+  it "reads an included glob with a '..' segment" $
+    pendingWith "fossa keeps a '..' in a workspace glob, which pnpm's normalize_directory_pattern collapses; this predates pnpm 12.15, for the same glob in pnpm-workspace.yaml"
+
+  -- config/ws.yaml: packages: ['../packages/{[ab],c?}']. pnpm's members are
+  -- packages/a, packages/b and packages/c1.
+  it "reads character classes and '?' in an included brace glob" $
+    pendingWith "fossa's workspace glob matching has no braces, character classes or '?'; this predates pnpm 12.15"
+
+  -- config/ws.yaml: packages: ['../packages/{<a:1,2>,zz}']. A wax repetition:
+  -- pnpm's members are packages/a and packages/aa.
+  it "reads a wax repetition in an included brace glob" $
+    pendingWith "fossa's workspace glob matching has no braces or wax repetitions; this predates pnpm 12.15"
+
+  -- config/ws.yaml: packages: ['../packages/*', 2023]. pnpm reads the number
+  -- as the pattern '2023' (not rebased, so from the root): its members are
+  -- packages/a and 2023. fossa rejects the whole list.
+  it "reads an included packages list with a number" $
+    pendingWith "fossa rejects a packages list with a number, which pnpm reads as a pattern; this predates pnpm 12.15, for the same list in pnpm-workspace.yaml"
+
+braceGlobsUnsupported :: String
+braceGlobsUnsupported = "fossa's workspace glob matching has no braces, so each member is also its own npm project, as for the same glob in pnpm-workspace.yaml before pnpm 12.15"

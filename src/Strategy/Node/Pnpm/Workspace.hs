@@ -1,6 +1,5 @@
 module Strategy.Node.Pnpm.Workspace (
   PnpmWorkspace (..),
-  expandAlternations,
   readPnpmWorkspaceSettings,
   rebaseSetting,
   resolveCatalogReferences,
@@ -14,7 +13,7 @@ import Data.Aeson.KeyMap qualified as KeyMap
 import Data.Aeson.Types (parseEither)
 import Data.Char (isAsciiLower, isAsciiUpper)
 import Data.Foldable (foldl')
-import Data.Glob (Glob, unsafeGlobRel)
+import Data.Glob (Glob)
 import Data.Map.Strict qualified as Map
 import Data.Maybe (catMaybes, fromMaybe, isJust, listToMaybe, mapMaybe)
 import Data.String.Conversion (toString, toText)
@@ -27,7 +26,7 @@ import Path (Abs, Dir, File, Path, Rel, parent, parseAbsFile, toFilePath)
 import Strategy.Node.PackageJson (PackageJson (..))
 import Strategy.Node.Pnpm.Types (WorkspaceCatalogs (..), resolveCatalogVersion)
 import System.FilePath qualified as FP
-import Text.Megaparsec (Parsec, anySingle, between, chunk, eof, many, notFollowedBy, oneOf, parseMaybe, satisfy, sepBy1, some, takeWhile1P, takeWhileP, (<|>))
+import Text.Megaparsec (Parsec, chunk, eof, notFollowedBy, oneOf, parseMaybe, satisfy, takeWhile1P, takeWhileP, (<|>))
 import Text.Megaparsec.Char (char)
 
 newtype PnpmWorkspace = PnpmWorkspace {workspaceSpecs :: [Glob Rel]}
@@ -35,42 +34,9 @@ newtype PnpmWorkspace = PnpmWorkspace {workspaceSpecs :: [Glob Rel]}
 
 instance FromJSON PnpmWorkspace where
   parseJSON = withObject "Pnpm Workspace" $
-    \o -> PnpmWorkspace . map (unsafeGlobRel . toString) . concatMap expandAlternations <$> o .:? "packages" .!= []
-
--- | The globs a pnpm workspace @packages@ glob stands for, one per choice in
--- its alternations (@{a,b}@), which fossa's glob matching does not support:
---
--- > expandAlternations "packages/{a,b{c,d}}" == ["packages/a", "packages/bc", "packages/bd"]
---
--- pnpm 12.15.0 matches @packages@ with the @wax@ crate (0.7.0), in
--- @collect_glob_manifests@ (@pnpm/crates/workspace/src/projects/walk/glob.rs@).
--- A wax alternation is one or more non-empty sub-globs separated by commas,
--- and sub-globs can nest alternations. wax has no numeric ranges: @{1..3}@ is
--- an alternation of one literal sub-glob, @1..3@. A comma in a character
--- class (@[,]@) or escaped with a backslash is not a separator. A glob wax
--- cannot parse, such as one with an empty sub-glob (@{a,}@) or a comma
--- outside an alternation, makes pnpm stop with an error; it is kept as
--- written here.
-expandAlternations :: Text -> [Text]
-expandAlternations glob = fromMaybe [glob] $ parseMaybe (globExpansions <* eof) glob
+    \o -> PnpmWorkspace <$> o .:? "packages" .!= []
 
 type Parser = Parsec Void Text
-
--- | Every way to read a sequence of glob tokens.
-globExpansions :: Parser [Text]
-globExpansions = map mconcat . sequence <$> many globToken
-
-globToken :: Parser [Text]
-globToken = alternation <|> fmap pure (escaped <|> characterClass <|> literal)
-  where
-    alternation = concat <$> between (char '{') (char '}') (sepBy1 subGlob (char ','))
-    subGlob = map mconcat . sequence <$> some globToken
-    characterClass = (\body -> "[" <> body <> "]") <$> between (char '[') (char ']') (mconcat <$> some (escaped <|> takeWhile1P Nothing (`notElem` ("]\\" :: String))))
-    literal = takeWhile1P Nothing (`notElem` ("{},[\\" :: String))
-
--- | A backslash and the character it escapes, kept as written.
-escaped :: Parser Text
-escaped = (\c -> toText ['\\', c]) <$> (char '\\' *> anySingle)
 
 -- | Expand catalog references before package.json-only graph construction.
 -- The nearest workspace file also covers scans started inside a member. Never

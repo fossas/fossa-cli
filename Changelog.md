@@ -8,7 +8,7 @@
 - pnpm: packages resolved through a named registry (`npmjs:`, `gh:` or one declared in `namedRegistries`, written by pnpm 11.20 and later) are now reported under their own version, such as `is-positive@1.0.0`, instead of `npmjs:1.0.0`. ([#1892](https://github.com/fossas/fossa-cli/pull/1892))
 - pnpm: Packages published with platform variants (pnpm 12.18 to 12.22) are now reported instead of dropped, along with the dependencies of every platform's variant. ([#1901](https://github.com/fossas/fossa-cli/pull/1901))
 - pnpm: A `crate:` tool in `devDependencies`, which pnpm 12.29+ builds from crates.io, is reported as a Cargo development dependency (`cargo+cargo-fixit$0.1.15`) instead of an npm package at version `crate:0.1.15`. ([#1902](https://github.com/fossas/fossa-cli/pull/1902))
-- pnpm 12: Workspace members and catalogs listed in files that `pnpm-workspace.yaml` includes (pnpm 12.15+) are now read, and workspace `packages` globs with braces, such as `packages/{a,b}`, now match their members, so those members are reported as part of the pnpm workspace instead of as separate npm projects. ([#PR](https://github.com/fossas/fossa-cli/pull/PR))
+- pnpm 12: Workspace members and catalogs listed in files that `pnpm-workspace.yaml` includes (pnpm 12.15+) are now read, so those members are reported as part of the pnpm workspace instead of as separate npm projects. A member matched only by a glob with braces, such as `packages/{a,b}`, now keeps its dependencies in the pnpm project when other members match plain globs. ([#PR](https://github.com/fossas/fossa-cli/pull/PR))
 
 ## 3.24.0
 
