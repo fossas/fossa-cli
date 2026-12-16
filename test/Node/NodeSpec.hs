@@ -5,13 +5,16 @@ module Node.NodeSpec (spec) where
 
 import Algebra.Graph.AdjacencyMap qualified as AM
 import Control.Carrier.Reader (runReader)
+import Data.Aeson (Value, object, toJSON, (.=))
+import Data.Aeson.Key qualified as Key
 import Data.Foldable (for_)
 import Data.Glob (unsafeGlobRel)
 import Data.Map qualified as Map
 import Data.Set qualified as Set
 import Data.Set.NonEmpty (nonEmpty)
 import Data.Tagged (applyTag)
-import DepTypes (DepEnvironment (EnvDevelopment, EnvProduction), Dependency (dependencyEnvironments, dependencyName, dependencyVersion), VerConstraint (CCompatible))
+import Data.Text (Text)
+import DepTypes (DepEnvironment (EnvDevelopment, EnvProduction), Dependency (dependencyEnvironments, dependencyName, dependencyVersion), VerConstraint (CCompatible, CEq))
 import Discovery.Filters (AllFilters (..), comboInclude)
 import Discovery.Walk (walkWithFilters')
 import Graphing qualified
@@ -38,6 +41,7 @@ import Strategy.Node.PackageJson (
   PkgJsonWorkspaces (PkgJsonWorkspaces, unWorkspaces),
   Production,
  )
+import Strategy.Node.Pnpm.Workspace (rebaseSetting)
 import Test.Effect (expectationFailure', it', shouldBe', shouldSatisfy')
 import Test.Hspec (Spec, describe, it, runIO, shouldBe)
 import Types (
@@ -49,7 +53,7 @@ import Types (
     dependencyManifestFiles
   ),
   DiscoveredProject (DiscoveredProject, projectBuildTargets, projectData, projectPath, projectType),
-  DiscoveredProjectType (NpmProjectType),
+  DiscoveredProjectType (NpmProjectType, PnpmProjectType),
   FoundTargets (FoundTargets, ProjectWithoutTargets),
   GraphBreadth (Complete, Partial),
   TargetFilter (TypeTarget),
@@ -66,6 +70,8 @@ spec = do
   extractDepListsForTargetsSpec currDir
   resolveNpmV3WorkspacePathsSpec currDir
   catalogFallbackSpec currDir
+  pnpmWorkspaceIncludeSpec currDir
+  rebaseSettingSpec currDir
   resolvePnpmImporterKeysSpec currDir
   unnamedWorkspaceRootSpec currDir
   sharedWalkSpec currDir
@@ -514,3 +520,57 @@ catalogFallbackSpec currDir = describe "pnpm catalog fallback" $ do
       results <- analyzeDir dir
       for_ results $ \result ->
         summarize result `shouldBe'` Set.singleton ("is-odd", Just (CCompatible "^3.0.1"), Set.singleton EnvProduction)
+
+-- The fixture's lockfile is from @pnpm install --lockfile-only@ with pnpm
+-- 12.15.0. Its @pnpm-workspace.yaml@ moves @packages@ and the catalogs into
+-- included files.
+pnpmWorkspaceIncludeSpec :: Path Abs Dir -> Spec
+pnpmWorkspaceIncludeSpec currDir = describe "pnpm-workspace.yaml include index" $ do
+  let root = currDir </> $(mkRelDir "test/Node/testdata/pnpm-workspace-include")
+      summarize = Set.fromList . map (\dep -> (dependencyName dep, dependencyVersion dep)) . Graphing.vertexList . dependencyGraph
+
+  it' "reads packages from an included file, so members are not separate projects" $ do
+    projects <- discover root
+    map projectType projects `shouldBe'` [PnpmProjectType]
+    results <- traverse (\DiscoveredProject{..} -> getDeps projectBuildTargets projectData) projects
+    -- `pnpm list --recursive --depth Infinity --json --prod` with pnpm 12.15.0.
+    map summarize results
+      `shouldBe'` [ Set.fromList
+                      [ ("is-odd", Just (CEq "3.0.1"))
+                      , ("is-number", Just (CEq "6.0.0"))
+                      , ("is-even", Just (CEq "1.0.0"))
+                      , ("is-odd", Just (CEq "0.1.2"))
+                      , ("is-number", Just (CEq "3.0.0"))
+                      , ("kind-of", Just (CEq "3.2.2"))
+                      , ("is-buffer", Just (CEq "1.1.6"))
+                      ]
+                  ]
+
+  it' "reads catalogs from an included file when a member is scanned on its own" $ do
+    projects <- discover $ root </> $(mkRelDir "packages/b")
+    results <- traverse (\DiscoveredProject{..} -> getDeps projectBuildTargets projectData) projects
+    -- The lockfile's `catalogs.legacy.is-even.specifier`.
+    map summarize results `shouldBe'` [Set.singleton ("is-even", Just (CCompatible "1.0.0"))]
+
+-- Expected values are from pnpm's own test
+-- @relative_paths_are_measured_from_the_including_fragment@ in
+-- @pnpm/crates/workspace/src/include/tests.rs@ at v12.15.0.
+rebaseSettingSpec :: Path Abs Dir -> Spec
+rebaseSettingSpec currDir = describe "rebaseSetting" $ do
+  let workspace = currDir </> $(mkRelDir "ws")
+      config = workspace </> $(mkRelDir "config")
+      strings = toJSON @[Text]
+      catalog :: [(Text, Text)] -> Value
+      catalog = object . map (\(name, specifier) -> Key.fromText name .= specifier)
+
+  it "re-expresses packages globs, negated ones included, from the workspace root" $
+    rebaseSetting config workspace "packages" (strings ["../packages/*", "!../packages/skip"])
+      `shouldBe` strings ["packages/*", "!packages/skip"]
+
+  it "measures globs in a fragment outside the workspace from that fragment" $
+    rebaseSetting (currDir </> $(mkRelDir "shared")) workspace "packages" (strings ["pkgs/*"])
+      `shouldBe` strings ["../shared/pkgs/*"]
+
+  it "re-anchors local catalog specifiers and keeps other ones" $
+    rebaseSetting config workspace "catalog" (catalog [("linked", "link:../libs/linked"), ("tarball", "./vendor/x.tgz"), ("range", "^1.0.0")])
+      `shouldBe` catalog [("linked", "link:libs/linked"), ("tarball", "./config/vendor/x.tgz"), ("range", "^1.0.0")]

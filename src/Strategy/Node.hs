@@ -68,7 +68,6 @@ import Effect.ReadFS (
   doesFileExist,
   readContentsBSLimit,
   readContentsJson,
-  readContentsYaml,
  )
 import GHC.Generics (Generic)
 import Path (
@@ -103,7 +102,7 @@ import Strategy.Node.PackageJson (
  )
 import Strategy.Node.PackageJson qualified as PackageJson
 import Strategy.Node.Pnpm.PnpmLock qualified as PnpmLock
-import Strategy.Node.Pnpm.Workspace (PnpmWorkspace (workspaceSpecs), resolveCatalogReferences)
+import Strategy.Node.Pnpm.Workspace (PnpmWorkspace (workspaceSpecs), readPnpmWorkspaceSettings, resolveCatalogReferences)
 import Strategy.Node.YarnV1.YarnLock qualified as V1
 import Strategy.Node.YarnV2.YarnLock qualified as V2
 import System.FilePath qualified as FP
@@ -469,8 +468,9 @@ loadPackage (Manifest file) = do
   result <- recover $ readContentsJson @PackageJson file
   -- PNPM projects using v9 of the lockfile have their own way to specify workspaces/child projects.
   -- Since there is still a package.json, inject the pnpm-workspace.yaml projects into the ones for that manifest.
+  -- pnpm 12.15+ can move 'packages' into a file the workspace file includes.
   let possiblePnpmWorkspaceFile = Path.parent file </> $(mkRelFile "pnpm-workspace.yaml")
-  pnpmResult <- recover $ readContentsYaml @PnpmWorkspace possiblePnpmWorkspaceFile
+  pnpmResult <- recover $ readPnpmWorkspaceSettings @PnpmWorkspace possiblePnpmWorkspaceFile
   pure $ do
     contents@PackageJson{packageWorkspaces} <- result
     let pnpmGlobs = maybe [] workspaceSpecs pnpmResult

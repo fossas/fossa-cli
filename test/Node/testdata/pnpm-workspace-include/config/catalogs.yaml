@@ -1,0 +1,5 @@
+catalog:
+  is-odd: 3.0.1
+catalogs:
+  legacy:
+    is-even: 1.0.0
