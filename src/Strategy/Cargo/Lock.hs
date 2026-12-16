@@ -1,3 +1,5 @@
+{-# LANGUAGE TemplateHaskell #-}
+
 module Strategy.Cargo.Lock (
   CargoLock (..),
   CargoPackage (..),
@@ -5,16 +7,30 @@ module Strategy.Cargo.Lock (
   CargoLockError (..),
   parseCargoLock,
   parseDependencyString,
+
+  -- * Workspace manifest analysis
+  WorkspaceMember (..),
+  enumerateWorkspaceMembers,
 ) where
 
-import Data.Maybe (fromMaybe)
-import Data.String.Conversion (toText)
+import Control.Effect.Diagnostics (Diagnostics, Has, warn)
+import Data.Function (on)
+import Data.List (dropWhileEnd, foldl', intercalate, isPrefixOf, nub, nubBy, sortBy, unsnoc)
+import Data.Map.Strict qualified as Map
+import Data.Maybe (catMaybes, fromMaybe, mapMaybe)
+import Data.String.Conversion (toString, toText)
 import Data.Text (Text)
 import Data.Text qualified as Text
 import Diag.Diagnostic (ToDiagnostic (..))
+import Discovery.Walk (WalkStep (WalkSkipSome), walk')
+import Effect.ReadFS (ReadFS, doesFileExist, readContentsToml)
 import Errata (Errata (..))
-import Toml (Result (Failure, Success), decode)
+import Path (Abs, Dir, Path, dirname, filename, mkRelFile, parseAbsDir, stripProperPrefix, toFilePath, (</>))
+import System.FilePattern qualified as FilePattern
+import Toml (Result (Failure, Success), Table' (MkTable), Value, Value' (..), decode)
 import Toml.Schema qualified
+
+type CrateName = Text
 
 -- | A parsed Cargo.lock file.
 data CargoLock = CargoLock
@@ -101,6 +117,249 @@ stripSourceSuffix s =
           -- " (" that opens the source suffix.
           nameVer = fromMaybe beforeParen (Text.stripSuffix " (" beforeParen)
        in if Text.null nameVer then s else nameVer
+
+-- ===========================================================================
+-- Workspace manifest analysis
+--
+-- Given the directory 'findProjects' discovered as a Cargo project root, these
+-- helpers determine which directories are workspace members.
+
+-- | A single workspace member: the @Cargo.toml@ directory plus the crate name
+-- declared in its @\[package\]@ table.
+data WorkspaceMember = WorkspaceMember
+  { memberName :: CrateName
+  , memberDir :: Path Abs Dir
+  }
+  deriving (Eq, Show)
+
+-- | Enumerate the workspace members of the project rooted at @rootDir@.
+enumerateWorkspaceMembers ::
+  (Has ReadFS sig m, Has Diagnostics sig m) =>
+  Path Abs Dir ->
+  m [WorkspaceMember]
+enumerateWorkspaceMembers rootDir = do
+  rootM <- readContentsToml @(Map.Map Text Value) (rootDir </> $(mkRelFile "Cargo.toml"))
+  case topTable rootM "workspace" of
+    Nothing ->
+      case rootPackage rootM of
+        Just name -> pure [WorkspaceMember name rootDir]
+        Nothing -> pure []
+    Just ws -> do
+      let globs = concatMap expandBraces (wsGlobs ws)
+          excludes = concatMap expandBraces (wsExcludes ws)
+      allDirs <- findManifestDirs rootDir excludes
+      walkedMembers <- concat <$> traverse (memberFor globs) allDirs
+      explicitMembers <- concat <$> traverse (explicitMember rootDir) (filter (not . hasGlobChars) globs)
+      let members = walkedMembers ++ explicitMembers
+          rootMember =
+            case rootPackage rootM of
+              Just name -> [WorkspaceMember name rootDir]
+              Nothing -> []
+      -- Sort for reproducibility (manifest analysis is order-independent).
+      pure (sortBy (compare `on` memberDir) (nubBy ((==) `on` memberDir) (rootMember ++ members)))
+  where
+    memberFor globs d =
+      case relPathStr rootDir d of
+        Nothing -> pure []
+        Just relStr ->
+          -- Membership is decided by the member entries alone: per house
+          -- policy (a deliberate divergence from 'cargo metadata'), exclusions
+          -- prune only the search above, so a validly discovered manifest is
+          -- always a member -- included even when also excluded.
+          if any (globMatches relStr) globs
+            then do
+              m <- readContentsToml @(Map.Map Text Value) (d </> $(mkRelFile "Cargo.toml"))
+              case rootPackage m of
+                Just name -> pure [WorkspaceMember name d]
+                Nothing -> pure []
+            else pure []
+
+    -- An explicit (non-glob) entry is resolved from the root directly (so
+    -- out-of-tree entries work even though the walk never leaves 'rootDir')
+    -- and reported as a warning rather than dropped silently when it fails.
+    explicitMember dir entry =
+      case resolveManifestPath dir entry of
+        Nothing -> do
+          warn (unresolvableMemberMsg entry)
+          pure []
+        Just d -> do
+          let manifest = d </> $(mkRelFile "Cargo.toml")
+          exists <- doesFileExist manifest
+          if exists
+            then do
+              m <- readContentsToml @(Map.Map Text Value) manifest
+              case rootPackage m of
+                Just name -> pure [WorkspaceMember name d]
+                Nothing -> do
+                  warn (unresolvableMemberMsg entry)
+                  pure []
+            else do
+              warn (unresolvableMemberMsg entry)
+              pure []
+
+-- | Warning text for a workspace member entry that failed to resolve to a
+-- manifest with a @\[package\]@ table.
+unresolvableMemberMsg :: Text -> Text
+unresolvableMemberMsg entry =
+  "Cargo workspace member entry '" <> entry <> "' did not resolve to a manifest with a [package] table; omitted from the dependency graph."
+
+-- ===========================================================================
+-- Pure TOML value navigation helpers (private)
+
+infixl 8 .!?
+(.!?) :: Ord k => Map.Map k v -> k -> Maybe v
+(.!?) = flip Map.lookup
+
+topTable :: Map.Map Text Value -> Text -> Maybe (Map.Map Text Value)
+topTable m key = m .!? key >>= vMap
+
+rootPackage :: Map.Map Text Value -> Maybe Text
+rootPackage m = topTable m "package" >>= (\p -> p .!? "name" >>= vText)
+
+-- | The @[workspace]@ 'exclude' entries. House policy: exclusions prune the
+-- search for member manifests ('findManifestDirs') but never remove a
+-- validly discovered manifest from membership.
+wsExcludes :: Map.Map Text Value -> [Text]
+wsExcludes ws = fromMaybe [] (ws .!? "exclude" >>= vStringList)
+
+wsGlobs :: Map.Map Text Value -> [Text]
+wsGlobs ws = nub (concat (catMaybes [ws .!? "members" >>= vStringList, ws .!? "default-members" >>= vStringList]))
+
+vMap :: Value -> Maybe (Map.Map Text Value)
+vMap (Table' () (MkTable mp)) = Just (Map.map snd mp)
+vMap _ = Nothing
+
+vText :: Value -> Maybe Text
+vText (Text' () t) = Just t
+vText _ = Nothing
+
+vStringList :: Value -> Maybe [Text]
+vStringList (List' () xs) = Just (mapMaybe vText xs)
+vStringList _ = Nothing
+
+-- | Resolve a manifest path entry against @base@: a workspace @members@
+-- entry or a path dependency's @path = "..."@. A "/"-prefixed entry is
+-- absolute and used directly; otherwise it is joined to @base@. Normalizing
+-- via 'normalizePathStr' folds ".." (which path-pkg parsers reject), so an
+-- out-of-tree entry like "../sibling" resolves outside the walked tree.
+resolveManifestPath :: Path Abs Dir -> Text -> Maybe (Path Abs Dir)
+resolveManifestPath base raw =
+  parseAbsDir (normalizePathStr joined)
+  where
+    joined
+      | Text.isPrefixOf "/" raw = toString raw
+      | otherwise = toFilePath base <> "/" <> toString raw
+
+-- | Resolve "." and ".." segments in a path string, folding backslashes onto
+-- forward slashes first (Cargo entries use forward slashes; POSIX never emits
+-- them).
+normalizePathStr :: String -> String
+normalizePathStr s =
+  let fs = map (\c -> if c == '\\' then '/' else c) s
+      isAbs = case fs of
+        ('/' : _) -> True
+        _ -> False
+      acc =
+        foldl'
+          ( \a seg ->
+              case seg of
+                "." -> a
+                "" -> a
+                ".." -> case unsnoc a of
+                  Nothing -> a
+                  Just (rest, _) -> rest
+                _ -> a ++ [seg]
+          )
+          []
+          (splitSlash fs)
+   in (if isAbs then "/" else "") ++ intercalate "/" acc
+
+splitSlash :: String -> [String]
+splitSlash xs
+  | '/' `notElem` xs = [xs]
+  | otherwise =
+      let (pre, rest) = break (== '/') xs
+       in pre : splitSlash (drop 1 rest)
+
+-- | Match a relative directory path against a workspace entry with
+-- 'System.FilePattern' semantics. String-based (not a parsed 'Path Rel', which
+-- rejects '..') so out-of-tree entries like "../sibling" are expressible,
+-- mirroring "Discovery.Filters".
+globMatches :: Text -> Text -> Bool
+globMatches relStr glob = toString glob FilePattern.?== toString relStr
+
+-- | Whether a workspace entry is a glob (contains a wildcard). Brace
+-- alternation is expanded by 'expandBraces' before this is consulted.
+hasGlobChars :: Text -> Bool
+hasGlobChars e = any (`elem` toString e) ['*', '?', '[']
+
+-- | Lexically expand one level of brace alternation in a workspace
+-- member/exclude entry. Entries without braces, or with unbalanced/nested
+-- braces, are returned unchanged and treated as an explicit path so a
+-- resolution failure warns rather than drops silently.
+expandBraces :: Text -> [Text]
+expandBraces e =
+  let (pre, rest) = Text.span (/= '{') e
+   in if Text.null rest
+        then [e]
+        else
+          let (content, suf) = Text.span (/= '}') (Text.drop 1 rest)
+           in if Text.null suf || Text.elem '{' content
+                then [e]
+                else map (\alt -> pre <> alt <> Text.drop 1 suf) (Text.splitOn "," content)
+
+-- | The relative slash-separated path of 'dir' below 'root' without a
+-- trailing slash (so "crates/*" matches "crates/alpha"), or Nothing if 'dir'
+-- is not properly contained in 'root'. Backslashes are normalised to forward
+-- slashes (Cargo entries and 'globMatches' use forward slashes).
+relPathStr :: Path Abs Dir -> Path Abs Dir -> Maybe Text
+relPathStr root dir =
+  case stripProperPrefix root dir of
+    Nothing -> Nothing
+    Just d -> Just (normalizedDirPath d)
+
+-- | A directory's file path as a slash-separated string without a trailing
+-- separator, for building dependency source URLs. No leading slash is
+-- guaranteed — a Windows drive path normalizes to "C:/..." — so callers add
+-- the leading "/" needed for cargo's "file:///C:/..." form. Backslashes are
+-- folded BEFORE stripping the trailing separator: on Windows 'toFilePath'
+-- ends with '\\', so stripping '/' first would leave a trailing slash.
+normalizedDirPath :: Path b Dir -> Text
+normalizedDirPath d =
+  let rel = Text.replace "\\" "/" (toText d)
+   in fromMaybe rel (Text.stripSuffix "/" rel)
+
+-- | Recursively collect every directory under @root@ containing a @Cargo.toml@,
+-- skipping @target@, hidden, @node_modules@, and @exclude@d directories.
+-- Excluded dirs are not searched (hence not discovered); membership never
+-- consults them (house policy, see 'enumerateWorkspaceMembers').
+findManifestDirs ::
+  (Has ReadFS sig m, Has Diagnostics sig m) =>
+  Path Abs Dir ->
+  [Text] ->
+  m [Path Abs Dir]
+findManifestDirs rootDir excludes = walk' visit rootDir
+  where
+    visit dir subdirs files =
+      let hasToml = any ((== "Cargo.toml") . toString . filename) files
+          prune = map (toText . toFilePath . dirname) $ filter (\sd -> not (shouldDescendDir sd) || isExcluded excludes sd) subdirs
+       in pure (if hasToml then [dir] else [], WalkSkipSome prune)
+
+    -- A subdir matching a workspace @exclude@ entry is pruned from the search.
+    isExcluded :: [Text] -> Path Abs Dir -> Bool
+    isExcluded excludes' sd =
+      case relPathStr rootDir sd of
+        Nothing -> False
+        Just relStr -> any (globMatches relStr) excludes'
+
+    shouldDescendDir :: Path Abs Dir -> Bool
+    shouldDescendDir d =
+      -- 'dirname' carries a trailing separator ('/' or '\\'); drop it so the
+      -- literal comparisons below match.
+      let name = dropWhileEnd (\c -> c == '/' || c == '\\') (toString (dirname d))
+       in not ("." `isPrefixOf` name)
+            && name /= "target"
+            && name /= "node_modules"
 
 -- | Pre-validation shape used by the TOML schema: the version is not yet
 -- checked and dependency entries are still raw strings.
