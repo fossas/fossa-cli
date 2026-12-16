@@ -1,37 +1,76 @@
 module Strategy.Node.Pnpm.Workspace (
   PnpmWorkspace (..),
+  expandAlternations,
   readPnpmWorkspaceSettings,
   rebaseSetting,
   resolveCatalogReferences,
 ) where
 
 import Control.Effect.Diagnostics (Diagnostics, Has, fromEitherShow, recover)
-import Control.Monad (guard)
+import Control.Monad (guard, void)
 import Data.Aeson (FromJSON (..), Object, Value (..), withObject, (.!=), (.:?))
 import Data.Aeson.Key (Key)
 import Data.Aeson.KeyMap qualified as KeyMap
 import Data.Aeson.Types (parseEither)
 import Data.Char (isAsciiLower, isAsciiUpper)
 import Data.Foldable (foldl')
-import Data.Glob (Glob)
+import Data.Glob (Glob, unsafeGlobRel)
 import Data.Map.Strict qualified as Map
-import Data.Maybe (catMaybes, fromMaybe, listToMaybe, mapMaybe)
+import Data.Maybe (catMaybes, fromMaybe, isJust, listToMaybe, mapMaybe)
 import Data.String.Conversion (toString, toText)
 import Data.Text (Text)
 import Data.Text qualified as Text
+import Data.Void (Void)
 import Discovery.Walk (findFileInAncestor)
 import Effect.ReadFS (ReadFS, readContentsYaml, resolveFile)
 import Path (Abs, Dir, File, Path, Rel, parent, parseAbsFile, toFilePath)
 import Strategy.Node.PackageJson (PackageJson (..))
 import Strategy.Node.Pnpm.Types (WorkspaceCatalogs (..), resolveCatalogVersion)
 import System.FilePath qualified as FP
+import Text.Megaparsec (Parsec, anySingle, between, chunk, eof, many, notFollowedBy, oneOf, parseMaybe, satisfy, sepBy1, some, takeWhile1P, takeWhileP, (<|>))
+import Text.Megaparsec.Char (char)
 
 newtype PnpmWorkspace = PnpmWorkspace {workspaceSpecs :: [Glob Rel]}
   deriving (Eq, Ord, Show)
 
 instance FromJSON PnpmWorkspace where
   parseJSON = withObject "Pnpm Workspace" $
-    \o -> PnpmWorkspace <$> o .:? "packages" .!= []
+    \o -> PnpmWorkspace . map (unsafeGlobRel . toString) . concatMap expandAlternations <$> o .:? "packages" .!= []
+
+-- | The globs a pnpm workspace @packages@ glob stands for, one per choice in
+-- its alternations (@{a,b}@), which fossa's glob matching does not support:
+--
+-- > expandAlternations "packages/{a,b{c,d}}" == ["packages/a", "packages/bc", "packages/bd"]
+--
+-- pnpm 12.15.0 matches @packages@ with the @wax@ crate (0.7.0), in
+-- @collect_glob_manifests@ (@pnpm/crates/workspace/src/projects/walk/glob.rs@).
+-- A wax alternation is one or more non-empty sub-globs separated by commas,
+-- and sub-globs can nest alternations. wax has no numeric ranges: @{1..3}@ is
+-- an alternation of one literal sub-glob, @1..3@. A comma in a character
+-- class (@[,]@) or escaped with a backslash is not a separator. A glob wax
+-- cannot parse, such as one with an empty sub-glob (@{a,}@) or a comma
+-- outside an alternation, makes pnpm stop with an error; it is kept as
+-- written here.
+expandAlternations :: Text -> [Text]
+expandAlternations glob = fromMaybe [glob] $ parseMaybe (globExpansions <* eof) glob
+
+type Parser = Parsec Void Text
+
+-- | Every way to read a sequence of glob tokens.
+globExpansions :: Parser [Text]
+globExpansions = map mconcat . sequence <$> many globToken
+
+globToken :: Parser [Text]
+globToken = alternation <|> fmap pure (escaped <|> characterClass <|> literal)
+  where
+    alternation = concat <$> between (char '{') (char '}') (sepBy1 subGlob (char ','))
+    subGlob = map mconcat . sequence <$> some globToken
+    characterClass = (\body -> "[" <> body <> "]") <$> between (char '[') (char ']') (mconcat <$> some (escaped <|> takeWhile1P Nothing (`notElem` ("]\\" :: String))))
+    literal = takeWhile1P Nothing (`notElem` ("{},[\\" :: String))
+
+-- | A backslash and the character it escapes, kept as written.
+escaped :: Parser Text
+escaped = (\c -> toText ['\\', c]) <$> (char '\\' *> anySingle)
 
 -- | Expand catalog references before package.json-only graph construction.
 -- The nearest workspace file also covers scans started inside a member. Never
@@ -121,7 +160,7 @@ localSources rootDir index = case index of
 -- | pnpm's @selector::parse_source@ for a local source.
 localSource :: Path Abs Dir -> Text -> Maybe LocalSource
 localSource rootDir spec = do
-  guard $ ("./" `Text.isPrefixOf` spec || "../" `Text.isPrefixOf` spec) && not (Text.any (`elem` ("*?[]{}" :: String)) spec)
+  guard . isJust $ parseMaybe localSpec spec
   let specSegments = map toText . FP.splitDirectories $ toString spec
   -- Rust's @Path::extension@: the last component that is not @.@, and no
   -- extension for a dotfile such as @.yaml@.
@@ -131,6 +170,11 @@ localSource rootDir spec = do
   let Location drive segments = location rootDir
   file <- parseAbsFile . FP.joinPath $ drive : map toString (normalizeSegments (segments <> specSegments))
   pure $ LocalSource spec (parent file)
+
+-- | A local source spec as @selector::parse_source@ accepts it: @./@ or @../@,
+-- then no glob characters.
+localSpec :: Parser ()
+localSpec = (chunk "./" <|> chunk "../") *> takeWhileP Nothing (`notElem` ("*?[]{}" :: String)) *> eof
 
 readFragment :: (Has ReadFS sig m, Has Diagnostics sig m) => Path Abs Dir -> LocalSource -> m (Maybe Object)
 readFragment rootDir (LocalSource spec fragmentDir) = do
@@ -224,9 +268,13 @@ rebasePath (Location fromDrive from) (Location toDrive to) value = do
           then "./" <> relative
           else relative
   where
-    movesWithItsFile path = case Text.uncons path of
-      Nothing -> False
-      Just (first, rest) -> not (first `elem` ("/\\~$" :: String) || ((isAsciiUpper first || isAsciiLower first) && ":" `Text.isPrefixOf` rest))
+    movesWithItsFile = isJust . parseMaybe (notFollowedBy fixedPathStart *> takeWhile1P Nothing (const True))
+
+-- | The start of a path that @rebase::moves_with_its_file@ leaves in place:
+-- absolute (@/@, @\\@ or a drive such as @C:@), under the home directory
+-- (@~@), or starting with an environment variable (@$@).
+fixedPathStart :: Parser ()
+fixedPathStart = void (oneOf ("/\\~$" :: String)) <|> void (satisfy (\c -> isAsciiUpper c || isAsciiLower c) *> char ':')
 
 -- | pnpm's @rebase::rebase_glob@: a negated glob keeps its @!@.
 rebaseGlob :: Location -> Location -> Text -> Maybe Text

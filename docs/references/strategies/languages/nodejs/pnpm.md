@@ -260,9 +260,7 @@ Peer resolution contexts are kept separate while following the graph, so a
 selected member uses its own resolved peer versions.
 
 With no target filtering, all targets are selected and every member's
-dependencies are included, from every importer in `pnpm-lock.yaml`. That covers
-members `fossa-cli` does not offer as targets, such as one under a directory the
-scan skips by default (like `examples/`).
+dependencies are included.
 
 ### Included workspace settings
 
@@ -282,7 +280,16 @@ separate projects. As in pnpm, the globs in an included file's `packages`, such
 as `'../packages/*'`, are measured from that file's directory. An
 include that names a config dependency instead of a file is skipped: its
 settings are only available once pnpm has installed it, and pnpm never lets one
-define `packages`.
+define `packages`. As for members listed in `pnpm-workspace.yaml` itself, a
+member under a directory `fossa-cli` skips by default, such as `examples/`, is
+left out unless you pass `--without-default-filters`.
+
+### Braces in workspace globs
+
+As in pnpm, a `packages` glob can list alternatives in braces, which can nest:
+`packages/{a,b}` matches `packages/a` and `packages/b`, and
+`packages/{a,b{c,d}}` matches `packages/a`, `packages/bc` and `packages/bd`.
+There are no numeric ranges: `packages/v{1..3}` matches only `packages/v1..3`.
 
 > 📘 Note
 >

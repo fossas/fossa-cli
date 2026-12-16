@@ -14,7 +14,7 @@ import Data.Set.NonEmpty (nonEmpty)
 import Data.Tagged (applyTag)
 import Data.Text (Text)
 import DepTypes (DepEnvironment (EnvDevelopment, EnvProduction), Dependency (dependencyEnvironments, dependencyName, dependencyVersion), VerConstraint (CCompatible, CEq))
-import Discovery.Filters (AllFilters (..), comboInclude, isDefaultNonProductionPath)
+import Discovery.Filters (AllFilters (..), comboExclude, comboInclude, isDefaultNonProductionPath)
 import Discovery.Walk (WalkStep (WalkSkipAll), walkWithFilters')
 import Graphing qualified
 import Path (Abs, Dir, Path, mkRelDir, mkRelFile, (</>))
@@ -40,7 +40,7 @@ import Strategy.Node.PackageJson (
   PkgJsonWorkspaces (PkgJsonWorkspaces, unWorkspaces),
   Production,
  )
-import Strategy.Node.Pnpm.Workspace (rebaseSetting)
+import Strategy.Node.Pnpm.Workspace (expandAlternations, rebaseSetting)
 import Test.Effect (expectationFailure', it', shouldBe', shouldSatisfy')
 import Test.Hspec (Spec, describe, it, runIO, shouldBe)
 import Types (
@@ -71,7 +71,9 @@ spec = do
   catalogFallbackSpec currDir
   pnpmWorkspaceIncludeSpec currDir
   rebaseSettingSpec currDir
+  expandAlternationsSpec
   pnpmWorkspaceIncludeReviewSpec currDir
+  pnpmIncludeReviewerSpec currDir
   resolvePnpmImporterKeysSpec currDir
   unnamedWorkspaceRootSpec currDir
   sharedWalkSpec currDir
@@ -375,13 +377,8 @@ resolvePnpmImporterKeysSpec currDir = describe "resolvePnpmImporterKeys" $ do
     forTargets ["pkg-b"] `shouldBe` Just (Set.fromList ["nested/pkg-b"])
 
   it "maps every selected target" $
-    forTargets ["workspace-test", "pkg-b"]
-      `shouldBe` Just (Set.fromList [".", "nested/pkg-b"])
-
-  -- pnpm can list members fossa has no manifest for, whose importers a scope
-  -- built from fossa's manifests would drop.
-  it "returns Nothing when every target offered is selected" $
-    resolvePnpmImporterKeys (findWorkspaceBuildTargets graph) graph `shouldBe` Nothing
+    forTargets ["workspace-test", "pkg-a", "pkg-b"]
+      `shouldBe` Just (Set.fromList [".", "pkg-a", "nested/pkg-b"])
 
   it "resolves no importers when no target matches a manifest" $
     forTargets ["does-not-exist"] `shouldBe` Just Set.empty
@@ -574,6 +571,49 @@ rebaseSettingSpec currDir = describe "rebaseSetting" $ do
     rebaseSetting (currDir </> $(mkRelDir "shared")) workspace "packages" (strings ["pkgs/*"])
       `shouldBe` strings ["../shared/pkgs/*"]
 
+  -- pnpm's @rebase::moves_with_its_file@.
+  it "leaves globs that do not move with their file in place" $ do
+    let fixed = strings ["/abs/*", "\\abs\\*", "~/pkgs/*", "$ROOT/pkgs/*", "C:/pkgs/*", ""]
+    rebaseSetting config workspace "packages" fixed `shouldBe` fixed
+
+-- pnpm 12.15.0 matches workspace globs with the wax crate. The nested
+-- alternation, the @{1..3}@ that is not a range, and the invalid globs were
+-- checked against `pnpm ls --recursive` with pnpm 12.15.0: it lists
+-- packages/a, packages/bc and packages/bd but not packages/be for
+-- @packages/{a,b{c,d}}@, packages/v1..3 but not packages/v2 for
+-- @packages/v{1..3}@, and stops with ERR_PNPM_WORKSPACE_INVALID_GLOB for
+-- @packages/{a,}@ and @packages/a,bc@.
+expandAlternationsSpec :: Spec
+expandAlternationsSpec = describe "expandAlternations" $ do
+  it "expands an alternation into one glob per sub-glob" $
+    expandAlternations "packages/{a,b}" `shouldBe` ["packages/a", "packages/b"]
+
+  it "expands nested alternations" $
+    expandAlternations "packages/{a,b{c,d}}" `shouldBe` ["packages/a", "packages/bc", "packages/bd"]
+
+  it "expands every alternation in a glob" $
+    expandAlternations "{apps,libs}/{a,b}" `shouldBe` ["apps/a", "apps/b", "libs/a", "libs/b"]
+
+  it "keeps separators and wildcards in a sub-glob" $
+    expandAlternations "{apps/*,libs/core}" `shouldBe` ["apps/*", "libs/core"]
+
+  it "keeps the negation of a negated glob" $
+    expandAlternations "!packages/{a,b}" `shouldBe` ["!packages/a", "!packages/b"]
+
+  it "reads a numeric range as a literal sub-glob" $
+    expandAlternations "packages/v{1..3}" `shouldBe` ["packages/v1..3"]
+
+  it "does not split at a comma in a character class or after a backslash" $ do
+    expandAlternations "packages/{[a,b]x,c}" `shouldBe` ["packages/[a,b]x", "packages/c"]
+    expandAlternations "packages/{x\\,y,z}" `shouldBe` ["packages/x\\,y", "packages/z"]
+
+  it "keeps a glob without alternations as written" $
+    expandAlternations "packages/*" `shouldBe` ["packages/*"]
+
+  it "keeps a glob pnpm rejects as written" $
+    for_ ["packages/{a,}", "packages/a,bc", "packages/{a,b", "packages/a}"] $ \glob ->
+      expandAlternations glob `shouldBe` [glob]
+
 -- Each fixture's lockfile is from @pnpm install --lockfile-only@ with pnpm
 -- 12.15.0, and each expected set is the packages
 -- `pnpm list --recursive --depth Infinity --json --prod` lists with pnpm
@@ -588,28 +628,24 @@ pnpmWorkspaceIncludeReviewSpec currDir = describe "pnpm-workspace.yaml include i
         pure (Set.unions (map summarize results))
       -- `fossa analyze` prunes the default non-production directories, such
       -- as `examples/`, while it walks.
-      prunedVisitor root dir subdirs files
-        | dir /= root && isDefaultNonProductionPath root dir = pure ([], WalkSkipAll)
-        | otherwise = discoverVisitor dir subdirs files
+      prunedVisitor root dir subdirs files =
+        if dir /= root && isDefaultNonProductionPath root dir
+          then pure ([], WalkSkipAll)
+          else discoverVisitor dir subdirs files
 
   -- config/workspace.yaml: packages: ['../packages/*', '../examples/*'].
-  -- pnpm's members are packages/a and examples/demo; fossa never sees
-  -- examples/demo's package.json, so once packages/a becomes a member the pnpm
-  -- unit is scoped to the importers of the members it sees.
-  it' "keeps the dependencies of a member under a default-filtered directory" $ do
+  -- pnpm's members are packages/a and examples/demo, but `fossa analyze`
+  -- skips `examples/` by default (`--without-default-filters` turns that
+  -- off), so the pnpm unit is scoped to the root and packages/a, and demo's
+  -- dependencies are left out. That is what fossa 37ed56a (before `include`
+  -- was read) reports for the same workspace written in pnpm-workspace.yaml
+  -- itself, `packages: ['packages/*', 'examples/*']`, whose pnpm 12.15.0
+  -- lockfile is identical: is-odd 3.0.1 and is-number 6.0.0.
+  it' "leaves out a member under a default-filtered directory, as without include" $ do
     let root = testdata </> $(mkRelDir "pnpm-workspace-include-examples")
     projects <- finalizeProjects root (walkWithFilters' (prunedVisitor root) root)
     packages <- analyzePnpmUnits projects
-    packages
-      `shouldBe'` pnpmPackages
-        [ ("is-odd", "3.0.1")
-        , ("is-number", "6.0.0")
-        , ("is-even", "1.0.0")
-        , ("is-odd", "0.1.2")
-        , ("is-number", "3.0.0")
-        , ("kind-of", "3.2.2")
-        , ("is-buffer", "1.1.6")
-        ]
+    packages `shouldBe'` pnpmPackages [("is-odd", "3.0.1"), ("is-number", "6.0.0")]
     map projectType projects `shouldBe'` [PnpmProjectType]
 
   -- config/workspace.yaml: packages: ['../packages/{a,b}', '../libs/*'].
@@ -628,8 +664,7 @@ pnpmWorkspaceIncludeReviewSpec currDir = describe "pnpm-workspace.yaml include i
         , ("kind-of", "3.2.2")
         , ("is-buffer", "1.1.6")
         ]
-  -- fossa's glob matching has no braces, so a and b are also reported as
-  -- separate npm projects, as with @packages@ in pnpm-workspace.yaml itself.
+    map projectType projects `shouldBe'` [PnpmProjectType]
 
   -- pnpm-workspace.yaml: include: {./link/../workspace.yaml: [packages]},
   -- where link -> deep/inner. pnpm reads the file the OS resolves,
@@ -640,3 +675,31 @@ pnpmWorkspaceIncludeReviewSpec currDir = describe "pnpm-workspace.yaml include i
     map projectType projects `shouldBe'` [PnpmProjectType]
     packages <- analyzePnpmUnits projects
     packages `shouldBe'` pnpmPackages [("is-odd", "3.0.1"), ("is-number", "6.0.0")]
+
+-- Each fixture's lockfile is from @pnpm install --lockfile-only@ with pnpm
+-- 12.15.0.
+pnpmIncludeReviewerSpec :: Path Abs Dir -> Spec
+pnpmIncludeReviewerSpec currDir = describe "pnpm 12.15 include (reviewer)" $ do
+  let testdata = currDir </> $(mkRelDir "test/Node/testdata")
+      names = Set.fromList . map dependencyName . Graphing.vertexList . dependencyGraph
+
+  -- config/workspace.yaml: packages: ['../packages/{a,b}']. pnpm 12.15.0 has
+  -- one workspace (root, a, b); `pnpm list --recursive --depth Infinity
+  -- --json --prod` lists is-odd 3.0.1, is-number 6.0.0, is-even 1.0.0,
+  -- is-odd 0.1.2, is-number 3.0.0, kind-of 3.2.2 and is-buffer 1.1.6, all
+  -- from that workspace.
+  it' "reports a workspace whose included packages use a brace glob as one pnpm project" $ do
+    projects <- discover (testdata </> $(mkRelDir "pnpm-include-braces-review"))
+    map projectType projects `shouldBe'` [PnpmProjectType]
+    results <- traverse (\DiscoveredProject{..} -> getDeps projectBuildTargets projectData) projects
+    map names results `shouldBe'` [Set.fromList ["is-odd", "is-number", "is-even", "kind-of", "is-buffer"]]
+
+  -- pnpm-workspace.yaml: packages: ['packages/*'], analyzed with
+  -- `--exclude-path packages/b` (or `paths.exclude` in .fossa.yml). The build
+  -- before the fix reported only a's dependencies.
+  it' "leaves out the dependencies of a member under an excluded path" $ do
+    let root = testdata </> $(mkRelDir "pnpm-exclude-path-review")
+        filters = (mempty :: AllFilters){excludeFilters = comboExclude [] [$(mkRelDir "packages/b")]}
+    projects <- runReader filters (finalizeProjects root (walkWithFilters' discoverVisitor root))
+    results <- traverse (\DiscoveredProject{..} -> getDeps projectBuildTargets projectData) projects
+    map names results `shouldBe'` [Set.fromList ["is-odd", "is-number"]]
