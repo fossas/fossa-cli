@@ -1,0 +1,2 @@
+include:
+  ./config/ws.yaml: [packages]

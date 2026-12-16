@@ -1,0 +1,3 @@
+sharedWorkspaceLockfile: false
+include:
+  ./config/ws.yaml: [packages]

@@ -1,0 +1,2 @@
+include:
+  ./config/workspace.yaml: [packages]

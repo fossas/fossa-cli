@@ -732,6 +732,7 @@ test-suite unit-tests
     Node.PackageJsonSpec
     Node.PackageLockSpec
     Node.PackageLockV3Spec
+    Node.PnpmIncludeRegressionSpec
     NuGet.DirectoryPackagesPropsSpec
     NuGet.NuGetSpec
     NuGet.NuspecSpec

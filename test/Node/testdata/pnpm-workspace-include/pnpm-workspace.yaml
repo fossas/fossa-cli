@@ -1,0 +1,3 @@
+include:
+  ./config/workspace.yaml: [packages]
+  ./config/catalogs.yaml: '*'

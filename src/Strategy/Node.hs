@@ -68,7 +68,6 @@ import Effect.ReadFS (
   doesFileExist,
   readContentsBSLimit,
   readContentsJson,
-  readContentsYaml,
  )
 import GHC.Generics (Generic)
 import Path (
@@ -79,6 +78,7 @@ import Path (
   Rel,
   mkRelFile,
   parent,
+  parseRelFile,
   stripProperPrefix,
   toFilePath,
   (</>),
@@ -103,7 +103,7 @@ import Strategy.Node.PackageJson (
  )
 import Strategy.Node.PackageJson qualified as PackageJson
 import Strategy.Node.Pnpm.PnpmLock qualified as PnpmLock
-import Strategy.Node.Pnpm.Workspace (PnpmWorkspace (workspaceSpecs), resolveCatalogReferences)
+import Strategy.Node.Pnpm.Workspace (PnpmWorkspace (workspaceSpecs), readPnpmWorkspaceSettings, resolveCatalogReferences)
 import Strategy.Node.YarnV1.YarnLock qualified as V1
 import Strategy.Node.YarnV2.YarnLock qualified as V2
 import System.FilePath qualified as FP
@@ -281,7 +281,7 @@ getDeps _ (NPM graph) = analyzeNpm graph
 
 analyzePnpmLock :: (Has Diagnostics sig m, Has ReadFS sig m, Has Logger sig m) => FoundTargets -> Manifest -> PkgJsonGraph -> m DependencyResults
 analyzePnpmLock targets (Manifest pnpmLockFile) graph = do
-  result <- PnpmLock.analyze (resolvePnpmImporterKeys targets graph) pnpmLockFile
+  result <- PnpmLock.analyze (resolvePnpmImporterKeys targets graph) (isPnpmImporterMatchable graph) pnpmLockFile
   pure $ DependencyResults result Complete [pnpmLockFile]
 
 analyzeBunLock :: (Has Diagnostics sig m, Has ReadFS sig m) => Manifest -> m DependencyResults
@@ -395,6 +395,33 @@ resolveNpmV3WorkspacePaths = resolveWorkspacePathKeys ""
 resolvePnpmImporterKeys :: FoundTargets -> PkgJsonGraph -> Maybe (Set Text)
 resolvePnpmImporterKeys = resolveWorkspacePathKeys "."
 
+-- | Whether fossa's glob matching can make the pnpm lockfile importer @key@
+-- (@"."@ for the root, @"packages/a"@ for a member) a member of the workspace,
+-- so that it has a build target: the root does, and so does a directory one
+-- of the root's workspace globs matches as 'buildManifestGraph' matches them.
+--
+-- pnpm 12 matches the @packages@ globs with the wax crate (in
+-- @collect_glob_manifests@, @pnpm/crates/workspace/src/projects/walk/glob.rs@
+-- at v12.15.0), which also reads braces, character classes and @?@; fossa's
+-- matcher reads none of them. A member that only such a glob matches, such
+-- as @packages/a@ for @packages/{a,b}@, is a lockfile importer without a
+-- build target. 'PnpmLock.analyze' keeps those importers when it scopes the
+-- lockfile to the selected targets, since no target filter could have left
+-- them out, and drops a matchable importer that is not selected, such as a
+-- member under a path the scan excludes.
+isPnpmImporterMatchable :: PkgJsonGraph -> Text -> Bool
+isPnpmImporterMatchable graph@PkgJsonGraph{jsonLookup} key =
+  key == "." || case findWorkspaceRootManifest graph of
+    -- Without a root no importer is scoped (see 'resolveWorkspacePathKeys').
+    Left _ -> True
+    Right root@(Manifest rootFile) ->
+      case (parseRelFile (toString key FP.</> "package.json"), Map.lookup root jsonLookup) of
+        (Just memberFile, Just rootPackage) ->
+          any (\glob -> workspaceGlobMatches root glob (parent rootFile </> memberFile)) (unWorkspaces (packageWorkspaces rootPackage))
+        -- A key outside the workspace root, such as @../shared@, never
+        -- names a manifest the scan finds.
+        _ -> False
+
 -- | Shared implementation of 'resolveNpmV3WorkspacePaths' and
 -- 'resolvePnpmImporterKeys', parameterized by the key the lockfile format uses
 -- for the workspace root.
@@ -469,8 +496,9 @@ loadPackage (Manifest file) = do
   result <- recover $ readContentsJson @PackageJson file
   -- PNPM projects using v9 of the lockfile have their own way to specify workspaces/child projects.
   -- Since there is still a package.json, inject the pnpm-workspace.yaml projects into the ones for that manifest.
+  -- pnpm 12.15+ can move 'packages' into a file the workspace file includes.
   let possiblePnpmWorkspaceFile = Path.parent file </> $(mkRelFile "pnpm-workspace.yaml")
-  pnpmResult <- recover $ readContentsYaml @PnpmWorkspace possiblePnpmWorkspaceFile
+  pnpmResult <- recover $ readPnpmWorkspaceSettings @PnpmWorkspace possiblePnpmWorkspaceFile
   pure $ do
     contents@PackageJson{packageWorkspaces} <- result
     let pnpmGlobs = maybe [] workspaceSpecs pnpmResult
@@ -508,10 +536,18 @@ buildManifestGraph manifestMap = PkgJsonGraph adjmap manifestMap
       manifestEdges path . filter (/= path) . filter (filterfunc path glob) $
         Map.keys manifestMap
 
-    -- True if qualified glob pattern matches the given file.
     filterfunc :: Manifest -> Glob Rel -> Manifest -> Bool
-    filterfunc root glob (Manifest candidate) = candidate `globMatches` qualifyGlobPattern root glob
+    filterfunc root glob (Manifest candidate) = workspaceGlobMatches root glob candidate
 
+    -- Create edges from a parent to its children
+    manifestEdges :: Ord a => a -> [a] -> AM.AdjacencyMap a
+    manifestEdges path children = AM.edges $ map (path,) children
+
+-- | True if the workspace glob of the manifest @root@ makes @candidate@ one of
+-- its members.
+workspaceGlobMatches :: Manifest -> Glob Rel -> Path Abs File -> Bool
+workspaceGlobMatches root glob candidate = candidate `globMatches` qualifyGlobPattern root glob
+  where
     -- PNPM workspaces can negate their globs with '!'.
     globMatches :: Path Abs File -> Glob Abs -> Bool
     globMatches p g = case toString g of
@@ -524,11 +560,7 @@ buildManifestGraph manifestMap = PkgJsonGraph adjmap manifestMap
     -- Normalize so a leading "./" in a workspace glob collapses before matching;
     -- System.FilePattern treats "." as a literal segment and would match nothing.
     qualifyGlobPattern :: Manifest -> Glob Rel -> Glob Abs
-    qualifyGlobPattern (Manifest root) = Glob.normalize . Glob.append "package.json" . Glob.prefixWith (parent root)
-
-    -- Create edges from a parent to its children
-    manifestEdges :: Ord a => a -> [a] -> AM.AdjacencyMap a
-    manifestEdges path children = AM.edges $ map (path,) children
+    qualifyGlobPattern (Manifest manifest) = Glob.normalize . Glob.append "package.json" . Glob.prefixWith (parent manifest)
 
 splitGraph :: PkgJsonGraph -> Maybe [PkgJsonGraph]
 splitGraph PkgJsonGraph{..} = map (splitFromParent) <$> AME.splitGraph jsonGraph

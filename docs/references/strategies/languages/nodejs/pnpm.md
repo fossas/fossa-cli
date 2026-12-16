@@ -262,6 +262,36 @@ selected member uses its own resolved peer versions.
 With no target filtering, all targets are selected and every member's
 dependencies are included.
 
+### Included workspace settings
+
+pnpm 12.15 and later let `pnpm-workspace.yaml` move settings into other files
+with `include`:
+
+```yaml
+include:
+  ./config/workspace.yaml: [packages]
+  ./config/catalog.yaml: [catalog]
+```
+
+`fossa-cli` reads `packages` and the catalogs from the local files listed under
+`include` (those written as `./` or `../` paths) as if they were written in
+`pnpm-workspace.yaml`, so their members are part of the workspace rather than
+separate projects. As in pnpm, the globs in an included file's `packages`, such
+as `'../packages/*'`, are measured from that file's directory. An
+include that names a config dependency instead of a file is skipped: its
+settings are only available once pnpm has installed it, and pnpm never lets one
+define `packages`. As for members listed in `pnpm-workspace.yaml` itself, a
+member under a directory `fossa-cli` skips by default, such as `examples/`, is
+left out unless you pass `--without-default-filters`.
+
+### Globs fossa-cli cannot match
+
+`fossa-cli` matches `packages` globs with `*` and `**` only. A member that only
+a glob with braces, character classes or `?` matches, such as `packages/a` for
+`packages/{a,b}`, has no build target, so no target filter can leave it out: its
+dependencies are always reported in the pnpm project, and it is also reported
+as its own npm project.
+
 > 📘 Note
 >
 > A pnpm workspace is one FOSSA project rooted at the workspace root, and stays
