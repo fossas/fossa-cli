@@ -648,6 +648,7 @@ test-suite unit-tests
     Buildroot.ShowInfoSpec
     Bun.BunLockSpec
     BundlerSpec
+    Cargo.AnalyzeSpec
     Cargo.CargoLockSpec
     Cargo.CargoTomlSpec
     Cargo.LockfileSpec

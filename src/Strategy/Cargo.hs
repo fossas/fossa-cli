@@ -32,7 +32,7 @@ module Strategy.Cargo (
 import App.Fossa.Analyze.LicenseAnalyze (LicenseAnalyzeProject (licenseAnalyzeProject))
 import App.Fossa.Analyze.Types (AnalyzeProject (analyzeProjectStaticOnly), analyzeProject)
 import App.Fossa.Config.Analyze (StrategyConfig (useGitBackedCargoLocators), UseGitBackedCargoLocators (..))
-import Control.Effect.Diagnostics (Diagnostics, Has, context, errCtx, fatalText, warn)
+import Control.Effect.Diagnostics (Diagnostics, Has, context, errCtx, errorBoundary, fatal, warn)
 import Control.Effect.Reader (Reader, ask)
 import Control.Monad (unless)
 import Data.Aeson.Types (ToJSON)
@@ -40,17 +40,31 @@ import Data.Functor (void)
 import Data.Maybe (catMaybes, isJust)
 import Data.String.Conversion (toText)
 import Data.Text qualified as Text
+import Diag.Diagnostic (renderDiagnostic)
+import Diag.Result (Result (Failure, Success), renderFailureWithoutWarnings)
 import Discovery.Filters (AllFilters)
 import Discovery.Simple (simpleDiscover)
 import Discovery.Walk (WalkStep (WalkContinue, WalkSkipAll), findFileNamed, walkWithFilters')
 import Effect.Exec (Exec, execJson, execThrow)
+import Effect.Logger (Pretty (pretty), renderIt)
 import Effect.ReadFS (ReadFS, doesFileExist, readContentsToml)
 import GHC.Generics (Generic)
 import Graphing (Graphing)
 import Path (Abs, Dir, File, Path, mkRelFile, parent, parseRelFile, toFilePath, (</>))
+import Strategy.Cargo.Lock (
+  FailedToParseCargoLockFile (..),
+  FailedToReadCargoLockFile (..),
+  MissingCargoLockFile (..),
+  StaticLockfileOutcome (..),
+  UnparseableCargoLockFile (..),
+  lockfileToDeps,
+  readLockfile,
+  staticLockfileOutcome,
+ )
 import Strategy.Cargo.MetadataCmd (
   FailedToGenLockFile (..),
   FailedToRetrieveCargoMetadata (..),
+  RegeneratedUnparseableLockFile (..),
   buildGraph,
   cargoGenLockfileCmd,
   cargoMetadataCmd,
@@ -90,7 +104,21 @@ instance ToJSON CargoProject
 
 instance AnalyzeProject CargoProject where
   analyzeProject _ = getDeps
-  analyzeProjectStaticOnly _ = const $ fatalText "Cannot analyze Cargo project statically."
+  analyzeProjectStaticOnly _ project = do
+    strategyCfg <- ask @StrategyConfig
+    readRes <- readLockfile (cargoDir project)
+    outcome <- either fatal pure readRes
+    case staticLockfileOutcome outcome of
+      StaticUseLockfile lock -> do
+        (graph, graphBreadth) <- lockfileToDeps (unUseGitBackedCargoLocators $ useGitBackedCargoLocators strategyCfg) (cargoDir project) lock
+        pure $
+          DependencyResults
+            { dependencyGraph = graph
+            , dependencyGraphBreadth = graphBreadth
+            , dependencyManifestFiles = [cargoToml project]
+            }
+      StaticMissingLockfile -> fatal (MissingCargoLockFile (cargoDir project </> $(mkRelFile "Cargo.lock")))
+      StaticUnparseableLockfile err -> fatal (UnparseableCargoLockFile (cargoDir project </> $(mkRelFile "Cargo.lock"), renderDiagnostic err))
 
 data CargoPackage = CargoPackage
   { license :: Maybe Text.Text
@@ -172,6 +200,7 @@ getDeps project = do
       , dependencyManifestFiles = [cargoToml project]
       }
 
+-- | Full (dynamic) analysis of a Cargo project (lockfile-first, falling back to @cargo metadata@).
 analyze ::
   ( Has Exec sig m
   , Has Diagnostics sig m
@@ -180,13 +209,60 @@ analyze ::
   Bool ->
   CargoProject ->
   m (Graphing Dependency, GraphBreadth)
-analyze emitGitBackedLocators (CargoProject manifestDir manifestFile) = do
+analyze emitGitBackedLocators project = do
+  lockParsed <- readLockfile (cargoDir project)
+  case lockParsed of
+    Left readErr ->
+      warn (FailedToReadCargoLockFile (cargoDir project </> $(mkRelFile "Cargo.lock"), renderDiagnostic readErr))
+        >> analyzeViaMetadata emitGitBackedLocators project False
+    Right Nothing -> analyzeViaMetadata emitGitBackedLocators project False
+    Right (Just (Right lock)) -> lockfileToDeps emitGitBackedLocators (cargoDir project) lock
+    Right (Just (Left err)) ->
+      warn (FailedToParseCargoLockFile (cargoDir project </> $(mkRelFile "Cargo.lock"), renderDiagnostic err))
+        >> analyzeViaMetadata emitGitBackedLocators project True
+
+-- | The @cargo metadata@-based analysis path. When @corruptLock@ is set (the
+-- local lockfile exists but our parser rejected it), a @cargo metadata@
+-- failure regenerates the lock from the manifest and retries once --
+-- regeneration is deliberately gated on cargo failing too, since a lockfile
+-- our parser alone rejects may still be valid for cargo and must not be
+-- rewritten.
+analyzeViaMetadata ::
+  ( Has Exec sig m
+  , Has Diagnostics sig m
+  , Has ReadFS sig m
+  ) =>
+  Bool ->
+  CargoProject ->
+  Bool ->
+  m (Graphing Dependency, GraphBreadth)
+analyzeViaMetadata emitGitBackedLocators (CargoProject manifestDir manifestFile) corruptLock = do
   exists <- doesFileExist $ manifestDir </> $(mkRelFile "Cargo.lock")
   unless exists $
     void $
       context "Generating lockfile" $
         errCtx (FailedToGenLockFile manifestFile) $
           execThrow manifestDir cargoGenLockfileCmd
-  meta <- errCtx (FailedToRetrieveCargoMetadata manifestFile) $ execJson @CargoMetadata manifestDir cargoMetadataCmd
+  meta <- case corruptLock of
+    False -> fetchMetadata
+    True -> do
+      -- errorBoundary (not recover) so the cargo metadata failure can be
+      -- rendered into the regeneration warning; recover would turn it into an
+      -- IgnoredErrGroup that renderSuccess filters out, masking the cause.
+      attempted <- errorBoundary fetchMetadata
+      case attempted of
+        Success _ m -> pure m
+        Failure _ errGroup ->
+          context "Regenerating unparseable lockfile" $ do
+            -- The Failure's own warning list is dropped: those warnings
+            -- belong to the failed action. fetchMetadata emits none anyway.
+            let reason = renderIt (renderFailureWithoutWarnings errGroup (pretty ("cargo metadata failed" :: Text.Text)))
+            warn (RegeneratedUnparseableLockFile (manifestDir </> $(mkRelFile "Cargo.lock"), reason))
+            void $ errCtx (FailedToGenLockFile manifestFile) $ execThrow manifestDir cargoGenLockfileCmd
+            fetchMetadata
   graph <- context "Building dependency graph" $ pure (buildGraph emitGitBackedLocators meta)
   pure (graph, Complete)
+  where
+    fetchMetadata =
+      errCtx (FailedToRetrieveCargoMetadata manifestFile) $
+        execJson @CargoMetadata manifestDir cargoMetadataCmd
