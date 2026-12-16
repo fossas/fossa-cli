@@ -434,6 +434,8 @@ library
     Strategy.Buildroot.ShowInfo
     Strategy.Bundler
     Strategy.Cargo
+    Strategy.Cargo.MetadataCmd
+    Strategy.Cargo.Types
     Strategy.Carthage
     Strategy.Cocoapods
     Strategy.Cocoapods.Errors
