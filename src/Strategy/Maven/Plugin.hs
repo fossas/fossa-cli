@@ -282,8 +282,8 @@ instance ToDiagnostic NoVerboseGraphFiles where
 -- builds yield one tree per root; numeric ids are assigned over the flattened,
 -- de-duplicated artifact list so edges from every tree join the same artifacts.
 -- | Order-preserving de-duplication in O(n log n); 'nub' is quadratic and the
--- flattened artifact/edge lists grow with every repeated path in large
--- reactors ('-DrepeatTransitiveDependenciesInTextGraph=true').
+-- flattened artifact/edge lists repeat every artifact shared between reactor
+-- modules.
 nubOrd :: Ord a => [a] -> [a]
 nubOrd = go Set.empty
   where
@@ -412,8 +412,6 @@ mavenPluginDependenciesCmd workdir outputdir plugin = do
       , -- Deps that are optional in the graph will be tagged optional in the cli's output
         -- this does not exclude them from sourceUnits.
         "-DshowOptional=true"
-      , -- Repeat transitive deps for packages that appear multiple times
-        "-DrepeatTransitiveDependenciesInTextGraph=true"
       , "-DoutputDirectory=" <> toText outputdir
       ]
 
