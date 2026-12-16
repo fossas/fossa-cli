@@ -6,18 +6,18 @@ module Strategy.Maven.Plugin (
   parseVerboseGraphs,
   withUnpackedPlugin,
   installPlugin,
-  parsePluginOutput,
+  parseAggregateGraph,
   depGraphPlugin,
   depGraphPluginLegacy,
   Artifact (..),
   DepGraphPlugin (..),
   Edge (..),
   PluginOutput (..),
-  VerboseArtifact (..),
-  VerboseEdge (..),
-  VerboseGraph (..),
+  DepGraph (..),
+  DepGraphArtifact (..),
+  DepGraphEdge (..),
   augmentWithDuplicateEdges,
-  textArtifactToPluginOutput,
+  depGraphToPluginOutput,
   execPluginAggregate,
   execPluginVerboseGraph,
   mavenCmdCandidates,
@@ -33,19 +33,17 @@ import Data.Aeson (FromJSON, parseJSON, withObject, (.!=), (.:), (.:?))
 import Data.ByteString (ByteString)
 import Data.ByteString qualified as BS
 import Data.FileEmbed.Extra (embedFile')
-import Data.Foldable (Foldable (fold))
 import Data.Functor (void)
 import Data.List (isInfixOf, nub)
 import Data.List.NonEmpty (NonEmpty (..))
 import Data.List.NonEmpty qualified as NE
 import Data.Map (Map)
 import Data.Map qualified as Map
-import Data.Maybe (catMaybes, isNothing, mapMaybe, maybeToList)
+import Data.Maybe (mapMaybe, maybeToList)
 import Data.Set qualified as Set
 import Data.String.Conversion (toString, toText)
 import Data.Text (Text)
 import Data.Traversable (for)
-import Data.Tree (Tree (..))
 import DepTypes (DepType (MavenType))
 import Discovery.Walk (WalkStep (WalkContinue), findFileInAncestor, findFileNamed, walk')
 import Effect.Exec (
@@ -61,7 +59,6 @@ import Effect.ReadFS (
   ReadFS,
   doesFileExist,
   readContentsJson,
-  readContentsParser,
  )
 import Errata (Errata (..))
 import Path (
@@ -80,7 +77,6 @@ import Path (
   toFilePath,
   (</>),
  )
-import Strategy.Maven.PluginTree (TextArtifact (..), parseTextArtifacts)
 import Strategy.Maven.Pom.PomFile qualified as PomFile
 import System.FilePath qualified as FP
 import System.Info qualified as SysInfo
@@ -149,15 +145,13 @@ execPluginVerboseGraph dir plugin = do
   cmd <- mavenPluginVerboseGraphCmd dir plugin
   execPlugin (const cmd) dir plugin
 
--- | The plugin writes the graph file directly into '-DoutputDirectory'; the
--- @target/@ prefix here was a path bug that made the aggregate result unreadable.
--- Pinned by 'Maven.PluginSpec.parsePluginOutputSpec'.
+-- | The plugin writes the graph file directly into '-DoutputDirectory'.
+-- Pinned by 'Maven.PluginSpec.parseAggregateGraphSpec'.
 outputFile :: Path Rel File
-outputFile = $(mkRelFile "dependency-graph.txt")
+outputFile = $(mkRelFile "dependency-graph.json")
 
-parsePluginOutput :: (Has ReadFS sig m, Has Diagnostics sig m) => Path Abs Dir -> m PluginOutput
-parsePluginOutput outputdir =
-  readContentsParser parseTextArtifacts (outputdir </> outputFile) >>= textArtifactToPluginOutput
+parseAggregateGraph :: (Has ReadFS sig m, Has Diagnostics sig m) => Path Abs Dir -> m DepGraph
+parseAggregateGraph outputdir = readContentsJson (outputdir </> outputFile)
 
 -- The compile-time splice requires a literal, so this is the single source
 -- of the verbose graph file name.
@@ -243,7 +237,7 @@ expectedVerboseGraphPath (pomPath, pom) = graphFile <$> outputDir
 -- 'parseVerboseGraphs' warns ('NoVerboseGraphFiles') and returns an empty list,
 -- so the duplicate-edge merge becomes a no-op and callers keep the aggregate
 -- output as-is.
-parseVerboseGraphs :: (Has ReadFS sig m, Has Diagnostics sig m) => Map PomFile.MavenCoordinate (Path Abs File, PomFile.Pom) -> Path Abs Dir -> m [VerboseGraph]
+parseVerboseGraphs :: (Has ReadFS sig m, Has Diagnostics sig m) => Map PomFile.MavenCoordinate (Path Abs File, PomFile.Pom) -> Path Abs Dir -> m [DepGraph]
 parseVerboseGraphs closurePoms dir = do
   case deriveVerboseGraphPaths closurePoms of
     Just candidates -> readDerivedCandidates (nub candidates)
@@ -252,14 +246,14 @@ parseVerboseGraphs closurePoms dir = do
   where
     -- If any expected file is missing, our model of Maven's output locations
     -- is incomplete: trust the filesystem instead.
-    readDerivedCandidates :: (Has ReadFS sig m, Has Diagnostics sig m) => [Path Abs File] -> m [VerboseGraph]
+    readDerivedCandidates :: (Has ReadFS sig m, Has Diagnostics sig m) => [Path Abs File] -> m [DepGraph]
     readDerivedCandidates paths = do
       allPresent <- and <$> for paths doesFileExist
       if allPresent
         then traverse readContentsJson paths
         else walkAndRead dir
 
-    walkAndRead :: (Has ReadFS sig m, Has Diagnostics sig m) => Path Abs Dir -> m [VerboseGraph]
+    walkAndRead :: (Has ReadFS sig m, Has Diagnostics sig m) => Path Abs Dir -> m [DepGraph]
     walkAndRead base = do
       outputs <- walk' (\_ _ files -> pure (maybeToList (findFileNamed verboseGraphFileName files), WalkContinue)) base
       -- a successful 'graph' run writes one file per reactor module; finding
@@ -278,12 +272,8 @@ instance ToDiagnostic NoVerboseGraphFiles where
           "The depgraph plugin's graph goal reported success but no per-module verbose graph files were found; duplicate-resolved dependency edges may be missing from the graph."
     Errata (Just header) [] Nothing
 
--- | Convert the plugin's text-graph trees into a 'PluginOutput'. Multi-module
--- builds yield one tree per root; numeric ids are assigned over the flattened,
--- de-duplicated artifact list so edges from every tree join the same artifacts.
--- | Order-preserving de-duplication in O(n log n); 'nub' is quadratic and the
--- flattened artifact/edge lists repeat every artifact shared between reactor
--- modules.
+-- | Order-preserving de-duplication in O(n log n); 'nub' is quadratic and
+-- recovered edges repeat for every reactor module that shares a dependency.
 nubOrd :: Ord a => [a] -> [a]
 nubOrd = go Set.empty
   where
@@ -293,69 +283,39 @@ nubOrd = go Set.empty
         then go seen xs
         else x : go (Set.insert x seen) xs
 
-textArtifactToPluginOutput :: Has Diagnostics sig m => [Tree TextArtifact] -> m PluginOutput
-textArtifactToPluginOutput
-  tas = fold <$> traverse buildPluginOutput tas
-    where
-      labelsOf :: Tree TextArtifact -> [TextArtifact]
-      labelsOf (Node label subForests) = label : concatMap labelsOf subForests
+-- | Convert the plugin's graph into a 'PluginOutput'.
+--
+-- The artifacts marked direct are the roots of the aggregate graph: the
+-- reactor modules no other module depends on. Recovered duplicate edges do not
+-- count against being a root, because Maven did not include them in the build.
+depGraphToPluginOutput :: DepGraph -> PluginOutput
+depGraphToPluginOutput DepGraph{graphArtifacts, graphEdges} =
+  PluginOutput
+    { outArtifacts = zipWith toArtifact [0 ..] graphArtifacts
+    , outEdges = nubOrd (mapMaybe toEdge graphEdges)
+    }
+  where
+    numericIds :: Map Text Int
+    numericIds = Map.fromList (zip (map graphArtifactId graphArtifacts) [0 ..])
 
-      artifacts :: [TextArtifact]
-      -- Reversed pre-order, as in the single-tree behavior this generalizes:
-      -- leaf-first ids, roots last, with trees processed left to right.
-      artifacts = nubOrd $ reverse (concatMap labelsOf tas)
+    includedTargets :: Set.Set Text
+    includedTargets = Set.fromList . map graphEdgeTo $ filter ((== resolutionIncluded) . graphEdgeResolution) graphEdges
 
-      artifactToIds :: Map TextArtifact Int
-      artifactToIds = Map.fromList . (\ns -> zip ns [0 ..]) $ artifacts
+    toArtifact :: Int -> DepGraphArtifact -> Artifact
+    toArtifact numericId DepGraphArtifact{..} =
+      Artifact
+        { artifactNumericId = numericId
+        , artifactGroupId = graphArtifactGroupId
+        , artifactArtifactId = graphArtifactArtifactId
+        , artifactVersion = graphArtifactVersion
+        , artifactScopes = graphArtifactScopes
+        , artifactOptional = graphArtifactOptional
+        , artifactIsDirect = not (graphArtifactId `Set.member` includedTargets)
+        }
 
-      textArtifactToArtifact :: Int -> TextArtifact -> Artifact
-      textArtifactToArtifact numericId TextArtifact{..} =
-        Artifact
-          { artifactNumericId = numericId
-          , artifactGroupId = groupId
-          , artifactArtifactId = artifactId
-          , artifactVersion = textArtifactVersion
-          , artifactScopes = scopes
-          , artifactOptional = isOptional
-          , artifactIsDirect = isDirect
-          }
-
-      lookupArtifact :: Has Diagnostics sig m => TextArtifact -> m (Maybe Int)
-      lookupArtifact artifactToLook = do
-        let res = Map.lookup artifactToLook artifactToIds
-        when (isNothing res) $
-          warn $
-            "Could not find artifact: " <> show artifactToLook
-        pure res
-
-      buildEdges :: Has Diagnostics sig m => Int -> [Tree TextArtifact] -> m [Edge]
-      buildEdges parentId children =
-        catMaybes
-          <$> for
-            (map rootLabel children)
-            (fmap (fmap $ Edge parentId) . lookupArtifact)
-
-      buildPluginOutput :: Has Diagnostics sig m => Tree TextArtifact -> m PluginOutput
-      buildPluginOutput
-        (Node t aChildren) = do
-          maybeId <- lookupArtifact t
-          childInfo@PluginOutput
-            { outArtifacts = cArtifacts
-            , outEdges = cEdges
-            } <-
-            fold <$> traverse buildPluginOutput aChildren
-          case maybeId of
-            Nothing -> do
-              warn ("Could not find id for artifact: " <> show t)
-              pure childInfo
-            Just numericId -> do
-              let artifact = textArtifactToArtifact numericId t
-              newEdges <- buildEdges numericId aChildren
-              pure
-                childInfo
-                  { outArtifacts = artifact : cArtifacts
-                  , outEdges = newEdges <> cEdges
-                  }
+    toEdge :: DepGraphEdge -> Maybe Edge
+    toEdge DepGraphEdge{graphEdgeFrom, graphEdgeTo} =
+      Edge <$> Map.lookup graphEdgeFrom numericIds <*> Map.lookup graphEdgeTo numericIds
 
 -- | Search for maven wrappers in the closest parent directory and if found use them as a candidate command.
 mavenCmdCandidates :: (Has ReadFS sig m, Has Diagnostics sig m) => Path Abs Dir -> m CandidateAnalysisCommands
@@ -402,7 +362,9 @@ mavenPluginDependenciesCmd workdir outputdir plugin = do
   where
     args =
       [ group plugin <> ":" <> artifact plugin <> ":" <> version plugin <> ":aggregate"
-      , "-DgraphFormat=text"
+      , -- The text format has no artifact type or classifier, so it cannot tell a
+        -- jar apart from the test-jar of the same package.
+        "-DgraphFormat=json"
       , -- display deps that appear multiple times in different scopes as a single node
         "-DmergeScopes"
       , -- Don't omit edges for deps appearing in multiple places in the graph
@@ -472,85 +434,104 @@ data Edge = Edge
   }
   deriving (Eq, Ord, Show)
 
--- | The depgraph plugin's JSON format. Edges join to artifacts via the string
--- @id@ field; the numeric ids use two unrelated counters and cannot be used.
-data VerboseGraph = VerboseGraph
-  { verboseArtifacts :: [VerboseArtifact]
-  , verboseEdges :: [VerboseEdge]
+-- | The depgraph plugin's JSON format, written by both the @aggregate@ and the
+-- @graph@ goal. Edges join to artifacts via the string @id@ field; the numeric
+-- ids use two unrelated counters and cannot be used.
+data DepGraph = DepGraph
+  { graphArtifacts :: [DepGraphArtifact]
+  , graphEdges :: [DepGraphEdge]
   }
   deriving (Eq, Ord, Show)
 
-instance FromJSON VerboseGraph where
-  parseJSON = withObject "Verbose graph" $
+instance FromJSON DepGraph where
+  parseJSON = withObject "Dependency graph" $
     \o ->
-      VerboseGraph
+      DepGraph
         <$> (o .:? "artifacts" .!= [])
         <*> (o .:? "dependencies" .!= [])
 
-data VerboseArtifact = VerboseArtifact
-  { verboseArtifactId :: Text
-  , verboseArtifactGroupId :: Text
-  , verboseArtifactArtifactId :: Text
-  , verboseArtifactVersion :: Text
+data DepGraphArtifact = DepGraphArtifact
+  { graphArtifactId :: Text
+  -- ^ @group:artifact:type[:classifier]@. Unlike the group, artifact and
+  -- version, this tells a jar apart from the test-jar or classifier variant
+  -- of the same package.
+  , graphArtifactGroupId :: Text
+  , graphArtifactArtifactId :: Text
+  , graphArtifactVersion :: Text
+  , graphArtifactScopes :: [Text]
+  , graphArtifactOptional :: Bool
   }
   deriving (Eq, Ord, Show)
 
-instance FromJSON VerboseArtifact where
-  parseJSON = withObject "Verbose graph artifact" $
+instance FromJSON DepGraphArtifact where
+  parseJSON = withObject "Dependency graph artifact" $
     \o ->
-      VerboseArtifact
+      DepGraphArtifact
         <$> o .: "id"
         <*> o .: "groupId"
         <*> o .: "artifactId"
         <*> o .: "version"
+        <*> (o .:? "scopes" .!= [])
+        <*> (o .:? "optional" .!= False)
 
-data VerboseEdge = VerboseEdge
-  { verboseEdgeFrom :: Text
-  , verboseEdgeTo :: Text
-  , verboseEdgeResolution :: Text
+data DepGraphEdge = DepGraphEdge
+  { graphEdgeFrom :: Text
+  , graphEdgeTo :: Text
+  , graphEdgeResolution :: Text
   }
   deriving (Eq, Ord, Show)
 
-instance FromJSON VerboseEdge where
-  parseJSON = withObject "Verbose graph dependency" $
+instance FromJSON DepGraphEdge where
+  parseJSON = withObject "Dependency graph dependency" $
     \o ->
-      VerboseEdge
+      DepGraphEdge
         <$> o .: "from"
         <*> o .: "to"
-        <*> (o .:? "resolution" .!= "INCLUDED")
+        <*> (o .:? "resolution" .!= resolutionIncluded)
 
--- | Merge @OMITTED_FOR_DUPLICATE@ edges into the aggregate output; both
--- endpoints of a duplicate already exist there. @OMITTED_FOR_CONFLICT@ edges
--- point at a losing version the build does not ship, so they are skipped.
-augmentWithDuplicateEdges :: PluginOutput -> [VerboseGraph] -> PluginOutput
-augmentWithDuplicateEdges output@PluginOutput{outArtifacts, outEdges} verboseGraphs =
-  output{outEdges = nubOrd (outEdges <> concatMap duplicateEdges verboseGraphs)}
+resolutionIncluded :: Text
+resolutionIncluded = "INCLUDED"
+
+resolutionOmittedForDuplicate :: Text
+resolutionOmittedForDuplicate = "OMITTED_FOR_DUPLICATE"
+
+-- | Merge @OMITTED_FOR_DUPLICATE@ edges from the per-module verbose graphs
+-- into the aggregate graph; both endpoints of a duplicate already exist there.
+-- @OMITTED_FOR_CONFLICT@ edges point at a losing version the build does not
+-- ship, so they are skipped.
+augmentWithDuplicateEdges :: DepGraph -> [DepGraph] -> DepGraph
+augmentWithDuplicateEdges aggregate verboseGraphs =
+  aggregate{graphEdges = graphEdges aggregate <> nubOrd (concatMap duplicateEdges verboseGraphs)}
   where
-    idByGav :: Map (Text, Text, Text) Int
-    idByGav =
-      Map.fromList $
-        map (\a -> ((artifactGroupId a, artifactArtifactId a, artifactVersion a), artifactNumericId a)) outArtifacts
+    versionsById :: DepGraph -> Map Text Text
+    versionsById = Map.fromList . map (\a -> (graphArtifactId a, graphArtifactVersion a)) . graphArtifacts
 
-    duplicateEdges :: VerboseGraph -> [Edge]
-    duplicateEdges VerboseGraph{verboseArtifacts, verboseEdges} = mapMaybe toAggregateEdge verboseEdges
+    aggregateVersions :: Map Text Text
+    aggregateVersions = versionsById aggregate
+
+    aggregateEdges :: Set.Set (Text, Text)
+    aggregateEdges = Set.fromList . map endpoints $ graphEdges aggregate
+
+    endpoints :: DepGraphEdge -> (Text, Text)
+    endpoints DepGraphEdge{graphEdgeFrom, graphEdgeTo} = (graphEdgeFrom, graphEdgeTo)
+
+    duplicateEdges :: DepGraph -> [DepGraphEdge]
+    duplicateEdges verbose = filter isRecoverable (graphEdges verbose)
       where
-        gavByVerboseId :: Map Text (Text, Text, Text)
-        gavByVerboseId =
-          Map.fromList $
-            map
-              (\a -> (verboseArtifactId a, (verboseArtifactGroupId a, verboseArtifactArtifactId a, verboseArtifactVersion a)))
-              verboseArtifacts
+        verboseVersions :: Map Text Text
+        verboseVersions = versionsById verbose
 
-        lookupAggregateId :: Text -> Maybe Int
-        lookupAggregateId verboseId = Map.lookup verboseId gavByVerboseId >>= (`Map.lookup` idByGav)
+        -- Artifact ids carry no version, and a module may resolve a different
+        -- version of an artifact than the one the aggregate graph reports.
+        inAggregate :: Text -> Bool
+        inAggregate artifactId = case (Map.lookup artifactId verboseVersions, Map.lookup artifactId aggregateVersions) of
+          (Just verboseVersion, Just aggregateVersion) -> verboseVersion == aggregateVersion
+          _ -> False
 
-        toAggregateEdge :: VerboseEdge -> Maybe Edge
-        toAggregateEdge VerboseEdge{verboseEdgeFrom, verboseEdgeTo, verboseEdgeResolution} =
-          if verboseEdgeResolution /= "OMITTED_FOR_DUPLICATE"
-            then Nothing
-            else case (lookupAggregateId verboseEdgeFrom, lookupAggregateId verboseEdgeTo) of
-              (Just fromId, Just child) ->
-                if fromId == child
-                  then Nothing
-                  else Just (Edge fromId child)
-              _ -> Nothing
+        isRecoverable :: DepGraphEdge -> Bool
+        isRecoverable e@DepGraphEdge{graphEdgeFrom, graphEdgeTo, graphEdgeResolution} =
+          graphEdgeResolution == resolutionOmittedForDuplicate
+            && graphEdgeFrom /= graphEdgeTo
+            && inAggregate graphEdgeFrom
+            && inAggregate graphEdgeTo
+            && not (endpoints e `Set.member` aggregateEdges)
