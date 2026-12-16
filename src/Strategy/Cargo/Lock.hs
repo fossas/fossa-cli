@@ -15,29 +15,49 @@ module Strategy.Cargo.Lock (
   enumerateWorkspaceMembers,
   analyzeManifests,
   reqSatisfies,
+
+  -- * Source-selection decision (pure, for the analyze-time fallback)
+  StaticLockfileOutcome (..),
+  staticLockfileOutcome,
+
+  -- * Lockfile reading + static-analysis diagnostics (from Strategy.Cargo)
+  readLockfile,
+  lockfileToDeps,
+  lockfileToMetadata,
+  unresolvableDeps,
+  MissingCargoLockFile (..),
+  UnparseableCargoLockFile (..),
+  FailedToReadCargoLockFile (..),
+  FailedToParseCargoLockFile (..),
 ) where
 
 import Control.Applicative ((<|>))
-import Control.Effect.Diagnostics (Diagnostics, Has, warn)
+import Control.Effect.Diagnostics (Diagnostics, Has, context, warn)
+import Control.Monad (guard, unless)
 import Data.Char qualified as Char
+import Data.Foldable (for_)
 import Data.Function (on)
 import Data.List (dropWhileEnd, foldl', intercalate, isPrefixOf, nub, nubBy, sortBy, unsnoc)
 import Data.Map.Strict qualified as Map
-import Data.Maybe (catMaybes, fromMaybe, mapMaybe)
+import Data.Maybe (catMaybes, fromMaybe, isJust, isNothing, mapMaybe, maybeToList)
 import Data.SemVer (fromText)
 import Data.SemVer.Internal (Version (..))
 import Data.Set qualified as Set
 import Data.String.Conversion (toString, toText)
-import Data.Text (Text, splitOn)
+import Data.Text (Text, breakOn, splitOn)
 import Data.Text qualified as Text
-import Diag.Diagnostic (ToDiagnostic (..))
+import Diag.Diagnostic (ToDiagnostic (..), renderDiagnostic)
 import Discovery.Walk (WalkStep (WalkSkipSome), walk')
-import Effect.ReadFS (ReadFS, doesFileExist, readContentsToml)
+import Effect.ReadFS (ReadFS, ReadFSErr (..), doesFileExist, readContentsText', readContentsToml)
 import Errata (Errata (..))
-import Path (Abs, Dir, Path, dirname, filename, mkRelFile, parseAbsDir, stripProperPrefix, toFilePath, (</>))
+import Graphing (Graphing)
+import Path (Abs, Dir, File, Path, dirname, filename, mkRelFile, parseAbsDir, stripProperPrefix, toFilePath, (</>))
+import Strategy.Cargo.MetadataCmd (buildGraph, reachable)
+import Strategy.Cargo.Types (CargoMetadata (..), NodeDepKind (..), NodeDependency (..), Package (..), PackageId (..), Resolve (..), ResolveNode (..))
 import System.FilePattern qualified as FilePattern
 import Toml (Result (Failure, Success), Table' (MkTable), Value, Value' (..), decode)
 import Toml.Schema qualified
+import Types (Dependency (..), GraphBreadth (Complete))
 
 type CrateName = Text
 
@@ -134,7 +154,18 @@ stripSourceSuffix s =
 --
 -- Given the directory 'findProjects' discovered as a Cargo project root, these
 -- helpers determine (1) which directories are workspace members and (2) the
--- production / dev / build kinds with which each member declares dependencies.
+-- production / dev / build kinds with which each member declares dependencies,
+-- letting 'Strategy.Cargo' rebuild a 'CargoMetadata' without running
+-- @cargo metadata@.
+--
+-- # Accepted gap
+--
+-- Dependency kinds are derived only from member manifests. A member-declared
+-- edge carries the kind(s) its member declares; a non-member edge (a
+-- non-member path dependency or a git package) inherits the child's
+-- propagated kind set -- the union of the kind sets of every member edge that
+-- reaches that child -- in 'lockfileToMetadata'. A package that no member edge
+-- reaches (stale lockfile residue) therefore defaults to Production.
 
 -- | A single workspace member: the @Cargo.toml@ directory plus the crate name
 -- declared in its @\[package\]@ table.
@@ -623,6 +654,28 @@ findManifestDirs rootDir excludes = walk' visit rootDir
             && name /= "target"
             && name /= "node_modules"
 
+-- ===========================================================================
+-- Source-selection decision (pure, for the analyze-time fallback)
+
+-- | The outcome of resolving a project's @Cargo.lock@ for a *static* analysis,
+-- which has no fallback to @cargo metadata@ (a missing or unparseable
+-- lockfile means the analysis must fail).
+data StaticLockfileOutcome
+  = -- | A @Cargo.lock@ exists and parsed successfully.
+    StaticUseLockfile CargoLock
+  | -- | No @Cargo.lock@ exists in the manifest directory.
+    StaticMissingLockfile
+  | -- | A @Cargo.lock@ exists but could not be parsed.
+    StaticUnparseableLockfile CargoLockError
+  deriving (Eq, Show)
+
+staticLockfileOutcome :: Maybe (Either CargoLockError CargoLock) -> StaticLockfileOutcome
+staticLockfileOutcome =
+  \case
+    Nothing -> StaticMissingLockfile
+    Just (Left err) -> StaticUnparseableLockfile err
+    Just (Right lock) -> StaticUseLockfile lock
+
 -- | Pre-validation shape used by the TOML schema: the version is not yet
 -- checked and dependency entries are still raw strings.
 data RawLock = RawLock
@@ -666,3 +719,311 @@ toPackage raw =
     , packageChecksum = rawPackageChecksum raw
     , packageDependencies = maybe [] (map parseDependencyString) (rawPackageDepStrings raw)
     }
+
+-- ===========================================================================
+-- Lockfile reading + static-analysis diagnostics
+--
+-- These moved from "Strategy.Cargo". 'readLockfile', 'lockfileToDeps' and
+-- 'lockfileToMetadata' form the lockfile-first analysis path; the four
+-- diagnostic newtypes surface the lockfile errors that the static and dynamic
+-- paths turn into warnings or fatals.
+
+-- | Read and parse the @Cargo.lock@ in @manifestDir@, if one exists.
+-- 'Nothing' means no lockfile is present; @Just (Left err)@ means a lockfile
+-- is present but did not parse; @Just (Right lock)@ is the parsed lockfile.
+-- A lockfile that cannot be read (an IO error) surfaces as @Left err@ instead
+-- of aborting, so callers that cannot recover (the static path) can turn it
+-- into a fatal while callers with a fallback (the 'analyze' path) can warn
+-- and use @cargo metadata@ instead.
+readLockfile :: Has ReadFS sig m => Path Abs Dir -> m (Either ReadFSErr (Maybe (Either CargoLockError CargoLock)))
+readLockfile manifestDir = do
+  let lockPath = manifestDir </> $(mkRelFile "Cargo.lock")
+  exists <- doesFileExist lockPath
+  if exists
+    then do
+      contents <- readContentsText' lockPath
+      pure (contents >>= \text -> Right (Just (parseCargoLock text)))
+    else pure (Right Nothing)
+
+-- | Build the dependency graph from a parsed lockfile and workspace manifest
+-- analysis, without running @cargo@. Shared by the lockfile paths of
+-- 'analyze' and 'AnalyzeProject.analyzeProjectStaticOnly'.
+lockfileToDeps ::
+  ( Has Diagnostics sig m
+  , Has ReadFS sig m
+  ) =>
+  Bool ->
+  Path Abs Dir ->
+  CargoLock ->
+  m (Graphing Dependency, GraphBreadth)
+lockfileToDeps emitGitBackedLocators manifestDir lock =
+  context "Building dependency graph" $ do
+    members <- enumerateWorkspaceMembers manifestDir
+    analysis <- analyzeManifests manifestDir members
+    for_ (lockWarnings lock) warn
+    for_ (manifestWarnings analysis) warn
+    -- Unresolvable references are omitted from the graph by
+    -- 'lockfileToMetadata'; surface them so a drifted/corrupt lockfile is
+    -- visible rather than silently producing fewer edges.
+    unless (null unresolvable) $ warn warning
+    let graph = buildGraph emitGitBackedLocators (lockfileToMetadata lock members analysis)
+    pure (graph, Complete)
+  where
+    unresolvable = unresolvableDeps lock
+    warning :: Text
+    warning =
+      "Cargo.lock for project at "
+        <> toText (toFilePath manifestDir)
+        <> " references package(s) that match no [[package]] entry; omitted from the dependency graph: "
+        <> Text.intercalate ", " unresolvable
+
+-- | Names of @Cargo.lock@ "dependencies" entries that match no [[package]]
+-- entry (neither by name and version nor by name alone). Unresolvable
+-- references are omitted from the graph built by 'lockfileToMetadata' rather
+-- than rendered as a phantom vertex with an empty source; this exposes their
+-- names so the monadic callers can warn. Deduplicated, in first-occurrence
+-- order.
+unresolvableDeps :: CargoLock -> [CrateName]
+unresolvableDeps lock =
+  let packages = lockPackages lock
+      nameVers = Set.fromList (map (\p -> (packageName p, fromMaybe "*" (packageVersion p))) packages)
+      names = Set.fromList (map packageName packages)
+      resolves dep = Set.member (depName dep, fromMaybe "*" (depVersion dep)) nameVers || Set.member (depName dep) names
+   in nub (map depName (concatMap (filter (not . resolves) . packageDependencies) packages))
+
+-- | Rebuild a 'CargoMetadata' from a parsed 'CargoLock' plus workspace manifest
+-- analysis, so 'buildGraph' can be driven without running @cargo metadata@.
+--
+-- The 'PackageId's are constructed so that 'toDependency' classifies each
+-- dependency exactly as it would for the equivalent @cargo metadata@ output:
+--
+--   * registry / sparse packages use their source string verbatim, yielding
+--     'CargoType' with the crate name and version;
+--   * git packages keep their source verbatim in the package list (so the
+--     commit hash is available to 'toDependency' via the source map) while the
+--     'PackageId' itself drops the @#commit@ fragment, so untagged git deps
+--     surface the commit hash as their version and tagged deps keep the crate
+--     version, matching the metadata path;
+--   * workspace members and other path packages use an absolute @file://@
+--     source (with a @path+@ prefix for members), yielding 'UnresolvedPathType'
+--     with the absolute path as the dependency name.
+--
+-- Dependency edge kinds come from the manifest analysis: a dependency declared
+-- by a workspace member carries one 'NodeDepKind' per kind whose declared
+-- version requirement matches the lockfile entry's resolved version (so a
+-- crate declared as both a @\[dependencies\]@ and a @\[build-dependencies\]@
+-- dep at incompatible versions is labeled per version, not unioned across
+-- them). When no requirement matches -- an undeclared or versionless
+-- declaration, or a lockfile that drifted ahead of the manifest -- the union
+-- of all declared kinds is used instead. Edges whose parent is not a member
+-- inherit the child's propagated kind set (Production when the child is
+-- unreachable from any member) -- the documented, accepted gap (see the
+-- module header of "Strategy.Cargo.Lock"). Edges whose dependency reference
+-- matches no [[package]] entry in the lockfile are omitted entirely rather
+-- than pointing at a phantom vertex; their names surface via 'unresolvableDeps'.
+lockfileToMetadata :: CargoLock -> [WorkspaceMember] -> ManifestAnalysis -> CargoMetadata
+lockfileToMetadata lock members analysis =
+  CargoMetadata
+    { metadataPackages = packages
+    , metadataWorkspaceMembers = memberIds
+    , metadataResolve = Resolve resolveNodes
+    }
+  where
+    memberDirs = Map.fromList (map (\m -> (memberName m, memberDir m)) members)
+
+    isMemberPath p = isNothing (packageSource p) && isJust (Map.lookup (packageName p) memberDirs)
+
+    -- Cargo emits path sources with three slashes ("file:///C:/..." on a
+    -- Windows drive path); 'normalizedDirPath' yields "C:/..." without the
+    -- leading slash there, so add it (a no-op on POSIX).
+    fileUrl :: Text -> Text -> Text
+    fileUrl prefix dirPath =
+      prefix <> (if "/" `Text.isPrefixOf` dirPath then dirPath else "/" <> dirPath)
+
+    pkgIdentity p =
+      let name = packageName p
+          version = fromMaybe "*" (packageVersion p)
+       in case packageSource p of
+            Nothing ->
+              case Map.lookup name memberDirs of
+                Just dir -> (PackageId name version (fileUrl "path+file://" (normalizedDirPath dir)), Nothing)
+                Nothing ->
+                  case Map.lookup name (manifestPathDeps analysis) of
+                    Just dir -> (PackageId name version (fileUrl "file://" (normalizedDirPath dir)), Nothing)
+                    -- No member declared this path; fall back to a bare file
+                    -- source so the dependency still resolves to
+                    -- 'UnresolvedPathType'.
+                    Nothing -> (PackageId name version ("file://" <> name), Nothing)
+            Just src
+              | "git+" `Text.isPrefixOf` src ->
+                  -- Keep the query (?tag=/?branch=) but drop the trailing
+                  -- #commit fragment from the id; the full source (with the
+                  -- hash) is kept in the source map so 'toDependency' can
+                  -- recover it.
+                  let base = fst (breakOn "#" src)
+                   in (PackageId name version base, Just src)
+              | otherwise -> (PackageId name version src, Just src)
+
+    labeled = map (\p -> (p, pkgIdentity p)) (lockPackages lock)
+
+    -- (name, version) -> PackageId, for resolving "name version" dep strings.
+    pidByNameVer =
+      Map.fromList
+        (map (\(p, (pid, _)) -> ((packageName p, fromMaybe "*" (packageVersion p)), pid)) labeled)
+
+    -- name -> [PackageId], a fallback for references that don't pin a version.
+    pidByName = Map.fromListWith (++) (map (\(p, (pid, _)) -> (packageName p, [pid])) labeled)
+
+    packages =
+      map
+        (\(_, (pid, srcUrl)) -> Package (pkgIdName pid) (pkgIdVersion pid) pid Nothing Nothing [] srcUrl)
+        labeled
+
+    memberIds = map (fst . snd) (filter (isMemberPath . fst) labeled)
+
+    -- Adjacency: each lockfile package id -> the package ids it depends on,
+    -- restricted to references that resolve to a real [[package]] entry.
+    childMap =
+      Map.fromListWith (++) $
+        map
+          (\(p, (pid, _)) -> (pid, mapMaybe resolveTarget (packageDependencies p)))
+          labeled
+
+    -- Seed the propagation: each member (root) edge pushes its declared kinds
+    -- onto its child. A package is reachable from a root under a given kind
+    -- iff some member declares it under that kind.
+    seedEdges = do
+      (p, _) <- labeled
+      guard (isMemberPath p)
+      dep <- packageDependencies p
+      child <- maybeToList (resolveTarget dep)
+      pure (child, nodeDepKindsSet p dep)
+
+    -- Per-package propagation of dependency kinds over the lockfile graph:
+    -- every package reachable from a member edge acquires that edge's kind
+    -- set, so a package's set is the union of the kind sets under which it
+    -- is reachable. Each seed edge runs one plain worklist reachability walk
+    -- (same idiom as "Strategy.Cargo.MetadataCmd"; the seen set guards
+    -- against the cyclic lockfiles cargo permits via dev-dependency
+    -- cycles). A package left with no set is unreachable from any member
+    -- (stale lockfile residue) and is relabelled Production by
+    -- 'nodeDepFor'.
+    propagated =
+      Map.unionsWith Set.union $
+        map (\(child, kinds) -> Map.fromSet (const kinds) (reachable childMap (Set.singleton child))) seedEdges
+
+    resolveNodes =
+      map
+        (\(p, (pid, _)) -> ResolveNode pid (mapMaybe (nodeDepFor p) (packageDependencies p)))
+        labeled
+
+    -- 'Nothing' for a reference matching no [[package]] entry: it is omitted
+    -- from the graph rather than rendered as a phantom vertex with an empty
+    -- source; its name surfaces via 'unresolvableDeps'.
+    --
+    -- Edge kinds: a member edge keeps its declared kinds; a non-member edge
+    -- inherits the child's propagated kind set (Production when the child is
+    -- unreachable from any member).
+    nodeDepFor p dep = fmap (\target -> NodeDependency target (kindsFor p target dep)) (resolveTarget dep)
+
+    kindsFor p target dep
+      | isMemberPath p = map depKindToNdk (Set.toList (nodeDepKindsSet p dep))
+      | otherwise =
+          case Map.lookup target propagated of
+            Just set | not (Set.null set) -> map depKindToNdk (Set.toList set)
+            _ -> [prodNdk]
+
+    resolveTarget :: CargoDependency -> Maybe PackageId
+    resolveTarget dep =
+      case Map.lookup (depName dep, fromMaybe "*" (depVersion dep)) pidByNameVer of
+        Just pid -> Just pid
+        Nothing ->
+          case Map.lookup (depName dep) pidByName of
+            Just (pid : _) -> Just pid
+            _ -> Nothing
+
+    -- Declared dependency kinds for a member edge, as a set of 'DepKind's.
+    -- Empty for a non-member parent (its edges inherit the child's propagated
+    -- set instead). The member path is unchanged from the historical logic: a
+    -- per-version match with a union fallback.
+    nodeDepKindsSet p dep =
+      let parentName = packageName p
+          -- The version the lockfile entry was resolved to; "*" for entries
+          -- without a version (path / git deps), which matches no requirement.
+          resolvedVer = fromMaybe "*" (depVersion dep)
+          -- Fallback: the union of every kind this member declares for the
+          -- crate, regardless of version. Used when the declaration has no
+          -- version at all or none of the declared requirements match the
+          -- resolved version (e.g. the lockfile drifted ahead of the manifest).
+          unionKinds =
+            case Map.lookup (parentName, depName dep) (depKindMap analysis) of
+              Just kinds -> kinds
+              Nothing -> Set.singleton DepProd
+       in if isMemberPath p
+            then
+              let perVersionKinds =
+                    Set.fromList $ do
+                      (req, knd) <- fromMaybe [] (Map.lookup (parentName, depName dep) (depKindReqs analysis))
+                      guard (reqSatisfies req resolvedVer)
+                      pure knd
+               in if Set.null perVersionKinds
+                    then unionKinds
+                    else perVersionKinds
+            else Set.empty
+
+    depKindToNdk DepProd = prodNdk
+    depKindToNdk DepDev = NodeDepKind (Just "dev") Nothing
+    depKindToNdk DepBuild = NodeDepKind (Just "build") Nothing
+
+    prodNdk = NodeDepKind Nothing Nothing
+
+newtype MissingCargoLockFile = MissingCargoLockFile (Path Abs File)
+instance ToDiagnostic MissingCargoLockFile where
+  renderDiagnostic (MissingCargoLockFile path) = do
+    let header =
+          "Cannot analyze Cargo project statically: no Cargo.lock was found for cargo manifest: "
+            <> toText path
+            <> ". Static analysis reads Cargo.lock directly and cannot run `cargo metadata` to generate one."
+    Errata (Just header) [] Nothing
+
+newtype UnparseableCargoLockFile = UnparseableCargoLockFile (Path Abs File, Errata)
+instance ToDiagnostic UnparseableCargoLockFile where
+  renderDiagnostic (UnparseableCargoLockFile (path, reason)) = do
+    let header =
+          "Cannot analyze Cargo project statically: could not parse Cargo.lock for cargo manifest: "
+            <> toText path
+            <> ": "
+            <> renderErrataReason reason
+            <> "."
+    Errata (Just header) [] Nothing
+
+newtype FailedToReadCargoLockFile = FailedToReadCargoLockFile (Path Abs File, Errata)
+instance ToDiagnostic FailedToReadCargoLockFile where
+  renderDiagnostic (FailedToReadCargoLockFile (path, reason)) = do
+    let header =
+          "Could not read Cargo.lock for cargo manifest: "
+            <> toText path
+            <> ": "
+            <> renderErrataReason reason
+            <> ". Falling back to `cargo metadata`."
+    Errata (Just header) [] Nothing
+
+newtype FailedToParseCargoLockFile = FailedToParseCargoLockFile (Path Abs File, Errata)
+instance ToDiagnostic FailedToParseCargoLockFile where
+  renderDiagnostic (FailedToParseCargoLockFile (path, reason)) = do
+    let header =
+          "Could not parse Cargo.lock for cargo manifest: "
+            <> toText path
+            <> ": "
+            <> renderErrataReason reason
+            <> ". Falling back to `cargo metadata`."
+    Errata (Just header) [] Nothing
+
+-- | Render the human-readable text of an 'Errata' (its body, falling back to
+-- its header) so it can be embedded in a single-line diagnostic header. The
+-- 'Strategy.Cargo.Lock' and 'Effect.ReadFS' diagnostic instances only ever
+-- populate the header and body, never source blocks.
+renderErrataReason :: Errata -> Text
+renderErrataReason (Errata{errataBody = Just body}) = body
+renderErrataReason (Errata{errataHeader = Just header}) = header
+renderErrataReason _ = ""
