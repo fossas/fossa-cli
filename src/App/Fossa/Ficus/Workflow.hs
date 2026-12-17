@@ -23,19 +23,18 @@ import Control.Effect.Debug (Debug, debugMetadata)
 import Control.Effect.Diagnostics (Diagnostics, fatalText)
 import Control.Effect.Lift (Has, Lift, sendIO)
 import Control.Effect.Path (withSystemTempDir)
-import Control.Monad (unless)
 import Data.Aeson qualified as Aeson
 import Data.ByteString.Lazy qualified as BL
 import Data.Either (partitionEithers)
 import Data.Foldable (traverse_)
 import Data.Map qualified as Map
-import Data.Maybe (isJust, mapMaybe)
+import Data.Maybe (mapMaybe)
 import Data.String.Conversion (decodeUtf8, toText)
 import Data.Text (Text)
 import Data.Text qualified as Text
 import Diag.Result (resultToMaybe)
 import Effect.Exec (AllowErr (Never), Command (..), ExitCode (ExitSuccess))
-import Effect.Logger (Logger, Severity (SevDebug, SevWarn), logDebug, logError, logInfo, logWarn, pretty)
+import Effect.Logger (Logger, Severity (SevDebug, SevWarn), logDebug, logError, logInfo, pretty)
 import Path (Abs, Dir, File, Path, Rel, mkRelFile, toFilePath, (</>))
 
 -- | Download the workflow analyzer and run it over @target@ through
@@ -99,8 +98,6 @@ runWorkflowWith cmd target maybeDebugDir findings =
     logDebug $ "Workflow run artifact: " <> pretty (decodeUtf8 artifactBytes :: Text)
     writeOutcome <- Diag.errorBoundaryIO $ writeFindingsDoc scratch findings
     Diag.flushLogs SevWarn SevDebug writeOutcome
-    unless (isJust (resultToMaybe writeOutcome)) $
-      logWarn "Failed to write the findings document into the workflow scratch dir; the workflow will not see it"
 
     (collected, exitCode, stdErrLines) <-
       execFicusStreaming scratch cmd (Just artifactBytes) maybeDebugDir "fossa.ficus-workflow" collectWorkflowEvent []
