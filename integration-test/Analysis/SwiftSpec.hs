@@ -6,6 +6,8 @@ module Analysis.SwiftSpec (spec) where
 import Analysis.FixtureExpectationUtils
 import Analysis.FixtureUtils
 import App.Types (Mode (NonStrict))
+import Discovery.Simple (cachedDiscover)
+import Discovery.Walk (walkWithFilters')
 import Path
 import Strategy.SwiftPM qualified as SwiftPM
 import Test.Hspec
@@ -15,7 +17,11 @@ exampleProject :: AnalysisTestFixture (SwiftPM.SwiftProject)
 exampleProject =
   AnalysisTestFixture
     "example_project"
-    SwiftPM.discover
+    ( \dir -> do
+        pkgProjects <- cachedDiscover SwiftProjectType SwiftPM.mkProject dir (walkWithFilters' SwiftPM.swiftPackageVisitor dir)
+        xcodeProjects <- cachedDiscover SwiftProjectType SwiftPM.mkProject dir (walkWithFilters' SwiftPM.xcodeProjectVisitor dir)
+        pure (pkgProjects <> xcodeProjects)
+    )
     LocalEnvironment
     Nothing
     $ FixtureArtifact

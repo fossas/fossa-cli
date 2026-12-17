@@ -9,13 +9,15 @@ import Data.ByteString qualified as BS
 import Data.Foldable (for_)
 import Data.Map.Strict qualified as Map
 import DepTypes
+import Discovery.Simple (cachedDiscover)
+import Discovery.Walk (walkWithFilters')
 import GraphUtil
 import Path (mkRelDir, (</>))
 import Path.IO (getCurrentDir)
 import Strategy.NuGet.ProjectJson
 import Test.Effect (it', shouldBe')
 import Test.Hspec
-import Types (DependencyResults (dependencyGraph))
+import Types (DependencyResults (dependencyGraph), DiscoveredProject (projectData), DiscoveredProjectType (ProjectJsonProjectType))
 
 dependencyOne :: Dependency
 dependencyOne =
@@ -122,12 +124,14 @@ spec = do
   -- with jsonc-parser: both accept comments and trailing commas.
   describe "project.json with comments and trailing commas" $ do
     it' "analyzes a NuGet manifest" $ do
-      results <- traverse getDeps =<< findProjects (jsoncDir </> $(mkRelDir "nuget"))
+      let nugetDir = jsoncDir </> $(mkRelDir "nuget")
+      results <- traverse (getDeps . projectData) =<< cachedDiscover ProjectJsonProjectType mkProject nugetDir (walkWithFilters' discoverVisitor nugetDir)
       length results `shouldBe'` 1
       for_ results $ \result -> do
         expectDeps' [dependencyOne, dependencyTwo, dependencyThree] (dependencyGraph result)
         expectDirect' [dependencyOne, dependencyTwo, dependencyThree] (dependencyGraph result)
 
     it' "does not claim a project.json from another tool (e.g. Nx)" $ do
-      projects <- findProjects (jsoncDir </> $(mkRelDir "nx"))
+      let nxDir = jsoncDir </> $(mkRelDir "nx")
+      projects <- map projectData <$> cachedDiscover ProjectJsonProjectType mkProject nxDir (walkWithFilters' discoverVisitor nxDir)
       projects `shouldBe'` []
