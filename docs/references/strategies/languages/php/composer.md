@@ -16,6 +16,8 @@ Find a file named `composer.lock`.
 
 Composer's [platform packages](https://getcomposer.org/doc/01-basic-usage.md#platform-packages) (`php`, `php-*`, `hhvm`, `ext-*`, `lib-*`, `composer`, `composer-plugin-api` and `composer-runtime-api`) are provided by the environment Composer runs in, so they are not reported as dependencies.
 
+A package can require a name that another package [provides](https://getcomposer.org/doc/04-schema.md#provide) or [replaces](https://getcomposer.org/doc/04-schema.md#replace). Such a name has no entry in `composer.lock`, so it is not reported as a dependency. The requiring package is linked to the packages that provide or replace the name instead. For example, if `laravel/sanctum` requires `illuminate/support`, which `laravel/framework` replaces, then `laravel/sanctum` is linked to `laravel/framework`.
+
 ## Example 
 
 1. Execute `composer init` to create a new project or create `composer.json` manually:

@@ -33,6 +33,7 @@ import Data.Map.Strict (Map)
 import Data.Map.Strict qualified as Map
 import Data.Maybe (fromMaybe)
 import Data.Set (Set)
+import Data.Set qualified as Set
 import Data.Text (Text)
 import Data.Text qualified as Text
 import DepTypes (
@@ -146,6 +147,8 @@ data CompDep = CompDep
   , depRequire :: Maybe (Map Text Text)
   -- ^ name to version spec
   , depRequireDev :: Maybe (Map Text Text)
+  , depProvide :: Maybe (Map Text Text)
+  , depReplace :: Maybe (Map Text Text)
   }
   deriving (Eq, Ord, Show)
 
@@ -162,6 +165,8 @@ instance FromJSON CompDep where
       <*> obj .: "version"
       <*> obj .:? "require"
       <*> obj .:? "require-dev"
+      <*> obj .:? "provide"
+      <*> obj .:? "replace"
 
 newtype ComposerLicenses = ComposerLicenses {unLicense :: [Text]}
   deriving (Eq, Ord, Show)
@@ -197,6 +202,28 @@ buildGraph lock = run . withLabeling toDependency $ do
   traverse_ (addDeps EnvProduction) $ lockPackages lock
   traverse_ (addDeps EnvDevelopment) $ lockPackagesDev lock
   where
+    allPackages :: [CompDep]
+    allPackages = lockPackages lock <> lockPackagesDev lock
+
+    -- The lock file lists every installed package. A required name without an
+    -- entry of its own is satisfied by the packages that provide or replace it,
+    -- or by the root project, which is not a dependency.
+    --
+    -- '<>' prefers its left side, so a package's own entry takes precedence.
+    satisfiedBy :: Map Text (Set CompPkg)
+    satisfiedBy = Map.unionsWith (<>) (map ownName allPackages) <> Map.unionsWith (<>) (map substitutedNames allPackages)
+
+    ownName :: CompDep -> Map Text (Set CompPkg)
+    ownName dep = satisfies dep [depName dep]
+
+    substitutedNames :: CompDep -> Map Text (Set CompPkg)
+    substitutedNames dep = satisfies dep $ concatMap (maybe [] Map.keys) [depProvide dep, depReplace dep]
+
+    -- Composer ignores case in package names. It lowercases the names in
+    -- @require@, but keeps the case of a package's own @name@.
+    satisfies :: CompDep -> [Text] -> Map Text (Set CompPkg)
+    satisfies dep names = Map.fromList $ map (\name -> (Text.toLower name, Set.singleton . CompPkg $ depName dep)) names
+
     addDeps :: Has CompGrapher sig m => DepEnvironment -> CompDep -> m ()
     addDeps env dep = do
       let pkg = CompPkg (depName dep)
@@ -206,7 +233,9 @@ buildGraph lock = run . withLabeling toDependency $ do
       direct pkg
 
     addEdge :: Has CompGrapher sig m => CompPkg -> Text -> Text -> m ()
-    addEdge pkg name _ = unless (isPlatformPackage name) $ edge pkg (CompPkg name)
+    addEdge pkg name _ =
+      unless (isPlatformPackage name) $
+        traverse_ (edge pkg) (Set.delete pkg $ Map.findWithDefault Set.empty (Text.toLower name) satisfiedBy)
 
     toDependency :: CompPkg -> Set CompLabel -> Dependency
     toDependency pkg =
