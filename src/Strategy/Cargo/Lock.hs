@@ -463,6 +463,7 @@ data CargoReqOp
   | ReqLte
   | ReqGt
   | ReqLt
+  | WildcardReq
   deriving (Eq, Show)
 
 -- | Whether a resolved crate version satisfies a member's manifest version
@@ -484,11 +485,13 @@ reqSatisfies reqText resolvedText =
 
 parseCargoReq :: Text -> Maybe (CargoReqOp, [Int])
 parseCargoReq t =
-  case parseVersionParts rest of
-    Nothing -> Nothing
-    Just parts -> Just (op, parts)
-  where
-    (op, rest) = pickReqOp t
+  let (op, rest) = pickReqOp (Text.strip t)
+   in case parseVersionParts (Text.strip rest) of
+        Nothing -> Nothing
+        Just (parts, False) -> Just (op, parts)
+        Just (parts, True)
+          | op == CaretReq -> Just (WildcardReq, parts)
+          | otherwise -> Nothing
 
 pickReqOp :: Text -> (CargoReqOp, Text)
 pickReqOp t
@@ -501,14 +504,25 @@ pickReqOp t
   | Just r <- Text.stripPrefix "<" t = (ReqLt, r)
   | otherwise = (CaretReq, t)
 
-parseVersionParts :: Text -> Maybe [Int]
+-- | Parse the numeric part list, also accepting a trailing wildcard ("*"
+-- or Cargo's "x"/"X" spelling). The flag is True for a wildcard entry.
+parseVersionParts :: Text -> Maybe ([Int], Bool)
 parseVersionParts t
   | Text.null t = Nothing
   | otherwise =
       let parts = splitOn "." t
-          parsed = traverse parseIntPart parts
-       in if length parts > 3 then Nothing else parsed
+       in if length parts > 3
+            then Nothing
+            else case traverse parseIntPart parts of
+              Just nums -> Just (nums, False)
+              Nothing -> case unsnoc parts of
+                Just (initParts, lastPart)
+                  | isWildcard lastPart -> do
+                      nums <- traverse parseIntPart initParts
+                      pure (nums, True)
+                _ -> Nothing
   where
+    isWildcard p = p == "*" || Text.toLower p == "x"
     parseIntPart :: Text -> Maybe Int
     parseIntPart p
       | Text.null p || not (Text.all Char.isDigit p) = Nothing
@@ -517,13 +531,14 @@ parseVersionParts t
 satisfiesCargoOp :: CargoReqOp -> [Int] -> (Int, Int, Int) -> Bool
 satisfiesCargoOp op parts v =
   case op of
-    CaretReq -> v >= lower && maybe True (v <) caretUpper
+    CaretReq -> v >= lower && v < caretUpper
     TildeReq -> v >= lower && v < upper
     ReqEq -> v == lower
     ReqGte -> v >= lower
     ReqLte -> v <= lower
     ReqGt -> v > lower
     ReqLt -> v < lower
+    WildcardReq -> wildcardMatch
   where
     (maj, mnr, pat) = padParts parts
     lower = (maj, mnr, pat)
@@ -533,11 +548,23 @@ satisfiesCargoOp op parts v =
         (_ : _ : _) -> (maj, mnr + 1, 0)
         _ -> (maj + 1, 0, 0)
 
-    caretUpper
-      | maj > 0 = Just (maj + 1, 0, 0)
-      | mnr > 0 = Just (0, mnr + 1, 0)
-      | pat > 0 = Just (0, 0, pat + 1)
-      | otherwise = Nothing
+    -- Cargo caret upper bound by declared part count: ^1.2.3 -> <2.0.0,
+    -- \^0.2.3 -> <0.3.0, ^0.0.3 -> <0.0.4, ^0.0 -> <0.1.0, ^0 -> <1.0.0.
+    caretUpper =
+      case parts of
+        [m] -> (m + 1, 0, 0)
+        [m, n] -> if m > 0 then (m + 1, 0, 0) else (0, n + 1, 0)
+        [m, n, p] -> if m > 0 then (m + 1, 0, 0) else if n > 0 then (0, n + 1, 0) else (0, 0, p + 1)
+        _ -> (0, 0, 0)
+
+    -- Wildcards: * matches any version; M.* is >=M.0.0, <M+1.0.0; M.N.* is
+    -- >=M.N.0, <M.(N+1).0.
+    wildcardMatch =
+      case parts of
+        [] -> True
+        [m] -> v >= (m, 0, 0) && v < (m + 1, 0, 0)
+        [m, n] -> v >= (m, n, 0) && v < (m, n + 1, 0)
+        _ -> False
 
 padParts :: [Int] -> (Int, Int, Int)
 padParts =

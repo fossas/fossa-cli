@@ -313,6 +313,54 @@ reqSatisfiesSpecs =
       reqSatisfies "1.2, nonsense" "1.2.3" `shouldBe` False
       reqSatisfies "1.0" "not-a-version" `shouldBe` False
 
+    it "> and <= compare strictly/loosely against the zero-padded version" $ do
+      reqSatisfies ">1.2" "1.2.1" `shouldBe` True
+      reqSatisfies ">1.2" "1.2.0" `shouldBe` False
+      reqSatisfies "<=1.2" "1.2.0" `shouldBe` True
+      reqSatisfies "<=1.2" "1.2.1" `shouldBe` False
+
+    it "an explicit caret matches with Cargo caret bounds" $ do
+      reqSatisfies "^1.2" "1.9.9" `shouldBe` True
+      reqSatisfies "^1.2" "2.0.0" `shouldBe` False
+      reqSatisfies "^1" "1.9.9" `shouldBe` True
+      reqSatisfies "^1" "2.0.0" `shouldBe` False
+      reqSatisfies "^0.2.3" "0.2.9" `shouldBe` True
+      reqSatisfies "^0.2.3" "0.3.0" `shouldBe` False
+
+    it "whitespace after operators and around commas is allowed" $ do
+      reqSatisfies ">= 1.2" "1.9.9" `shouldBe` True
+      reqSatisfies ">= 1.2" "1.1.0" `shouldBe` False
+      reqSatisfies "< 2" "1.9.9" `shouldBe` True
+      reqSatisfies "< 2" "2.0.0" `shouldBe` False
+      reqSatisfies "^ 1.2" "1.9.9" `shouldBe` True
+      reqSatisfies "^ 1.2" "2.0.0" `shouldBe` False
+      reqSatisfies ">= 1.2, < 1.5" "1.4.0" `shouldBe` True
+      reqSatisfies ">= 1.2, < 1.5" "1.5.0" `shouldBe` False
+
+    it "wildcard requirements match the documented ranges" $ do
+      reqSatisfies "*" "0.0.1" `shouldBe` True
+      reqSatisfies "*" "9.9.9" `shouldBe` True
+      reqSatisfies "1.*" "1.9.9" `shouldBe` True
+      reqSatisfies "1.*" "2.0.0" `shouldBe` False
+      reqSatisfies "1.2.*" "1.2.9" `shouldBe` True
+      reqSatisfies "1.2.*" "1.3.0" `shouldBe` False
+      reqSatisfies "0.*" "0.9.0" `shouldBe` True
+      reqSatisfies "0.*" "1.0.0" `shouldBe` False
+      reqSatisfies "1.x" "1.9.9" `shouldBe` True
+      reqSatisfies "1.x" "2.0.0" `shouldBe` False
+      reqSatisfies "1.X" "1.9.9" `shouldBe` True
+      reqSatisfies "1.2.X" "1.2.9" `shouldBe` True
+      reqSatisfies "1.2.X" "1.3.0" `shouldBe` False
+      reqSatisfies "*" "1.2.3-beta" `shouldBe` False
+
+    it "zero-major caret requirements follow the Cargo part-count table" $ do
+      reqSatisfies "^0" "0.9.9" `shouldBe` True
+      reqSatisfies "^0" "1.0.0" `shouldBe` False
+      reqSatisfies "^0.0" "0.0.5" `shouldBe` True
+      reqSatisfies "^0.0" "0.1.0" `shouldBe` False
+      reqSatisfies "^0.0.5" "0.0.5" `shouldBe` True
+      reqSatisfies "^0.0.5" "0.0.6" `shouldBe` False
+
     it "a requirement without a prerelease never matches a prerelease resolution" $ do
       reqSatisfies "=1.2.3" "1.2.3-beta" `shouldBe` False
       -- Requirement-side prereleases are not parsed, so the conservative
