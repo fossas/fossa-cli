@@ -316,11 +316,11 @@ analyzeManifests rootDir members = do
           pure (memberName mem, memberDir mem, m)
       )
       members
-  pure (combineMembers wsDeps perMember)
+  pure (combineMembers rootDir wsDeps perMember)
 
-combineMembers :: Maybe (Map.Map Text Value) -> [(Text, Path Abs Dir, Map.Map Text Value)] -> ManifestAnalysis
-combineMembers wsDeps perMember =
-  let triples = map (\(name, dir, m) -> collectMemberDeps name dir m wsDeps) perMember
+combineMembers :: Path Abs Dir -> Maybe (Map.Map Text Value) -> [(Text, Path Abs Dir, Map.Map Text Value)] -> ManifestAnalysis
+combineMembers rootDir wsDeps perMember =
+  let triples = map (\(name, dir, m) -> collectMemberDeps rootDir name dir m wsDeps) perMember
       (ks, paths, warns) = unzip3 triples
       kindMap =
         Map.unionsWith Set.union $
@@ -356,17 +356,18 @@ combineMembers wsDeps perMember =
    in ManifestAnalysis kindMap reqKinds pathDeps warnings
 
 collectMemberDeps ::
+  Path Abs Dir ->
   CrateName ->
   Path Abs Dir ->
   Map.Map Text Value ->
   Maybe (Map.Map Text Value) ->
   ([((Text, Text), Maybe Text, DepKind)], [(Text, Path Abs Dir)], [Text])
-collectMemberDeps memberName memberDir m wsDeps =
+collectMemberDeps rootDir memberName memberDir m wsDeps =
   let perTable (knd, mTbl) =
         case mTbl of
           Nothing -> ([], [], [])
           Just tbl ->
-            let entries = fmap (depEntry memberName memberDir knd wsDeps) (Map.toList tbl)
+            let entries = fmap (depEntry rootDir memberName memberDir knd wsDeps) (Map.toList tbl)
                 (entryKs, entryPaths, entryWarns) = unzip3 entries
              in (concat entryKs, concat entryPaths, concat entryWarns)
       (ks, paths, warns) = unzip3 (map perTable (allDepTables m))
@@ -388,17 +389,24 @@ allDepTables m =
           ]
 
 depEntry ::
+  Path Abs Dir ->
   Text ->
   Path Abs Dir ->
   DepKind ->
   Maybe (Map.Map Text Value) ->
   (Text, Value) ->
   ([((Text, Text), Maybe Text, DepKind)], [(Text, Path Abs Dir)], [Text])
-depEntry memberName memberDir knd wsDeps (key, v) =
-  let (crateName, warns) = resolveCrateName wsDeps key v
+depEntry rootDir memberName memberDir knd wsDeps (key, v) =
+  let (crateName, warns) = resolveCrateName knd wsDeps key v
       req = depVersionReq wsDeps key v
-      pathStr = vMap v >>= (\t -> t .!? "path" >>= vText)
-      pathAbs = pathStr >>= resolveManifestPath memberDir
+      wsInherited = (vMap v >>= (.!? "workspace") >>= vBool) == Just True
+      -- A workspace-inherited path is relative to the workspace root; a
+      -- directly declared one is relative to the member's directory.
+      (baseDir, pathStr)
+        | wsInherited =
+            (rootDir, wsDeps >>= (.!? key) >>= vMap >>= (.!? "path") >>= vText)
+        | otherwise = (memberDir, vMap v >>= (.!? "path") >>= vText)
+      pathAbs = pathStr >>= resolveManifestPath baseDir
    in ( [((memberName, crateName), req, knd)]
       , case pathAbs of
           Just d -> [(crateName, d)]
@@ -406,8 +414,8 @@ depEntry memberName memberDir knd wsDeps (key, v) =
       , warns
       )
 
-resolveCrateName :: Maybe (Map.Map Text Value) -> Text -> Value -> (Text, [Text])
-resolveCrateName wsDeps key v =
+resolveCrateName :: DepKind -> Maybe (Map.Map Text Value) -> Text -> Value -> (Text, [Text])
+resolveCrateName knd wsDeps key v =
   case vText v of
     Just _ -> (key, [])
     Nothing ->
@@ -424,7 +432,15 @@ resolveCrateName wsDeps key v =
     warnMsg =
       "Cargo manifest dependency '"
         <> key
-        <> "' uses workspace inheritance but no matching [workspace.dependencies] entry was found; classified as Production."
+        <> "' uses workspace inheritance but no matching [workspace.dependencies] entry was found; classified as "
+        <> depKindLabel knd
+        <> "."
+
+depKindLabel :: DepKind -> Text
+depKindLabel = \case
+  DepProd -> "Production"
+  DepDev -> "Development"
+  DepBuild -> "Build"
 
 depVersionReq :: Maybe (Map.Map Text Value) -> Text -> Value -> Maybe Text
 depVersionReq wsDeps key v =

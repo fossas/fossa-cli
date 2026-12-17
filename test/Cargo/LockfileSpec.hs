@@ -72,6 +72,7 @@ spec :: Spec
 spec = do
   memberEnumerationSpecs
   kindAnalysisSpecs
+  workspacePathSpecs
   reqSatisfiesSpecs
   unresolvableDepsSpecs
   resolutionSpecs
@@ -212,6 +213,70 @@ phantomDepLock =
   "version = 3\n"
     <> "\n[[package]]\nname = \"solo\"\nversion = \"0.1.0\"\ndependencies = [\"serde 1.0.100\", \"ghost 9.9.9\"]\n"
     <> "\n[[package]]\nname = \"serde\"\nversion = \"1.0.100\"\nsource = \"registry+https://github.com/rust-lang/crates.io-index\"\nchecksum = \"abcd\"\n"
+
+-- ===========================================================================
+-- Workspace-inherited path dependencies and renamed deps
+
+wsPathDepLock :: Text
+wsPathDepLock =
+  "version = 3\n"
+    <> "\n[[package]]\nname = \"app\"\nversion = \"0.1.0\"\ndependencies = [\"wslib\"]\n"
+    <> "\n[[package]]\nname = \"wslib\"\nversion = \"0.1.0\"\n"
+
+workspacePathSpecs :: Spec
+workspacePathSpecs =
+  describe "workspace-inherited path dependencies" $ do
+    it' "an inherited path dep resolves relative to the workspace root" $ do
+      root <- sendIO $ makeAbsolute $(mkRelDir "test/Cargo/testdata/ws_path_dep_ws")
+      members <- enumerateWorkspaceMembers root
+      let appDir = root </> $(mkRelDir "crates/app")
+      members `shouldBe'` [WorkspaceMember "app" appDir]
+      analysis <- analyzeManifests root members
+      let wslibDir = root </> $(mkRelDir "libs/wslib")
+      Map.lookup "wslib" (manifestPathDeps analysis) `shouldBe'` Just wslibDir
+      Map.lookup ("app", "wslib") (depKindMap analysis) `shouldBe'` Just (Set.singleton DepProd)
+
+    it' "a renamed workspace dep maps to the declared package and its version req" $ do
+      root <- sendIO $ makeAbsolute $(mkRelDir "test/Cargo/testdata/ws_path_dep_ws")
+      members <- enumerateWorkspaceMembers root
+      analysis <- analyzeManifests root members
+      Map.lookup ("app", "serde") (depKindMap analysis) `shouldBe'` Just (Set.singleton DepProd)
+      Map.lookup ("app", "serde") (depKindReqs analysis) `shouldBe'` Just [("1.0", DepProd)]
+
+    it' "a missing workspace dep under dev-dependencies warns as Development" $ do
+      root <- sendIO $ makeAbsolute $(mkRelDir "test/Cargo/testdata/ws_path_dep_ws")
+      members <- enumerateWorkspaceMembers root
+      analysis <- analyzeManifests root members
+      Map.lookup ("app", "mystery") (depKindMap analysis) `shouldBe'` Just (Set.singleton DepDev)
+      manifestWarnings analysis
+        `shouldContain'` [ "Cargo manifest dependency 'mystery' uses workspace inheritance but no matching [workspace.dependencies] entry was found; classified as Development."
+                         ]
+
+    it' "an inherited path dep becomes a file:// absolute path package" $ do
+      root <- sendIO $ makeAbsolute $(mkRelDir "test/Cargo/testdata/ws_path_dep_ws")
+      members <- enumerateWorkspaceMembers root
+      analysis <- analyzeManifests root members
+      case parseCargoLock wsPathDepLock of
+        Left err -> expectationFailure' ("parseCargoLock failed: " ++ show err)
+        Right lock -> do
+          let appDir = root </> $(mkRelDir "crates/app")
+              wslibDir = root </> $(mkRelDir "libs/wslib")
+              appPid = PackageId "app" "0.1.0" (sourceUrl "path+file://" appDir)
+              wslibPid = PackageId "wslib" "0.1.0" (sourceUrl "file://" wslibDir)
+              meta = lockfileToMetadata lock members analysis
+              expected =
+                CargoMetadata
+                  [ Package "app" "0.1.0" appPid Nothing Nothing [] Nothing
+                  , Package "wslib" "0.1.0" wslibPid Nothing Nothing [] Nothing
+                  ]
+                  [appPid]
+                  ( Resolve
+                      [ ResolveNode appPid [NodeDependency wslibPid [nullKind]]
+                      , ResolveNode wslibPid []
+                      ]
+                  )
+          unresolvableDeps lock `shouldBe'` []
+          meta `shouldBe'` expected
 
 -- ===========================================================================
 -- Cargo version-requirement matching (reqSatisfies)

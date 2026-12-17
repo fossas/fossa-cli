@@ -1,0 +1,11 @@
+[package]
+name = "app"
+version = "0.1.0"
+edition = "2021"
+
+[dependencies]
+wslib = { workspace = true }
+myserde = { workspace = true }
+
+[dev-dependencies]
+mystery = { workspace = true }
