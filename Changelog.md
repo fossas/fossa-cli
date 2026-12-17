@@ -1,6 +1,6 @@
 # FOSSA CLI Changelog
 
-## Unreleased
+## 3.24.1
 
 - Python: `setup.py` files whose `name` is not a plain package name no longer fail analysis. ([#1889](https://github.com/fossas/fossa-cli/pull/1889))
 - Analysis: manifests saved as UTF-16 with a byte order mark no longer fail to parse. ([#1865](https://github.com/fossas/fossa-cli/pull/1865))
