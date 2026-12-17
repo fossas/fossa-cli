@@ -1,5 +1,9 @@
 # FOSSA CLI Changelog
 
+## Unreleased
+
+- Composer: A required name that another package provides or replaces, such as `psr/http-client-implementation`, is no longer reported as a dependency with no version. The requiring package is linked to the packages that provide or replace it. ([#1912](https://github.com/fossas/fossa-cli/pull/1912))
+
 ## 3.24.1
 
 - Python: `setup.py` files whose `name` is not a plain package name no longer fail analysis. ([#1889](https://github.com/fossas/fossa-cli/pull/1889))
