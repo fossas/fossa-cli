@@ -870,6 +870,9 @@ mangleError err = case errWithoutSensitiveInfo of
         Nothing -> StatusCodeError ereq res
       HTTP.TooManyRedirects res -> TooManyRedirectsError $ fmap (ereq,) res
       HTTP.OverlongHeaders -> OverlongHeadersError ereq
+      -- TooManyHeaderFields (added in http-client 0.7.19) is the "too many
+      -- headers" sibling of OverlongHeaders; reuse the same error.
+      HTTP.TooManyHeaderFields -> OverlongHeadersError ereq
       HTTP.ResponseTimeout -> ResponseTimeoutError ereq
       HTTP.ConnectionTimeout -> ConnectionTimeoutError ereq
       HTTP.ConnectionFailure se -> ConnectionFailureError ereq se

@@ -9,10 +9,13 @@ dist-newstyle/
 *.hp
 
 # Development files/directories
-vendor/
+vendor/*
+!vendor/README.md
+!vendor/lzma-conduit
 vendor-bins/
 .vscode/
 sandbox/
+.unipi/
 
 # Executables
 /fossa
