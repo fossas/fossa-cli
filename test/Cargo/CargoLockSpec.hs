@@ -16,6 +16,7 @@ spec = do
 
   v3Spec v3
   v4Spec v4
+  legacySpec
   depStringSpec
   errorSpec
   newerVersionSpec
@@ -193,22 +194,14 @@ depStringSpec =
 errorSpec :: Spec
 errorSpec = do
   describe "parseCargoLock errors" $ do
-    let version2 = "version = 2\n\n[[package]]\nname = \"x\"\nversion = \"1.0.0\"\n"
-        noVersion = "[[package]]\nname = \"x\"\nversion = \"1.0.0\"\n"
-        malformed = "version = 3\n\n[[package]]\nname = "
-
-    it "should reject version 2 as unsupported" $
-      parseCargoLock version2 `shouldBe` Left (UnsupportedVersion 2)
-
-    it "should reject version 1 as unsupported" $
-      parseCargoLock "version = 1\n\n[[package]]\nname = \"x\"\nversion = \"1.0.0\"\n"
-        `shouldBe` Left (UnsupportedVersion 1)
-
-    it "should reject a missing version field" $
-      parseCargoLock noVersion `shouldBe` Left (UnsupportedVersion 0)
+    let malformed = "version = 3\n\n[[package]]\nname = "
+        metadataNotATable = "metadata = 3\n\n[[package]]\nname = \"x\"\nversion = \"1.0.0\"\n"
 
     it "should surface malformed TOML as a parse error" $
       parseCargoLock malformed `shouldSatisfy` isTomlParseError
+
+    it "should surface a non-table [metadata] as a parse error" $
+      parseCargoLock metadataNotATable `shouldSatisfy` isTomlParseError
 
 newerVersionSpec :: Spec
 newerVersionSpec = do
@@ -226,8 +219,141 @@ newerVersionSpec = do
 
     it "should surface a warning for a newer-than-known version" $
       case parseCargoLock v9 of
-        Right lock -> lockWarnings lock `shouldNotBe` []
+        Right lock ->
+          lockWarnings lock
+            `shouldBe` ["Cargo.lock version 9 is newer than the latest known lockfile version (4); parsed on a best-effort basis."]
         Left err -> expectationFailure $ "unexpected error: " <> show err
+
+-- ===========================================================================
+-- Legacy lockfile layouts (no top-level version key)
+
+-- | A v1 lockfile: no top-level "version" key, checksums in [metadata].
+legacyV1Lock :: Text
+legacyV1Lock =
+  "[[package]]\n"
+    <> "name = \"my_project\"\n"
+    <> "version = \"0.1.0\"\n"
+    <> "dependencies = [\n"
+    <> " \"bar 0.1.0 (registry+https://github.com/rust-lang/crates.io-index)\",\n"
+    <> "]\n"
+    <> "\n[[package]]\n"
+    <> "name = \"bar\"\n"
+    <> "version = \"0.1.0\"\n"
+    <> "source = \"registry+https://github.com/rust-lang/crates.io-index\"\n"
+    <> "\n[metadata]\n"
+    <> "\"checksum bar 0.1.0 (registry+https://github.com/rust-lang/crates.io-index)\" = \"b1f5388f38ba8b63a4c1c94a0f11945f67330b630664e38827200af0852c104a\"\n"
+
+-- | A v2 lockfile: no top-level "version" key or [metadata], inline checksums.
+legacyV2Lock :: Text
+legacyV2Lock =
+  "[[package]]\n"
+    <> "name = \"my_project\"\n"
+    <> "version = \"0.1.0\"\n"
+    <> "dependencies = [\"bar\"]\n"
+    <> "\n[[package]]\n"
+    <> "name = \"bar\"\n"
+    <> "version = \"0.1.0\"\n"
+    <> "source = \"registry+https://github.com/rust-lang/crates.io-index\"\n"
+    <> "checksum = \"b1f5388f38ba8b63a4c1c94a0f11945f67330b630664e38827200af0852c104a\"\n"
+
+-- | The oldest layout: the workspace root package lives in a [root] table.
+-- No [metadata] table, so Cargo's detection calls it v2.
+legacyRootLock :: Text
+legacyRootLock =
+  "[root]\n"
+    <> "name = \"my_project\"\n"
+    <> "version = \"0.1.0\"\n"
+    <> "dependencies = [\n"
+    <> " \"bar 0.1.0 (registry+https://github.com/rust-lang/crates.io-index)\",\n"
+    <> "]\n"
+    <> "\n[[package]]\n"
+    <> "name = \"bar\"\n"
+    <> "version = \"0.1.0\"\n"
+    <> "source = \"registry+https://github.com/rust-lang/crates.io-index\"\n"
+
+legacySpec :: Spec
+legacySpec = do
+  describe "parseCargoLock (legacy v1 lockfile)" $ do
+    let result = parseCargoLock legacyV1Lock
+
+    it "should detect version 1 from the [metadata] checksum keys" $
+      case result of
+        Right lock -> lockVersion lock `shouldBe` 1
+        Left err -> expectationFailure $ "unexpected error: " <> show err
+
+    it "should parse the full name-version-source dependency string" $
+      case lookupPkg result "my_project" of
+        Just pkg -> packageDependencies pkg `shouldBe` [mkDep "bar" (Just "0.1.0")]
+        Nothing -> expectationFailure "my_project not found"
+
+    it "should keep v1 packages checksum-less (checksums live in [metadata])" $
+      case lookupPkg result "bar" of
+        Just pkg -> packageChecksum pkg `shouldBe` Nothing
+        Nothing -> expectationFailure "bar not found"
+
+    it "should surface no warnings for a legacy v1 lockfile" $
+      case result of
+        Right lock -> lockWarnings lock `shouldBe` []
+        Left err -> expectationFailure $ "unexpected error: " <> show err
+
+  describe "parseCargoLock (legacy v2 lockfile)" $ do
+    let result = parseCargoLock legacyV2Lock
+
+    it "should detect version 2 when [metadata] has no checksum keys" $
+      case result of
+        Right lock -> lockVersion lock `shouldBe` 2
+        Left err -> expectationFailure $ "unexpected error: " <> show err
+
+    it "should parse a compact dependency string without a version" $
+      case lookupPkg result "my_project" of
+        Just pkg -> packageDependencies pkg `shouldBe` [mkDep "bar" Nothing]
+        Nothing -> expectationFailure "my_project not found"
+
+    it "should keep the inline checksum of a v2 package" $
+      case lookupPkg result "bar" of
+        Just pkg -> packageChecksum pkg `shouldBe` Just "b1f5388f38ba8b63a4c1c94a0f11945f67330b630664e38827200af0852c104a"
+        Nothing -> expectationFailure "bar not found"
+
+    it "should surface no warnings for a legacy v2 lockfile" $
+      case result of
+        Right lock -> lockWarnings lock `shouldBe` []
+        Left err -> expectationFailure $ "unexpected error: " <> show err
+
+  describe "parseCargoLock (oldest [root] layout)" $ do
+    let result = parseCargoLock legacyRootLock
+
+    it "should detect version 2 (Cargo's detection ignores [root])" $
+      case result of
+        Right lock -> lockVersion lock `shouldBe` 2
+        Left err -> expectationFailure $ "unexpected error: " <> show err
+
+    it "should include the [root] package alongside the dependencies" $
+      case result of
+        Right lock -> map packageName (lockPackages lock) `shouldBe` ["bar", "my_project"]
+        Left err -> expectationFailure $ "unexpected error: " <> show err
+
+    it "should parse the [root] package's source-suffixed dependency string" $
+      case lookupPkg result "my_project" of
+        Just pkg -> packageDependencies pkg `shouldBe` [mkDep "bar" (Just "0.1.0")]
+        Nothing -> expectationFailure "my_project not found"
+
+    it "should surface no warnings for a [root] layout lockfile" $
+      case result of
+        Right lock -> lockWarnings lock `shouldBe` []
+        Left err -> expectationFailure $ "unexpected error: " <> show err
+
+  describe "parseCargoLock (explicit legacy versions)" $ do
+    it "should accept an explicit version 1" $
+      parseCargoLock "version = 1\n\n[[package]]\nname = \"x\"\nversion = \"1.0.0\"\n"
+        `shouldSatisfy` \case
+          Right lock -> lockVersion lock == 1 && null (lockWarnings lock)
+          Left _ -> False
+
+    it "should accept an explicit version 2" $
+      parseCargoLock "version = 2\n\n[[package]]\nname = \"x\"\nversion = \"1.0.0\"\n"
+        `shouldSatisfy` \case
+          Right lock -> lockVersion lock == 2 && null (lockWarnings lock)
+          Left _ -> False
 
 lookupPkg :: Either CargoLockError CargoLock -> Text -> Maybe CargoPackage
 lookupPkg (Right lock) name = find (\p -> packageName p == name) (lockPackages lock)

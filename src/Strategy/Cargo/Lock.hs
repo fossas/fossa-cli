@@ -88,42 +88,75 @@ data CargoDependency = CargoDependency
   }
   deriving (Eq, Show)
 
--- | Errors raised by 'parseCargoLock'.
-data CargoLockError
-  = -- | The input is not valid TOML (or does not fit the expected Cargo.lock structure).
+-- | A 'parseCargoLock' failure.
+newtype CargoLockError
+  = -- | Malformed TOML, or a schema shape that does not fit a Cargo.lock.
     TomlParseError Text
-  | -- | The lockfile version is missing or predates v3.
-    UnsupportedVersion Int
   deriving (Eq, Show)
 
 instance ToDiagnostic CargoLockError where
   renderDiagnostic (TomlParseError reason) = renderDiagnostic reason
-  renderDiagnostic (UnsupportedVersion version) =
-    Errata (Just ("unsupported Cargo.lock version " <> toText version)) [] Nothing
+
+-- | The latest lockfile version this parser knows about.
+latestKnownLockVersion :: Int
+latestKnownLockVersion = 4
 
 -- | Parse the contents of a Cargo.lock file.
+--
+-- Every layout Cargo has written parses; only malformed input is rejected.
+--
+--   * A missing top-level @version@ is a legacy lockfile, detected the way
+--     Cargo detects it ('detectLockVersion'): a @\[metadata\]@ table with any
+--     @"checksum "@ key is v1 (checksums in @\[metadata\]@, full @"name
+--     version (source)"@ dependency strings); any other missing-version lock
+--     is v2 (inline checksums, compact dependency strings).
+--   * The oldest layout keeps the workspace root package in a @\[root\]@
+--     table rather than a @\[\[package\]\]@ entry.
 parseCargoLock :: Text -> Either CargoLockError CargoLock
 parseCargoLock contents =
   case decode contents of
     Failure errs -> Left $ TomlParseError $ Text.unlines (map toText errs)
-    Success _ (RawLock mVersion rawPackages) ->
-      checkVersion mVersion (map toPackage rawPackages)
+    Success _ rawLock -> Right (lockFromRaw rawLock)
 
-checkVersion :: Maybe Int -> [CargoPackage] -> Either CargoLockError CargoLock
-checkVersion mVersion packages
-  | Nothing <- mVersion =
-      Left (UnsupportedVersion 0)
-  | Just version <- mVersion, version < 3 = Left (UnsupportedVersion version)
-  | Just version <- mVersion =
-      let warnings =
-            if version > 4
-              then
-                [ "Cargo.lock version "
-                    <> toText version
-                    <> " is newer than the supported range (3-4); parsed on a best-effort basis."
-                ]
-              else []
-       in Right (CargoLock version warnings packages)
+-- | The @\[root\]@ table of the oldest layout becomes an extra package appended
+-- after the @\[\[package\]\]@ entries, unless one of the same name exists (not
+-- expected in that layout, but cheap to guard).
+lockFromRaw :: RawLock -> CargoLock
+lockFromRaw raw = CargoLock version warnings packages
+  where
+    version = detectLockVersion (rawVersion raw) (rawMetadata raw)
+    warnings = versionWarnings version
+    declaredPackages = map toPackage (rawPackages raw)
+    packages = case rawRoot raw of
+      Nothing -> declaredPackages
+      Just rootRaw ->
+        let rootEntry = toPackage rootRaw
+         in if any ((== packageName rootEntry) . packageName) declaredPackages
+              then declaredPackages
+              else declaredPackages ++ [rootEntry]
+
+-- | A missing top-level @version@ is detected the way Cargo's
+-- @ResolveVersion::detect@ does it -- a @\[metadata\]@ table with any key
+-- beginning with @"checksum "@ marks a v1 lock (v1 checksums lived there,
+-- under @"checksum <name> <version> (<source>)"@ keys); any other
+-- missing-version lock is v2.
+detectLockVersion :: Maybe Int -> Maybe (Map.Map Text Value) -> Int
+detectLockVersion (Just version) _ = version
+detectLockVersion Nothing mMetadata = case mMetadata of
+  Just metadata | any (Text.isPrefixOf "checksum ") (Map.keys metadata) -> 1
+  _ -> 2
+
+-- | A best-effort notice for versions newer than 'latestKnownLockVersion'.
+versionWarnings :: Int -> [Text]
+versionWarnings version
+  | version > latestKnownLockVersion =
+      [ "Cargo.lock version "
+          <> toText version
+          <> " is newer than the latest known lockfile version ("
+          <> toText latestKnownLockVersion
+          <> "); parsed on a best-effort basis."
+      ]
+  | otherwise = []
 
 -- | Split a "dependencies" entry into name and optional version, stripping a
 -- trailing parenthesized source suffix first: "ansi_term" -> Nothing,
@@ -676,11 +709,14 @@ staticLockfileOutcome =
     Just (Left err) -> StaticUnparseableLockfile err
     Just (Right lock) -> StaticUseLockfile lock
 
--- | Pre-validation shape used by the TOML schema: the version is not yet
--- checked and dependency entries are still raw strings.
+-- | Pre-validation shape used by the TOML schema.
 data RawLock = RawLock
   { rawVersion :: Maybe Int
   , rawPackages :: [RawPackage]
+  , rawMetadata :: Maybe (Map.Map Text Value)
+  -- ^ The optional @\[metadata\]@ table; v1 locks store their checksums there.
+  , rawRoot :: Maybe RawPackage
+  -- ^ The @\[root\]@ table of the oldest lockfile layout: the workspace root package.
   }
   deriving (Eq, Show)
 
@@ -699,6 +735,8 @@ instance Toml.Schema.FromValue RawLock where
       RawLock
         <$> Toml.Schema.optKey "version"
         <*> Toml.Schema.reqKey "package"
+        <*> Toml.Schema.optKey "metadata"
+        <*> Toml.Schema.optKey "root"
 
 instance Toml.Schema.FromValue RawPackage where
   fromValue =

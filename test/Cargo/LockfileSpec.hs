@@ -23,6 +23,7 @@ import Path.IO (makeAbsolute)
 import Strategy.Cargo
 import Strategy.Cargo.Lock (
   CargoDependency (..),
+  CargoLock (..),
   DepKind (..),
   ManifestAnalysis (..),
   WorkspaceMember (..),
@@ -374,6 +375,22 @@ compatUnifyLock =
     <> "\n[[package]]\nname = \"compat_unify\"\nversion = \"0.1.0\"\ndependencies = [\"ansi_term 0.12.1\"]\n"
     <> "\n[[package]]\nname = \"ansi_term\"\nversion = \"0.12.1\"\nsource = \"registry+https://github.com/rust-lang/crates.io-index\"\nchecksum = \"cc\"\n"
 
+-- | A v1 lockfile: no top-level "version" key, checksums in [metadata].
+legacyV1ConversionLock :: Text
+legacyV1ConversionLock =
+  "[[package]]\n"
+    <> "name = \"legacy_app\"\n"
+    <> "version = \"0.1.0\"\n"
+    <> "dependencies = [\n"
+    <> " \"bar 0.1.0 (registry+https://github.com/rust-lang/crates.io-index)\",\n"
+    <> "]\n"
+    <> "\n[[package]]\n"
+    <> "name = \"bar\"\n"
+    <> "version = \"0.1.0\"\n"
+    <> "source = \"registry+https://github.com/rust-lang/crates.io-index\"\n"
+    <> "\n[metadata]\n"
+    <> "\"checksum bar 0.1.0 (registry+https://github.com/rust-lang/crates.io-index)\" = \"b1f5388f38ba8b63a4c1c94a0f11945f67330b630664e38827200af0852c104a\"\n"
+
 driftedLock :: Text
 driftedLock =
   "version = 3\n"
@@ -667,6 +684,37 @@ goldenConversionSpecs =
                       ]
                   )
           meta `shouldBe'` expected
+
+    it' "a legacy v1 lockfile converts end to end (full dep strings resolve)" $ do
+      root <- sendIO $ makeAbsolute $(mkRelDir "test/Cargo/testdata/legacy_v1_ws")
+      members <- enumerateWorkspaceMembers root
+      analysis <- analyzeManifests root members
+      case parseCargoLock legacyV1ConversionLock of
+        Left err -> expectationFailure' ("parseCargoLock failed: " ++ show err)
+        Right lock -> do
+          lockVersion lock `shouldBe'` 1
+          lockWarnings lock `shouldBe'` []
+          members `shouldBe'` [WorkspaceMember "legacy_app" root]
+          let appPid = PackageId "legacy_app" "0.1.0" (sourceUrl "path+file://" root)
+              barPid = mkPkgId "bar" "0.1.0"
+              meta = lockfileToMetadata lock members analysis
+              expected =
+                CargoMetadata
+                  [ Package "legacy_app" "0.1.0" appPid Nothing Nothing [] Nothing
+                  , Package "bar" "0.1.0" barPid Nothing Nothing [] (Just registrySource)
+                  ]
+                  [appPid]
+                  ( Resolve
+                      [ ResolveNode appPid [NodeDependency barPid [nullKind]]
+                      , ResolveNode barPid []
+                      ]
+                  )
+          meta `shouldBe'` expected
+
+          let graph = buildGraph False meta
+              barDep = mkDep "bar" "0.1.0" CargoType [EnvProduction]
+          expectDeps' [barDep] graph
+          expectDirect' [barDep] graph
 
 -- ===========================================================================
 -- Propagation of dependency kinds through the lockfile graph
