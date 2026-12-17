@@ -28,6 +28,7 @@
 # #   - `cargo` - Rust dependencies that are typically found at crates.io.
 # #   - `carthage` - Dependencies as specified by the Carthage package manager.
 # #   - `composer` - Dependencies specified by the PHP package manager Composer, which are located on Packagist.
+# #   - `conan` - C and C++ dependencies from the Conan package manager.
 # #   - `cpan` - Dependencies located on the CPAN package manager.
 # #   - `cran` - Dependencies located on the CRAN like repository.
 # #   - `gem` - Dependencies which can be found at RubyGems.org.
@@ -38,10 +39,10 @@
 # #   - `maven` - Maven dependencies that can be found at many different sources. Specified as name: javax.xml.bind:jaxb-api where the convention is groupId:artifactId.
 # #   - `npm` - Javascript dependencies found at npmjs.com.
 # #   - `nuget` - .NET dependencies found at NuGet.org.
-# #   - `paket` - .NET dependencies found at fsprojects.github.io/Paket/.
 # #   - `pub` - Dart dependencies found at pub.dev.
 # #   - `pypi` - Python dependencies that are typically found at Pypi.org.
 # #   - `swift` - Swift dependencies using the Swift Package Manager.
+# #   - `url` - A dependency downloaded from a URL, given as the URL of an archive.
 # #   - `cocoapods` - Swift and Objective-C dependencies found at Cocoapods.org.
 # #   - `apk` - Alpine packages.
 # #   - `deb` - Debian packages.
