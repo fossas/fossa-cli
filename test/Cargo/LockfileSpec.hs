@@ -66,10 +66,18 @@ normalizedDirPath dir =
 -- | Mirrors Strategy.Cargo.Lock's fileUrl (pkgIdentity): cargo emits
 -- "file:///C:/..." on a Windows drive path, whose normalized path has no
 -- leading slash; add it so POSIX and Windows agree.
-sourceUrl :: Text -> Path Abs Dir -> Text
-sourceUrl prefix dir =
+fileUrlPath :: Path Abs Dir -> Text
+fileUrlPath dir =
   let p = normalizedDirPath dir
-   in prefix <> (if "/" `Text.isPrefixOf` p then p else "/" <> p)
+   in if "/" `Text.isPrefixOf` p then p else "/" <> p
+
+sourceUrl :: Text -> Path Abs Dir -> Text
+sourceUrl prefix dir = prefix <> fileUrlPath dir
+
+-- | Escape a string for embedding in a TOML basic string. Backslashes are
+-- escaped first so the quote-escape backslash is not doubled again.
+tomlEscape :: Text -> Text
+tomlEscape t = Text.replace "\"" "\\\"" (Text.replace "\\" "\\\\" t)
 
 spec :: Spec
 spec = do
@@ -1206,7 +1214,7 @@ lockfileEdgeCaseSpecs =
                   )
           meta `shouldBe'` expected
           let graph = buildGraph False meta
-              pathdepDep = mkDep (normalizedDirPath pathdepDir) "0.1.0" UnresolvedPathType [EnvProduction]
+              pathdepDep = mkDep (fileUrlPath pathdepDir) "0.1.0" UnresolvedPathType [EnvProduction]
               nestedDep = mkDep "nested" "0.1.0" UnresolvedPathType [EnvProduction]
           expectDeps' [pathdepDep, nestedDep] graph
           expectDirect' [pathdepDep] graph
@@ -1235,7 +1243,7 @@ lockfileEdgeCaseSpecs =
     itWithTempDir' "an absolute workspace member entry is resolved as absolute" $ \dir -> do
       let wsDir = dir </> $(mkRelDir "ws")
           siblingDir = dir </> $(mkRelDir "sibling")
-      writeTomlAt wsDir ("[workspace]\nmembers = [\"" <> toText (toFilePath siblingDir) <> "\"]\n")
+      writeTomlAt wsDir ("[workspace]\nmembers = [\"" <> tomlEscape (toText (toFilePath siblingDir)) <> "\"]\n")
       writeTomlAt siblingDir "[package]\nname = \"sibling\"\nversion = \"0.1.0\"\n"
       ms <- enumerateWorkspaceMembers wsDir
       ms `shouldBe'` [WorkspaceMember "sibling" siblingDir]
@@ -1243,7 +1251,7 @@ lockfileEdgeCaseSpecs =
     itWithTempDir' "an absolute path dependency resolves to that absolute path" $ \dir -> do
       let appDir = dir </> $(mkRelDir "app")
           libDir = dir </> $(mkRelDir "lib")
-      writeTomlAt appDir ("[package]\nname = \"app\"\nversion = \"0.1.0\"\n\n[dependencies]\nlibdep = { path = \"" <> toText (toFilePath libDir) <> "\" }\n")
+      writeTomlAt appDir ("[package]\nname = \"app\"\nversion = \"0.1.0\"\n\n[dependencies]\nlibdep = { path = \"" <> tomlEscape (toText (toFilePath libDir)) <> "\" }\n")
       writeTomlAt libDir "[package]\nname = \"libdep\"\nversion = \"0.1.0\"\n"
       ms <- enumerateWorkspaceMembers appDir
       analysis <- analyzeManifests appDir ms

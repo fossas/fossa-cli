@@ -607,17 +607,30 @@ vStringList (List' () xs) = Just (mapMaybe vText xs)
 vStringList _ = Nothing
 
 -- | Resolve a manifest path entry against @base@: a workspace @members@
--- entry or a path dependency's @path = "..."@. A "/"-prefixed entry is
--- absolute and used directly; otherwise it is joined to @base@. Normalizing
--- via 'normalizePathStr' folds ".." (which path-pkg parsers reject), so an
+-- entry or a path dependency's @path = "..."@. Normalizing via
+-- 'normalizePathStr' folds ".." (which path-pkg parsers reject), so an
 -- out-of-tree entry like "../sibling" resolves outside the walked tree.
 resolveManifestPath :: Path Abs Dir -> Text -> Maybe (Path Abs Dir)
 resolveManifestPath base raw =
   parseAbsDir (normalizePathStr joined)
   where
     joined
-      | Text.isPrefixOf "/" raw = toString raw
+      | isAbsoluteEntry raw = toString raw
       | otherwise = toFilePath base <> "/" <> toString raw
+
+isAbsoluteEntry :: Text -> Bool
+isAbsoluteEntry raw =
+  "/" `Text.isPrefixOf` raw
+    || "\\\\" `Text.isPrefixOf` raw
+    || drivePath raw
+  where
+    drivePath r = case Text.uncons r of
+      Just (c, rest)
+        | Char.isAlpha c
+        , Just (':', rest') <- Text.uncons rest
+        , Just (sep, _) <- Text.uncons rest' ->
+            sep == '\\' || sep == '/'
+      _ -> False
 
 -- | Resolve "." and ".." segments in a path string, folding backslashes onto
 -- forward slashes first (Cargo entries use forward slashes; POSIX never emits
