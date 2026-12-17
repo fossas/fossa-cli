@@ -57,13 +57,13 @@ getProjectRevision sbomPath override cacheStrategy = do
     Abs f -> inferProjectDefaultFromFile f extensions
     Rel f -> inferProjectDefaultFromFile f extensions
 
-  inferredVersion <- case cacheStrategy of
-    ReadOnly -> do
-      readCachedRevision <||> pure (inferredRevision inferred)
-    WriteOnly -> do
-      pure $ inferredRevision inferred
+  -- As in 'App.Fossa.Config.Common.collectRevisionData', the cache is only
+  -- read when it is needed to supply the revision.
+  version <- case (overrideRevision override, cacheStrategy) of
+    (Just overridden, _) -> pure overridden
+    (Nothing, ReadOnly) -> readCachedRevision <||> pure (inferredRevision inferred)
+    (Nothing, WriteOnly) -> pure $ inferredRevision inferred
   let name = fromMaybe (inferredName inferred) $ overrideName override
-  let version = fromMaybe inferredVersion $ overrideRevision override
   let revision = ProjectRevision name version Nothing Nothing
   when (cacheStrategy == WriteOnly) $ saveRevision revision
   pure revision
