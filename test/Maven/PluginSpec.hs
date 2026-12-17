@@ -7,50 +7,45 @@ import Data.Aeson (eitherDecode)
 import Data.ByteString.Lazy.Char8 qualified as BS
 import Data.Map qualified as Map
 import Data.Text (Text)
-import Data.Tree (Tree (..))
 import Path (Abs, File, Path, parent, reldir, relfile, toFilePath, (</>))
 import Path.IO qualified as PIO
 import Strategy.Maven.Plugin (
   Artifact (..),
+  DepGraph (..),
+  DepGraphArtifact (..),
+  DepGraphEdge (..),
   Edge (..),
   PluginOutput (..),
-  VerboseArtifact (..),
-  VerboseEdge (..),
-  VerboseGraph (..),
   augmentWithDuplicateEdges,
   depGraphPlugin,
+  depGraphToPluginOutput,
   deriveVerboseGraphPaths,
-  parsePluginOutput,
+  parseAggregateGraph,
   parseVerboseGraphs,
-  textArtifactToPluginOutput,
   withUnpackedPlugin,
  )
-import Strategy.Maven.PluginTree (TextArtifact (..), parseTextArtifact)
 import Strategy.Maven.Pom.PomFile (MavenCoordinate (..), Pom (..), PomBuild (..))
 import System.Directory qualified as Dir
 import System.FilePath qualified as FP
 import Test.Effect (
   expectFatal',
-  expectationFailure',
   it',
   itWithTempDir',
   shouldBe',
   shouldContain',
-  shouldMatchList',
   shouldSatisfy',
  )
 import Test.Hspec (Spec, describe, it, shouldBe)
-import Text.Megaparsec (parseMaybe)
 import Text.RawString.QQ (r)
 
 spec :: Spec
 spec = do
-  textArtifactConversionSpec
   verboseGraphParsingSpec
   augmentWithDuplicateEdgesSpec
   verboseGraphCollectionSpec
   deriveVerboseGraphPathsSpec
-  parsePluginOutputSpec
+  parseAggregateGraphSpec
+  depGraphToPluginOutputSpec
   withUnpackedPluginSpec
 
 -- | 'withUnpackedPlugin' unpacks the plugin jar into a scratch directory and
@@ -202,126 +197,151 @@ deriveVerboseGraphPathsSpec = do
     it "handles an empty closure" $
       deriveVerboseGraphPaths (Map.empty :: Map.Map MavenCoordinate (Path Abs File, Pom)) `shouldBe` Just []
 
--- | 'parsePluginOutput' must keep reading exactly what the plugin's @aggregate@
--- goal writes ('dependency-graph.txt' in text format, inside @-DoutputDirectory@);
--- these tests pin
--- that writer/reader contract so a format change on either side fails loudly.
-parsePluginOutputSpec :: Spec
-parsePluginOutputSpec = do
-  itWithTempDir' "parses the aggregate goal's text output (realistic format)" $ \tmpdir -> do
-    sendIO $ BS.writeFile (toFilePath (tmpdir </> [relfile|dependency-graph.txt|])) aggregateTextFixture
-    out <- parsePluginOutput tmpdir
-    out `shouldBe'` expectedAggregateOutput
-  itWithTempDir' "parses multi-module output with one root tree per module" $ \tmpdir -> do
-    sendIO $ BS.writeFile (toFilePath (tmpdir </> [relfile|dependency-graph.txt|])) multiModuleTextFixture
-    out <- parsePluginOutput tmpdir
-    out `shouldBe'` expectedMultiModuleOutput
-  itWithTempDir' "raises a fatal parse error on malformed output" $ \tmpdir -> do
-    sendIO $ BS.writeFile (toFilePath (tmpdir </> [relfile|dependency-graph.txt|])) (BS.pack "@@not-a-dependency-graph@@")
-    expectFatal' (parsePluginOutput tmpdir)
+-- | 'parseAggregateGraph' must keep reading exactly what the plugin's
+-- @aggregate@ goal writes ('dependency-graph.json' inside @-DoutputDirectory@).
+parseAggregateGraphSpec :: Spec
+parseAggregateGraphSpec =
+  describe "parseAggregateGraph" $ do
+    itWithTempDir' "parses the aggregate goal's json output" $ \tmpdir -> do
+      sendIO $ BS.writeFile (toFilePath (tmpdir </> [relfile|dependency-graph.json|])) aggregateJsonFixture
+      graph <- parseAggregateGraph tmpdir
+      graph `shouldBe'` expectedAggregateGraph
+    itWithTempDir' "raises a fatal parse error on malformed output" $ \tmpdir -> do
+      sendIO $ BS.writeFile (toFilePath (tmpdir </> [relfile|dependency-graph.json|])) (BS.pack "@@not-a-dependency-graph@@")
+      expectFatal' (parseAggregateGraph tmpdir)
 
--- | Shape taken from the real plugin output documented in 'Strategy.Maven.PluginTree';
--- exercises multi-scope artifacts ('test/compile') and the '(optional)' marker.
-aggregateTextFixture :: BS.ByteString
-aggregateTextFixture =
+-- | Captured from the real plugin:
+-- 'mvn com.github.ferstl:depgraph-maven-plugin:4.0.1:aggregate -DgraphFormat=json ...' on a
+-- 3-module reactor. mod-a depends on mod-b and junit; mod-c depends on junit
+-- (test), the test-jar of mod-b (test) and an optional slf4j-api.
+aggregateJsonFixture :: BS.ByteString
+aggregateJsonFixture =
   BS.pack
-    [r|org.clojure:clojure:1.12.0:compile
-+- org.fake:fake-pkg:1.0.0:compile (optional)
-\- org.foo:bar:1.0.0:test/compile
-   +- org.baz:buzz:1.0.0:test
-   \- org.clojure:data.generators:1.0.0:test|]
+    [r|{
+  "graphName" : "parent",
+  "artifacts" : [ {
+    "id" : "org.example:mod-a:jar",
+    "numericId" : 1,
+    "groupId" : "org.example",
+    "artifactId" : "mod-a",
+    "version" : "1.0.0",
+    "optional" : false,
+    "scopes" : [ "compile" ],
+    "types" : [ "jar" ]
+  }, {
+    "id" : "org.example:mod-b:jar",
+    "numericId" : 2,
+    "groupId" : "org.example",
+    "artifactId" : "mod-b",
+    "version" : "1.0.0",
+    "optional" : false,
+    "scopes" : [ "compile" ],
+    "types" : [ "jar" ]
+  }, {
+    "id" : "junit:junit:jar",
+    "numericId" : 3,
+    "groupId" : "junit",
+    "artifactId" : "junit",
+    "version" : "4.13.2",
+    "optional" : false,
+    "scopes" : [ "test" ],
+    "types" : [ "jar" ]
+  }, {
+    "id" : "org.hamcrest:hamcrest-core:jar",
+    "numericId" : 4,
+    "groupId" : "org.hamcrest",
+    "artifactId" : "hamcrest-core",
+    "version" : "1.3",
+    "optional" : false,
+    "scopes" : [ "compile", "test" ],
+    "types" : [ "jar" ]
+  }, {
+    "id" : "org.example:mod-c:jar",
+    "numericId" : 5,
+    "groupId" : "org.example",
+    "artifactId" : "mod-c",
+    "version" : "1.0.0",
+    "optional" : false,
+    "scopes" : [ "compile" ],
+    "types" : [ "jar" ]
+  }, {
+    "id" : "org.example:mod-b:test-jar:tests",
+    "numericId" : 6,
+    "groupId" : "org.example",
+    "artifactId" : "mod-b",
+    "version" : "1.0.0",
+    "optional" : false,
+    "classifiers" : [ "tests" ],
+    "scopes" : [ "test" ],
+    "types" : [ "test-jar" ]
+  }, {
+    "id" : "org.slf4j:slf4j-api:jar",
+    "numericId" : 7,
+    "groupId" : "org.slf4j",
+    "artifactId" : "slf4j-api",
+    "version" : "1.7.30",
+    "optional" : true,
+    "scopes" : [ "compile" ],
+    "types" : [ "jar" ]
+  } ],
+  "dependencies" : [ {
+    "from" : "org.example:mod-a:jar",
+    "to" : "org.example:mod-b:jar",
+    "numericFrom" : 0,
+    "numericTo" : 1,
+    "resolution" : "INCLUDED"
+  }, {
+    "from" : "junit:junit:jar",
+    "to" : "org.hamcrest:hamcrest-core:jar",
+    "numericFrom" : 2,
+    "numericTo" : 3,
+    "resolution" : "INCLUDED"
+  }, {
+    "from" : "org.example:mod-a:jar",
+    "to" : "junit:junit:jar",
+    "numericFrom" : 0,
+    "numericTo" : 2,
+    "resolution" : "INCLUDED"
+  }, {
+    "from" : "org.example:mod-c:jar",
+    "to" : "junit:junit:jar",
+    "numericFrom" : 4,
+    "numericTo" : 2,
+    "resolution" : "INCLUDED"
+  }, {
+    "from" : "org.example:mod-c:jar",
+    "to" : "org.example:mod-b:test-jar:tests",
+    "numericFrom" : 4,
+    "numericTo" : 5,
+    "resolution" : "INCLUDED"
+  }, {
+    "from" : "org.example:mod-c:jar",
+    "to" : "org.slf4j:slf4j-api:jar",
+    "numericFrom" : 4,
+    "numericTo" : 6,
+    "resolution" : "INCLUDED"
+  } ]
+}|]
 
--- | Captured verbatim from the real plugin:
--- 'mvn com.github.ferstl:depgraph-maven-plugin:4.0.1:aggregate -DgraphFormat=text ...' on a
--- 3-module reactor (identical output on 3.3.0). mod-b is folded into mod-a's tree; mod-c is a
--- second top-level root; junit and hamcrest-core repeat under both roots.
-multiModuleTextFixture :: BS.ByteString
-multiModuleTextFixture =
-  BS.pack
-    [r|org.example:mod-a:1.0.0:compile
-+- org.example:mod-b:1.0.0:compile
-\- junit:junit:4.13.2:compile
-   \- org.hamcrest:hamcrest-core:1.3:compile
-org.example:mod-c:1.0.0:compile
-\- junit:junit:4.13.2:compile
-   \- org.hamcrest:hamcrest-core:1.3:compile|]
-
-expectedMultiModuleOutput :: PluginOutput
-expectedMultiModuleOutput =
-  PluginOutput
-    { outArtifacts =
-        [ Artifact
-            { artifactNumericId = 4
-            , artifactGroupId = "org.example"
-            , artifactArtifactId = "mod-a"
-            , artifactVersion = "1.0.0"
-            , artifactScopes = ["compile"]
-            , artifactOptional = False
-            , artifactIsDirect = True
-            }
-        , Artifact
-            { artifactNumericId = 3
-            , artifactGroupId = "org.example"
-            , artifactArtifactId = "mod-b"
-            , artifactVersion = "1.0.0"
-            , artifactScopes = ["compile"]
-            , artifactOptional = False
-            , artifactIsDirect = False
-            }
-        , Artifact
-            { artifactNumericId = 1
-            , artifactGroupId = "junit"
-            , artifactArtifactId = "junit"
-            , artifactVersion = "4.13.2"
-            , artifactScopes = ["compile"]
-            , artifactOptional = False
-            , artifactIsDirect = False
-            }
-        , Artifact
-            { artifactNumericId = 0
-            , artifactGroupId = "org.hamcrest"
-            , artifactArtifactId = "hamcrest-core"
-            , artifactVersion = "1.3"
-            , artifactScopes = ["compile"]
-            , artifactOptional = False
-            , artifactIsDirect = False
-            }
-        , Artifact
-            { artifactNumericId = 2
-            , artifactGroupId = "org.example"
-            , artifactArtifactId = "mod-c"
-            , artifactVersion = "1.0.0"
-            , artifactScopes = ["compile"]
-            , artifactOptional = False
-            , artifactIsDirect = True
-            }
-        , -- junit and hamcrest-core are visited once per root tree; both visits
-          -- resolve to the same numeric ids (per-visit emission is existing behavior)
-          Artifact
-            { artifactNumericId = 1
-            , artifactGroupId = "junit"
-            , artifactArtifactId = "junit"
-            , artifactVersion = "4.13.2"
-            , artifactScopes = ["compile"]
-            , artifactOptional = False
-            , artifactIsDirect = False
-            }
-        , Artifact
-            { artifactNumericId = 0
-            , artifactGroupId = "org.hamcrest"
-            , artifactArtifactId = "hamcrest-core"
-            , artifactVersion = "1.3"
-            , artifactScopes = ["compile"]
-            , artifactOptional = False
-            , artifactIsDirect = False
-            }
+expectedAggregateGraph :: DepGraph
+expectedAggregateGraph =
+  DepGraph
+    { graphArtifacts =
+        [ DepGraphArtifact "org.example:mod-a:jar" "org.example" "mod-a" "1.0.0" ["compile"] False
+        , DepGraphArtifact "org.example:mod-b:jar" "org.example" "mod-b" "1.0.0" ["compile"] False
+        , DepGraphArtifact "junit:junit:jar" "junit" "junit" "4.13.2" ["test"] False
+        , DepGraphArtifact "org.hamcrest:hamcrest-core:jar" "org.hamcrest" "hamcrest-core" "1.3" ["compile", "test"] False
+        , DepGraphArtifact "org.example:mod-c:jar" "org.example" "mod-c" "1.0.0" ["compile"] False
+        , DepGraphArtifact "org.example:mod-b:test-jar:tests" "org.example" "mod-b" "1.0.0" ["test"] False
+        , DepGraphArtifact "org.slf4j:slf4j-api:jar" "org.slf4j" "slf4j-api" "1.7.30" ["compile"] True
         ]
-    , outEdges =
-        [ Edge 4 3
-        , Edge 4 1
-        , Edge 1 0
-        , Edge 2 1
-        , Edge 1 0
+    , graphEdges =
+        [ DepGraphEdge "org.example:mod-a:jar" "org.example:mod-b:jar" "INCLUDED"
+        , DepGraphEdge "junit:junit:jar" "org.hamcrest:hamcrest-core:jar" "INCLUDED"
+        , DepGraphEdge "org.example:mod-a:jar" "junit:junit:jar" "INCLUDED"
+        , DepGraphEdge "org.example:mod-c:jar" "junit:junit:jar" "INCLUDED"
+        , DepGraphEdge "org.example:mod-c:jar" "org.example:mod-b:test-jar:tests" "INCLUDED"
+        , DepGraphEdge "org.example:mod-c:jar" "org.slf4j:slf4j-api:jar" "INCLUDED"
         ]
     }
 
@@ -329,246 +349,40 @@ expectedAggregateOutput :: PluginOutput
 expectedAggregateOutput =
   PluginOutput
     { outArtifacts =
-        [ Artifact
-            { artifactNumericId = 4
-            , artifactGroupId = "org.clojure"
-            , artifactArtifactId = "clojure"
-            , artifactVersion = "1.12.0"
-            , artifactScopes = ["compile"]
-            , artifactOptional = False
-            , artifactIsDirect = True
-            }
-        , Artifact
-            { artifactNumericId = 3
-            , artifactGroupId = "org.fake"
-            , artifactArtifactId = "fake-pkg"
-            , artifactVersion = "1.0.0"
-            , artifactScopes = ["compile"]
-            , artifactOptional = True
-            , artifactIsDirect = False
-            }
-        , Artifact
-            { artifactNumericId = 2
-            , artifactGroupId = "org.foo"
-            , artifactArtifactId = "bar"
-            , artifactVersion = "1.0.0"
-            , artifactScopes = ["test", "compile"]
-            , artifactOptional = False
-            , artifactIsDirect = False
-            }
-        , Artifact
-            { artifactNumericId = 1
-            , artifactGroupId = "org.baz"
-            , artifactArtifactId = "buzz"
-            , artifactVersion = "1.0.0"
-            , artifactScopes = ["test"]
-            , artifactOptional = False
-            , artifactIsDirect = False
-            }
-        , Artifact
-            { artifactNumericId = 0
-            , artifactGroupId = "org.clojure"
-            , artifactArtifactId = "data.generators"
-            , artifactVersion = "1.0.0"
-            , artifactScopes = ["test"]
-            , artifactOptional = False
-            , artifactIsDirect = False
-            }
+        [ Artifact 0 "org.example" "mod-a" "1.0.0" ["compile"] False True
+        , Artifact 1 "org.example" "mod-b" "1.0.0" ["compile"] False False
+        , Artifact 2 "junit" "junit" "4.13.2" ["test"] False False
+        , Artifact 3 "org.hamcrest" "hamcrest-core" "1.3" ["compile", "test"] False False
+        , Artifact 4 "org.example" "mod-c" "1.0.0" ["compile"] False True
+        , Artifact 5 "org.example" "mod-b" "1.0.0" ["test"] False False
+        , Artifact 6 "org.slf4j" "slf4j-api" "1.7.30" ["compile"] True False
         ]
     , outEdges =
-        [ Edge 4 3
+        [ Edge 0 1
+        , Edge 2 3
+        , Edge 0 2
         , Edge 4 2
-        , Edge 2 1
-        , Edge 2 0
+        , Edge 4 5
+        , Edge 4 6
         ]
     }
 
-singleTextArtifact :: TextArtifact
-singleTextArtifact =
-  TextArtifact
-    { artifactText = "org.clojure:clojure:1.12.0-master-SNAPSHOT"
-    , groupId = "org.clojure"
-    , artifactId = "clojure"
-    , textArtifactVersion = "1.12.0-master-SNAPSHOT"
-    , scopes = ["test"]
-    , isDirect = True
-    , isOptional = False
-    }
+depGraphToPluginOutputSpec :: Spec
+depGraphToPluginOutputSpec =
+  describe "depGraphToPluginOutput" $ do
+    it "should convert artifacts and edges, marking the graph's roots as direct" $
+      depGraphToPluginOutput expectedAggregateGraph `shouldBe` expectedAggregateOutput
 
-complexTextArtifact :: Tree TextArtifact
-complexTextArtifact =
-  Node
-    TextArtifact
-      { artifactText = "org.clojure:test.generative:1.0.0"
-      , groupId = "org.clojure"
-      , artifactId = "test.generative"
-      , textArtifactVersion = "1.0.0"
-      , scopes = ["test"]
-      , isDirect = True
-      , isOptional = False
-      }
-    [ Node
-        TextArtifact
-          { artifactText = "org.fake:fake-pkg:1.0.0"
-          , groupId = "org.fake"
-          , artifactId = "fake-pkg"
-          , textArtifactVersion = "1.0.0"
-          , scopes = ["compile"]
-          , isDirect = False
-          , isOptional = True
-          }
-        []
-    , Node
-        TextArtifact
-          { artifactText = "org.foo:bar:1.0.0"
-          , groupId = "org.foo"
-          , artifactId = "bar"
-          , textArtifactVersion = "1.0.0"
-          , isDirect = False
-          , scopes = ["compile"]
-          , isOptional = False
-          }
-        [ Node
-            TextArtifact
-              { artifactText = "org.baz:buzz:1.0.0"
-              , groupId = "org.baz"
-              , artifactId = "buzz"
-              , textArtifactVersion = "1.0.0"
-              , isDirect = False
-              , scopes = ["test"]
-              , isOptional = False
-              }
-            []
-        ]
-    , Node
-        TextArtifact
-          { artifactText = "org.clojure:data.generators:1.0.0"
-          , groupId = "org.clojure"
-          , artifactId = "data.generators"
-          , textArtifactVersion = "1.0.0"
-          , isDirect = False
-          , scopes = ["test"]
-          , isOptional = False
-          }
-        []
-    ]
+    it "should keep a root direct when only a recovered duplicate edge points at it" $ do
+      let recovered = DepGraphEdge "junit:junit:jar" "org.example:mod-c:jar" "OMITTED_FOR_DUPLICATE"
+          output = depGraphToPluginOutput expectedAggregateGraph{graphEdges = graphEdges expectedAggregateGraph <> [recovered]}
+      outArtifacts output `shouldBe` outArtifacts expectedAggregateOutput
+      outEdges output `shouldBe` outEdges expectedAggregateOutput <> [Edge 2 4]
 
-complexPluginOutputArtifacts :: PluginOutput
-complexPluginOutputArtifacts =
-  PluginOutput
-    { outArtifacts =
-        [ Artifact
-            { artifactNumericId = 0
-            , artifactGroupId = "org.clojure"
-            , artifactArtifactId = "data.generators"
-            , artifactVersion = "1.0.0"
-            , artifactScopes = ["test"]
-            , artifactOptional = False
-            , artifactIsDirect = False
-            }
-        , Artifact
-            { artifactNumericId = 1
-            , artifactGroupId = "org.baz"
-            , artifactArtifactId = "buzz"
-            , artifactVersion = "1.0.0"
-            , artifactScopes = ["test"]
-            , artifactOptional = False
-            , artifactIsDirect = False
-            }
-        , Artifact
-            { artifactNumericId = 2
-            , artifactGroupId = "org.foo"
-            , artifactArtifactId = "bar"
-            , artifactVersion = "1.0.0"
-            , artifactScopes = ["compile"]
-            , artifactOptional = False
-            , artifactIsDirect = False
-            }
-        , Artifact
-            { artifactNumericId = 3
-            , artifactGroupId = "org.fake"
-            , artifactArtifactId = "fake-pkg"
-            , artifactVersion = "1.0.0"
-            , artifactScopes = ["compile"]
-            , artifactOptional = True
-            , artifactIsDirect = False
-            }
-        , Artifact
-            { artifactNumericId = 4
-            , artifactGroupId = "org.clojure"
-            , artifactArtifactId = "test.generative"
-            , artifactVersion = "1.0.0"
-            , artifactScopes = ["test"]
-            , artifactOptional = False
-            , artifactIsDirect = True
-            }
-        ]
-    , outEdges =
-        [ Edge 2 1
-        , Edge 4 3
-        , Edge 4 2
-        , Edge 4 0
-        ]
-    }
-
-textArtifactConversionSpec :: Spec
-textArtifactConversionSpec =
-  describe "Maven text artifact -> PluginOutput conversion" $ do
-    it' "Converts a single TextArtifact correctly" $ do
-      pluginOutput <- textArtifactToPluginOutput [Node singleTextArtifact []]
-      pluginOutput
-        `shouldBe'` PluginOutput
-          { outArtifacts = [simpleArtifact]
-          , outEdges = []
-          }
-
-    it' "Converts a more complex TextArtifact correctly" $ do
-      PluginOutput{outArtifacts = resArts, outEdges = resEdges} <- textArtifactToPluginOutput [complexTextArtifact]
-      resArts `shouldMatchList'` (outArtifacts complexPluginOutputArtifacts)
-      resEdges `shouldMatchList'` (outEdges complexPluginOutputArtifacts)
-
-    it' "should correctly include dependency with multiple scopes" $ do
-      let maybeArtifactTree = mkTreeTextArtifact depWithMultipleScopes
-      case maybeArtifactTree of
-        Nothing -> expectationFailure' "could not parse raw tree output!"
-        Just tree' -> do
-          PluginOutput{outArtifacts = resArts} <- textArtifactToPluginOutput [tree']
-          resArts `shouldContain'` [kafkaClientCompile]
-          resArts `shouldContain'` [kafkaClientTest]
-
-simpleArtifact :: Artifact
-simpleArtifact =
-  Artifact
-    { artifactNumericId = 0
-    , artifactGroupId = "org.clojure"
-    , artifactArtifactId = "clojure"
-    , artifactVersion = "1.12.0-master-SNAPSHOT"
-    , artifactOptional = False
-    , artifactScopes = ["test"]
-    , artifactIsDirect = True
-    }
-
-mkTreeTextArtifact :: Text -> Maybe (Tree TextArtifact)
-mkTreeTextArtifact = parseMaybe parseTextArtifact
-
-depWithMultipleScopes :: Text
-depWithMultipleScopes =
-  [r|com.mycompany.app:my-app:1.0-SNAPSHOT:compile
-+- junit:junit:4.11:test
-|  \- org.hamcrest:hamcrest-core:1.3:test
-+- org.apache.kafka:kafka-clients:3.0.2:compile
-|  +- com.github.luben:zstd-jni:1.5.0-2:runtime
-|  +- org.lz4:lz4-java:1.7.1:runtime
-|  +- org.xerial.snappy:snappy-java:1.1.8.1:runtime
-|  \- org.slf4j:slf4j-api:1.7.30:runtime
-+- org.apache.kafka:kafka-clients:3.0.2:test
-\- joda-time:joda-time:2.9.2:compile|]
-
-kafkaClientCompile :: Artifact
-kafkaClientCompile = Artifact 6 "org.apache.kafka" "kafka-clients" "3.0.2" ["compile"] False False
-
-kafkaClientTest :: Artifact
-kafkaClientTest = kafkaClientCompile{artifactNumericId = 1, artifactScopes = ["test"]}
+    it "should emit an edge once when it is both included and recovered" $ do
+      let recovered = DepGraphEdge "org.example:mod-a:jar" "junit:junit:jar" "OMITTED_FOR_DUPLICATE"
+      depGraphToPluginOutput expectedAggregateGraph{graphEdges = graphEdges expectedAggregateGraph <> [recovered]}
+        `shouldBe` expectedAggregateOutput
 
 -- | depgraph JSON with @showDuplicates=true@. The numeric ids deliberately do
 -- not line up: depgraph numbers artifacts and edge endpoints independently, so
@@ -592,22 +406,25 @@ verboseGraphJson =
   ]
 }|]
 
-expectedVerboseGraph :: VerboseGraph
+expectedVerboseGraph :: DepGraph
 expectedVerboseGraph =
-  VerboseGraph
-    { verboseArtifacts =
-        [ VerboseArtifact "org.example:app:jar" "org.example" "app" "1.0.0"
-        , VerboseArtifact "org.apache.poi:poi-ooxml:jar" "org.apache.poi" "poi-ooxml" "5.2.5"
-        , VerboseArtifact "org.apache.logging.log4j:log4j-api:jar" "org.apache.logging.log4j" "log4j-api" "2.21.1"
-        , VerboseArtifact "org.apache.logging.log4j:log4j-core:jar" "org.apache.logging.log4j" "log4j-core" "2.21.1"
+  DepGraph
+    { graphArtifacts =
+        [ DepGraphArtifact "org.example:app:jar" "org.example" "app" "1.0.0" [] False
+        , DepGraphArtifact "org.apache.poi:poi-ooxml:jar" "org.apache.poi" "poi-ooxml" "5.2.5" ["compile"] False
+        , DepGraphArtifact "org.apache.logging.log4j:log4j-api:jar" "org.apache.logging.log4j" "log4j-api" "2.21.1" ["compile"] False
+        , DepGraphArtifact "org.apache.logging.log4j:log4j-core:jar" "org.apache.logging.log4j" "log4j-core" "2.21.1" ["compile"] False
         ]
-    , verboseEdges =
-        [ VerboseEdge "org.example:app:jar" "org.apache.poi:poi-ooxml:jar" "INCLUDED"
-        , VerboseEdge "org.example:app:jar" "org.apache.logging.log4j:log4j-core:jar" "INCLUDED"
-        , VerboseEdge "org.apache.poi:poi-ooxml:jar" "org.apache.logging.log4j:log4j-api:jar" "INCLUDED"
-        , VerboseEdge "org.apache.logging.log4j:log4j-core:jar" "org.apache.logging.log4j:log4j-api:jar" "OMITTED_FOR_DUPLICATE"
+    , graphEdges =
+        [ DepGraphEdge "org.example:app:jar" "org.apache.poi:poi-ooxml:jar" "INCLUDED"
+        , DepGraphEdge "org.example:app:jar" "org.apache.logging.log4j:log4j-core:jar" "INCLUDED"
+        , DepGraphEdge "org.apache.poi:poi-ooxml:jar" "org.apache.logging.log4j:log4j-api:jar" "INCLUDED"
+        , log4jCoreToApi
         ]
     }
+
+log4jCoreToApi :: DepGraphEdge
+log4jCoreToApi = DepGraphEdge "org.apache.logging.log4j:log4j-core:jar" "org.apache.logging.log4j:log4j-api:jar" "OMITTED_FOR_DUPLICATE"
 
 -- | A graph that no closure module is expected to produce; used to detect when
 -- the tree-walk fallback ran (it is the only thing that could find a file with
@@ -623,11 +440,11 @@ decoyGraphJson =
   "dependencies": []
 }|]
 
-decoyGraph :: VerboseGraph
+decoyGraph :: DepGraph
 decoyGraph =
-  VerboseGraph
-    { verboseArtifacts = [VerboseArtifact "org.decoy:stray:jar" "org.decoy" "stray" "0.0.1"]
-    , verboseEdges = []
+  DepGraph
+    { graphArtifacts = [DepGraphArtifact "org.decoy:stray:jar" "org.decoy" "stray" "0.0.1" [] False]
+    , graphEdges = []
     }
 
 verboseGraphParsingSpec :: Spec
@@ -636,56 +453,71 @@ verboseGraphParsingSpec =
     it "should parse the depgraph plugin's json format" $
       eitherDecode verboseGraphJson `shouldBe` Right expectedVerboseGraph
 
--- Aggregate output for the same build, with its own unrelated numeric ids.
-mkAggregateArtifact :: Int -> Text -> Text -> Text -> Bool -> Artifact
-mkAggregateArtifact numericId groupId artifactId version isDirect =
-  Artifact
-    { artifactNumericId = numericId
-    , artifactGroupId = groupId
-    , artifactArtifactId = artifactId
-    , artifactVersion = version
-    , artifactScopes = ["compile"]
-    , artifactOptional = False
-    , artifactIsDirect = isDirect
+-- | The aggregate graph for the same build as 'expectedVerboseGraph'.
+aggregateGraph :: DepGraph
+aggregateGraph =
+  DepGraph
+    { graphArtifacts =
+        [ DepGraphArtifact "org.apache.poi:poi-ooxml:jar" "org.apache.poi" "poi-ooxml" "5.2.5" ["compile"] False
+        , DepGraphArtifact "org.apache.logging.log4j:log4j-api:jar" "org.apache.logging.log4j" "log4j-api" "2.21.1" ["compile"] False
+        , DepGraphArtifact "org.apache.logging.log4j:log4j-core:jar" "org.apache.logging.log4j" "log4j-core" "2.21.1" ["compile"] False
+        ]
+    , graphEdges = [poiToLog4jApi]
     }
 
-aggregateOutput :: PluginOutput
-aggregateOutput =
-  PluginOutput
-    { outArtifacts =
-        [ mkAggregateArtifact 10 "org.apache.poi" "poi-ooxml" "5.2.5" True
-        , mkAggregateArtifact 11 "org.apache.logging.log4j" "log4j-api" "2.21.1" False
-        , mkAggregateArtifact 12 "org.apache.logging.log4j" "log4j-core" "2.21.1" True
-        ]
-    , outEdges = [Edge 10 11]
-    }
+poiToLog4jApi :: DepGraphEdge
+poiToLog4jApi = DepGraphEdge "org.apache.poi:poi-ooxml:jar" "org.apache.logging.log4j:log4j-api:jar" "INCLUDED"
 
 augmentWithDuplicateEdgesSpec :: Spec
 augmentWithDuplicateEdgesSpec =
   describe "augmentWithDuplicateEdges" $ do
     it "should add duplicate-resolved edges between existing artifacts" $
-      outEdges (augmentWithDuplicateEdges aggregateOutput [expectedVerboseGraph])
-        `shouldBe` [Edge 10 11, Edge 12 11]
+      graphEdges (augmentWithDuplicateEdges aggregateGraph [expectedVerboseGraph])
+        `shouldBe` [poiToLog4jApi, log4jCoreToApi]
 
     it "should not modify artifacts" $
-      outArtifacts (augmentWithDuplicateEdges aggregateOutput [expectedVerboseGraph])
-        `shouldBe` outArtifacts aggregateOutput
+      graphArtifacts (augmentWithDuplicateEdges aggregateGraph [expectedVerboseGraph])
+        `shouldBe` graphArtifacts aggregateGraph
 
-    it "should ignore included edges and artifacts absent from the aggregate output" $ do
+    it "should ignore included edges and artifacts absent from the aggregate graph" $ do
       let onlyIncluded =
             expectedVerboseGraph
-              { verboseEdges =
-                  [ VerboseEdge "org.example:app:jar" "org.apache.poi:poi-ooxml:jar" "INCLUDED"
-                  , VerboseEdge "org.apache.poi:poi-ooxml:jar" "org.apache.logging.log4j:log4j-api:jar" "INCLUDED"
+              { graphEdges =
+                  [ DepGraphEdge "org.example:app:jar" "org.apache.poi:poi-ooxml:jar" "INCLUDED"
+                  , DepGraphEdge "org.apache.poi:poi-ooxml:jar" "org.apache.logging.log4j:log4j-api:jar" "INCLUDED"
+                  , DepGraphEdge "org.example:app:jar" "org.apache.logging.log4j:log4j-api:jar" "OMITTED_FOR_DUPLICATE"
                   ]
               }
-      outEdges (augmentWithDuplicateEdges aggregateOutput [onlyIncluded])
-        `shouldBe` outEdges aggregateOutput
+      augmentWithDuplicateEdges aggregateGraph [onlyIncluded] `shouldBe` aggregateGraph
+
+    it "should ignore edges omitted for a version conflict" $ do
+      let conflict = expectedVerboseGraph{graphEdges = [log4jCoreToApi{graphEdgeResolution = "OMITTED_FOR_CONFLICT"}]}
+      augmentWithDuplicateEdges aggregateGraph [conflict] `shouldBe` aggregateGraph
 
     it "should not duplicate an edge that already exists" $ do
-      let alreadyPresent = aggregateOutput{outEdges = [Edge 10 11, Edge 12 11]}
-      outEdges (augmentWithDuplicateEdges alreadyPresent [expectedVerboseGraph])
-        `shouldBe` [Edge 10 11, Edge 12 11]
+      let alreadyPresent = aggregateGraph{graphEdges = [poiToLog4jApi, log4jCoreToApi{graphEdgeResolution = "INCLUDED"}]}
+      augmentWithDuplicateEdges alreadyPresent [expectedVerboseGraph, expectedVerboseGraph] `shouldBe` alreadyPresent
+
+    it "should add an edge once when several modules report it" $
+      graphEdges (augmentWithDuplicateEdges aggregateGraph [expectedVerboseGraph, expectedVerboseGraph])
+        `shouldBe` [poiToLog4jApi, log4jCoreToApi]
 
     it "should do nothing without verbose graphs" $
-      augmentWithDuplicateEdges aggregateOutput [] `shouldBe` aggregateOutput
+      augmentWithDuplicateEdges aggregateGraph [] `shouldBe` aggregateGraph
+
+    -- A jar and the test-jar of the same package share a group, artifact and
+    -- version; an edge recovered for one must not land on the other.
+    it "should attach an edge to the jar and not to the test-jar of the same package" $ do
+      let jar = DepGraphArtifact "org.example:lib:jar" "org.example" "lib" "1.0.0" ["compile"] False
+          testJar = DepGraphArtifact "org.example:lib:test-jar:tests" "org.example" "lib" "1.0.0" ["test"] False
+          shared = DepGraphArtifact "org.example:shared:jar" "org.example" "shared" "1.0.0" ["compile"] False
+          jarToShared = DepGraphEdge "org.example:lib:jar" "org.example:shared:jar" "OMITTED_FOR_DUPLICATE"
+          verbose = DepGraph{graphArtifacts = [jar, testJar, shared], graphEdges = [jarToShared]}
+      graphEdges (augmentWithDuplicateEdges (DepGraph [jar, testJar, shared] []) [verbose]) `shouldBe` [jarToShared]
+      graphEdges (augmentWithDuplicateEdges (DepGraph [testJar, jar, shared] []) [verbose]) `shouldBe` [jarToShared]
+      graphEdges (augmentWithDuplicateEdges (DepGraph [testJar, shared] []) [verbose]) `shouldBe` []
+
+    it "should ignore an edge whose artifact resolved to a different version in the module" $ do
+      let olderApi = DepGraphArtifact "org.apache.logging.log4j:log4j-api:jar" "org.apache.logging.log4j" "log4j-api" "2.20.0" ["compile"] False
+          verbose = expectedVerboseGraph{graphArtifacts = olderApi : filter ((/= graphArtifactId olderApi) . graphArtifactId) (graphArtifacts expectedVerboseGraph)}
+      augmentWithDuplicateEdges aggregateGraph [verbose] `shouldBe` aggregateGraph

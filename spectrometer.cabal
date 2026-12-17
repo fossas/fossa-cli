@@ -484,7 +484,6 @@ library
     Strategy.Maven.DepTree
     Strategy.Maven.Plugin
     Strategy.Maven.PluginStrategy
-    Strategy.Maven.PluginTree
     Strategy.Maven.Pom
     Strategy.Maven.Pom.Closure
     Strategy.Maven.Pom.PomFile
@@ -722,7 +721,6 @@ test-suite unit-tests
     Maven.DepTreeSpec
     Maven.PluginSpec
     Maven.PluginStrategySpec
-    Maven.PluginTreeSpec
     Maven.PomClosureSpec
     Maven.PomStrategySpec
     Maven.StaticAnalysisSpec
