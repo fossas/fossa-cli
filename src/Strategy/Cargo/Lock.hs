@@ -81,10 +81,13 @@ data CargoPackage = CargoPackage
   }
   deriving (Eq, Show)
 
--- | A single entry of a [[package]] "dependencies" array.
+-- | A single entry of a [[package]] "dependencies" array. A v1-style
+-- full @"name version (source)"@ entry carries its source; a compact entry
+-- has 'Nothing'.
 data CargoDependency = CargoDependency
   { depName :: Text
   , depVersion :: Maybe Text
+  , depSource :: Maybe Text
   }
   deriving (Eq, Show)
 
@@ -158,29 +161,32 @@ versionWarnings version
       ]
   | otherwise = []
 
--- | Split a "dependencies" entry into name and optional version, stripping a
--- trailing parenthesized source suffix first: "ansi_term" -> Nothing,
--- "ansi_term 0.12.1" -> Just "0.12.1".
+-- | Split a "dependencies" entry into name, optional version, and optional
+-- source, stripping a trailing parenthesized source suffix first:
+-- "ansi_term" -> no version, "ansi_term 0.12.1" -> version 0.12.1,
+-- "bar 0.1.0 (registry+https://…)" -> version 0.1.0 and that source.
 parseDependencyString :: Text -> CargoDependency
 parseDependencyString s =
-  let plain = stripSourceSuffix s
+  let (plain, source) = splitSourceSuffix s
       (prefix, version) = Text.breakOnEnd " " plain
    in if Text.null prefix
-        then CargoDependency plain Nothing
-        else CargoDependency (Text.stripEnd prefix) (Just version)
+        then CargoDependency plain Nothing source
+        else CargoDependency (Text.stripEnd prefix) (Just version) source
 
--- | Strip a trailing parenthesized source suffix from a "dependencies" entry;
--- an entry without a well-formed "(…)" group is returned unchanged.
-stripSourceSuffix :: Text -> Text
-stripSourceSuffix s =
+-- | Split a trailing parenthesized source suffix off a "dependencies" entry,
+-- returning the name/version text and the source. A malformed or unbalanced
+-- parentheses suffix is treated as no suffix (the original text unchanged,
+-- 'Nothing').
+splitSourceSuffix :: Text -> (Text, Maybe Text)
+splitSourceSuffix s =
   case Text.stripSuffix ")" s of
-    Nothing -> s
+    Nothing -> (s, Nothing)
     Just t ->
-      let (beforeParen, _) = Text.breakOnEnd "(" t
+      let (beforeParen, source) = Text.breakOnEnd "(" t
           -- 'breakOnEnd' keeps the needle in its first component: drop the
           -- " (" that opens the source suffix.
           nameVer = fromMaybe beforeParen (Text.stripSuffix " (" beforeParen)
-       in if Text.null nameVer then s else nameVer
+       in if Text.null nameVer then (s, Nothing) else (nameVer, Just source)
 
 -- ===========================================================================
 -- Workspace manifest analysis
@@ -815,18 +821,46 @@ lockfileToDeps emitGitBackedLocators manifestDir lock =
         <> " references package(s) that match no [[package]] entry; omitted from the dependency graph: "
         <> Text.intercalate ", " unresolvable
 
+-- | Resolve a "dependencies" entry to the [[package]] it refers to.
+--
+-- A pinned version matches packages of that exact name and version only (no
+-- name-only fallback). An unpinned entry matches by name. A source suffix
+-- restricts the match to that source (exact first, then ignoring a trailing
+-- @#fragment@ since git packages carry the commit in their source while the
+-- dependency entry may omit it). Ambiguity or no match yields 'Nothing'.
+resolveDepPackage :: [CargoPackage] -> CargoDependency -> Maybe CargoPackage
+resolveDepPackage packages dep =
+  case candidates of
+    [p] -> Just p
+    _ -> Nothing
+  where
+    base =
+      filter
+        ( \p ->
+            packageName p == depName dep
+              && case depVersion dep of
+                Just v -> packageVersion p == Just v
+                Nothing -> True
+        )
+        packages
+    candidates = case depSource dep of
+      Just s ->
+        let exact = filter ((== Just s) . packageSource) base
+         in if null exact
+              then filter ((== Just (stripFragment s)) . fmap stripFragment . packageSource) base
+              else exact
+      Nothing -> base
+    stripFragment = fst . breakOn "#"
+
 -- | Names of @Cargo.lock@ "dependencies" entries that match no [[package]]
--- entry (neither by name and version nor by name alone). Unresolvable
--- references are omitted from the graph built by 'lockfileToMetadata' rather
--- than rendered as a phantom vertex with an empty source; this exposes their
--- names so the monadic callers can warn. Deduplicated, in first-occurrence
--- order.
+-- entry (see 'resolveDepPackage'). Unresolvable references are omitted from
+-- the graph built by 'lockfileToMetadata' rather than rendered as a phantom
+-- vertex with an empty source; this exposes their names so the monadic callers
+-- can warn. Deduplicated, in first-occurrence order.
 unresolvableDeps :: CargoLock -> [CrateName]
 unresolvableDeps lock =
   let packages = lockPackages lock
-      nameVers = Set.fromList (map (\p -> (packageName p, fromMaybe "*" (packageVersion p))) packages)
-      names = Set.fromList (map packageName packages)
-      resolves dep = Set.member (depName dep, fromMaybe "*" (depVersion dep)) nameVers || Set.member (depName dep) names
+      resolves dep = isJust (resolveDepPackage packages dep)
    in nub (map depName (concatMap (filter (not . resolves) . packageDependencies) packages))
 
 -- | Rebuild a 'CargoMetadata' from a parsed 'CargoLock' plus workspace manifest
@@ -904,13 +938,10 @@ lockfileToMetadata lock members analysis =
 
     labeled = map (\p -> (p, pkgIdentity p)) (lockPackages lock)
 
-    -- (name, version) -> PackageId, for resolving "name version" dep strings.
-    pidByNameVer =
-      Map.fromList
-        (map (\(p, (pid, _)) -> ((packageName p, fromMaybe "*" (packageVersion p)), pid)) labeled)
-
-    -- name -> [PackageId], a fallback for references that don't pin a version.
-    pidByName = Map.fromListWith (++) (map (\(p, (pid, _)) -> (packageName p, [pid])) labeled)
+    -- (name, version, source) -> PackageId, keyed identically to the matched
+    -- package so 'resolveDepPackage' picks the same entry.
+    pkgKey p = (packageName p, fromMaybe "*" (packageVersion p), packageSource p)
+    pidByKey = Map.fromList (map (\(p, (pid, _)) -> (pkgKey p, pid)) labeled)
 
     packages =
       map
@@ -972,13 +1003,9 @@ lockfileToMetadata lock members analysis =
             _ -> [prodNdk]
 
     resolveTarget :: CargoDependency -> Maybe PackageId
-    resolveTarget dep =
-      case Map.lookup (depName dep, fromMaybe "*" (depVersion dep)) pidByNameVer of
-        Just pid -> Just pid
-        Nothing ->
-          case Map.lookup (depName dep) pidByName of
-            Just (pid : _) -> Just pid
-            _ -> Nothing
+    resolveTarget dep = do
+      p <- resolveDepPackage (lockPackages lock) dep
+      Map.lookup (pkgKey p) pidByKey
 
     -- Declared dependency kinds for a member edge, as a set of 'DepKind's.
     -- Empty for a non-member parent (its edges inherit the child's propagated

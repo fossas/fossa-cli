@@ -37,7 +37,7 @@ gitDepASource = "git+https://github.com/example/git_dep_a?tag=v1.0.0#abc123def45
 gitDepBSource :: Text
 gitDepBSource = "git+https://github.com/example/git_dep_b#def456abc7890123456789012345678901234abcd"
 
-mkDep :: Text -> Maybe Text -> CargoDependency
+mkDep :: Text -> Maybe Text -> Maybe Text -> CargoDependency
 mkDep = CargoDependency
 
 mkPkg :: Text -> Maybe Text -> Maybe Text -> Maybe Text -> [CargoDependency] -> CargoPackage
@@ -62,16 +62,16 @@ expectedV3 =
             (Just "0.1.0")
             Nothing
             Nothing
-            [ mkDep "clap" (Just "2.33.0")
-            , mkDep "my_local_lib" Nothing
+            [ mkDep "clap" (Just "2.33.0") Nothing
+            , mkDep "my_local_lib" Nothing Nothing
             ]
         , mkPkg
             "clap"
             (Just "2.33.0")
             (Just registrySource)
             (Just "b1f5388f38ba8b63a4c1c94a0f11945f67330b630664e38827200af0852c104a")
-            [ mkDep "ansi_term" (Just "0.11.0")
-            , mkDep "winapi" (Just "0.3.8")
+            [ mkDep "ansi_term" (Just "0.11.0") Nothing
+            , mkDep "winapi" (Just "0.3.8") Nothing
             ]
         , mkPkg
             "winapi"
@@ -85,7 +85,7 @@ expectedV3 =
             (Just "0.1.0")
             Nothing
             Nothing
-            [mkDep "clap" (Just "2.33.0")]
+            [mkDep "clap" (Just "2.33.0") Nothing]
         ]
     }
 
@@ -101,16 +101,16 @@ expectedV4 =
             (Just "0.1.0")
             Nothing
             Nothing
-            [ mkDep "clap" (Just "2.33.0")
-            , mkDep "git_dep_a" Nothing
-            , mkDep "git_dep_b" Nothing
+            [ mkDep "clap" (Just "2.33.0") Nothing
+            , mkDep "git_dep_a" Nothing Nothing
+            , mkDep "git_dep_b" Nothing Nothing
             ]
         , mkPkg
             "clap"
             (Just "2.33.0")
             (Just registrySource)
             (Just "b1f5388f38ba8b63a4c1c94a0f11945f67330b630664e38827200af0852c104a")
-            [mkDep "ansi_term" (Just "0.12.1")]
+            [mkDep "ansi_term" (Just "0.12.1") Nothing]
         , mkPkg
             "ansi_term"
             (Just "0.12.1")
@@ -181,15 +181,35 @@ depStringSpec =
   describe "parseDependencyString" $ do
     it "should parse a bare name" $
       parseDependencyString "ansi_term"
-        `shouldBe` CargoDependency "ansi_term" Nothing
+        `shouldBe` CargoDependency "ansi_term" Nothing Nothing
 
     it "should parse a disambiguated name + version" $
       parseDependencyString "ansi_term 0.12.1"
-        `shouldBe` CargoDependency "ansi_term" (Just "0.12.1")
+        `shouldBe` CargoDependency "ansi_term" (Just "0.12.1") Nothing
 
     it "should split on the last space when there is more than one" $
       parseDependencyString "my dep 1.0.0"
-        `shouldBe` CargoDependency "my dep" (Just "1.0.0")
+        `shouldBe` CargoDependency "my dep" (Just "1.0.0") Nothing
+
+    it "should keep a trailing parenthesized source suffix" $
+      parseDependencyString "foo 1.2.3 (git+https://example.com/repo#abc1234)"
+        `shouldBe` CargoDependency "foo" (Just "1.2.3") (Just "git+https://example.com/repo#abc1234")
+
+    it "should keep a registry source suffix" $
+      parseDependencyString "bar 0.1.0 (registry+https://github.com/rust-lang/crates.io-index)"
+        `shouldBe` CargoDependency "bar" (Just "0.1.0") (Just registrySource)
+
+    it "should treat a lone closing parenthesis as no suffix" $
+      parseDependencyString "foo)"
+        `shouldBe` CargoDependency "foo)" Nothing Nothing
+
+    it "should treat an unclosed suffix as no suffix" $
+      parseDependencyString "foo 1.0.0 ("
+        `shouldBe` CargoDependency "foo 1.0.0" (Just "(") Nothing
+
+    it "should treat a missing closing parenthesis as no suffix" $
+      parseDependencyString "foo 1.0.0 (reg"
+        `shouldBe` CargoDependency "foo 1.0.0" (Just "(reg") Nothing
 
 errorSpec :: Spec
 errorSpec = do
@@ -283,7 +303,7 @@ legacySpec = do
 
     it "should parse the full name-version-source dependency string" $
       case lookupPkg result "my_project" of
-        Just pkg -> packageDependencies pkg `shouldBe` [mkDep "bar" (Just "0.1.0")]
+        Just pkg -> packageDependencies pkg `shouldBe` [mkDep "bar" (Just "0.1.0") (Just registrySource)]
         Nothing -> expectationFailure "my_project not found"
 
     it "should keep v1 packages checksum-less (checksums live in [metadata])" $
@@ -306,7 +326,7 @@ legacySpec = do
 
     it "should parse a compact dependency string without a version" $
       case lookupPkg result "my_project" of
-        Just pkg -> packageDependencies pkg `shouldBe` [mkDep "bar" Nothing]
+        Just pkg -> packageDependencies pkg `shouldBe` [mkDep "bar" Nothing Nothing]
         Nothing -> expectationFailure "my_project not found"
 
     it "should keep the inline checksum of a v2 package" $
@@ -334,7 +354,7 @@ legacySpec = do
 
     it "should parse the [root] package's source-suffixed dependency string" $
       case lookupPkg result "my_project" of
-        Just pkg -> packageDependencies pkg `shouldBe` [mkDep "bar" (Just "0.1.0")]
+        Just pkg -> packageDependencies pkg `shouldBe` [mkDep "bar" (Just "0.1.0") (Just registrySource)]
         Nothing -> expectationFailure "my_project not found"
 
     it "should surface no warnings for a [root] layout lockfile" $

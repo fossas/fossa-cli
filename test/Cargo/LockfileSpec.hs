@@ -74,6 +74,7 @@ spec = do
   kindAnalysisSpecs
   reqSatisfiesSpecs
   unresolvableDepsSpecs
+  resolutionSpecs
   sourceSuffixSpecs
   goldenConversionSpecs
   propagationSpecs
@@ -306,7 +307,7 @@ sourceSuffixSpecs =
   describe "source-suffixed dependencies entries" $ do
     it "strips a trailing parenthesized source suffix before splitting" $ do
       parseDependencyString "foo 1.2.3 (git+https://example.com/repo#abc1234)"
-        `shouldBe` CargoDependency "foo" (Just "1.2.3")
+        `shouldBe` CargoDependency "foo" (Just "1.2.3") (Just "git+https://example.com/repo#abc1234")
 
     it' "a source-suffixed entry resolves to its [[package]] without omission or phantom" $ do
       root <- sendIO $ makeAbsolute $(mkRelDir "test/Cargo/testdata/source_suffix")
@@ -326,6 +327,119 @@ sourceSuffixSpecs =
                   ]
                   [appPid]
                   (Resolve [ResolveNode appPid [NodeDependency fooPid [nullKind]], ResolveNode fooPid []])
+          meta `shouldBe'` expected
+
+-- ===========================================================================
+-- Name + version + source resolution
+
+twoSourceLock :: Text
+twoSourceLock =
+  "version = 3\n"
+    <> "\n[[package]]\nname = \"app\"\nversion = \"0.1.0\"\ndependencies = [\"foo 1.0.0 ("
+    <> registrySource
+    <> ")\", \"foo 1.0.0 (git+https://github.com/x/foo#abc123)\"]\n"
+    <> "\n[[package]]\nname = \"foo\"\nversion = \"1.0.0\"\nsource = \""
+    <> registrySource
+    <> "\"\nchecksum = \"aa\"\n"
+    <> "\n[[package]]\nname = \"foo\"\nversion = \"1.0.0\"\nsource = \"git+https://github.com/x/foo#abc123\"\n"
+
+ambiguousSourceLock :: Text
+ambiguousSourceLock =
+  "version = 3\n"
+    <> "\n[[package]]\nname = \"app\"\nversion = \"0.1.0\"\ndependencies = [\"foo 1.0.0\"]\n"
+    <> "\n[[package]]\nname = \"foo\"\nversion = \"1.0.0\"\nsource = \""
+    <> registrySource
+    <> "\"\nchecksum = \"aa\"\n"
+    <> "\n[[package]]\nname = \"foo\"\nversion = \"1.0.0\"\nsource = \"git+https://github.com/x/foo#abc123\"\n"
+
+pinnedAbsentLock :: Text
+pinnedAbsentLock =
+  "version = 3\n"
+    <> "\n[[package]]\nname = \"app\"\nversion = \"0.1.0\"\ndependencies = [\"ansi_term 0.13.0\"]\n"
+    <> "\n[[package]]\nname = \"ansi_term\"\nversion = \"0.12.1\"\nsource = \""
+    <> registrySource
+    <> "\"\nchecksum = \"bb\"\n"
+
+resolutionSpecs :: Spec
+resolutionSpecs =
+  describe "name + version + source resolution" $ do
+    it' "same name+version from two sources resolves each source-suffixed ref distinctly" $ do
+      root <- sendIO $ makeAbsolute $(mkRelDir "test/Cargo/testdata/source_suffix")
+      members <- enumerateWorkspaceMembers root
+      analysis <- analyzeManifests root members
+      case parseCargoLock twoSourceLock of
+        Left err -> expectationFailure' ("parseCargoLock failed: " ++ show err)
+        Right lock -> do
+          unresolvableDeps lock `shouldBe'` []
+          let appPid = PackageId "app" "0.1.0" (sourceUrl "path+file://" root)
+              regPid = mkPkgId "foo" "1.0.0"
+              gitPid = PackageId "foo" "1.0.0" "git+https://github.com/x/foo"
+              meta = lockfileToMetadata lock members analysis
+              expected =
+                CargoMetadata
+                  [ Package "app" "0.1.0" appPid Nothing Nothing [] Nothing
+                  , Package "foo" "1.0.0" regPid Nothing Nothing [] (Just registrySource)
+                  , Package "foo" "1.0.0" gitPid Nothing Nothing [] (Just "git+https://github.com/x/foo#abc123")
+                  ]
+                  [appPid]
+                  ( Resolve
+                      [ ResolveNode appPid [NodeDependency regPid [nullKind], NodeDependency gitPid [nullKind]]
+                      , ResolveNode regPid []
+                      , ResolveNode gitPid []
+                      ]
+                  )
+          meta `shouldBe'` expected
+
+    it' "an unsourced ref matching two same name+version packages is ambiguous and omitted" $ do
+      root <- sendIO $ makeAbsolute $(mkRelDir "test/Cargo/testdata/source_suffix")
+      members <- enumerateWorkspaceMembers root
+      analysis <- analyzeManifests root members
+      case parseCargoLock ambiguousSourceLock of
+        Left err -> expectationFailure' ("parseCargoLock failed: " ++ show err)
+        Right lock -> do
+          unresolvableDeps lock `shouldBe'` ["foo"]
+          let appPid = PackageId "app" "0.1.0" (sourceUrl "path+file://" root)
+              regPid = mkPkgId "foo" "1.0.0"
+              gitPid = PackageId "foo" "1.0.0" "git+https://github.com/x/foo"
+              meta = lockfileToMetadata lock members analysis
+              expected =
+                CargoMetadata
+                  [ Package "app" "0.1.0" appPid Nothing Nothing [] Nothing
+                  , Package "foo" "1.0.0" regPid Nothing Nothing [] (Just registrySource)
+                  , Package "foo" "1.0.0" gitPid Nothing Nothing [] (Just "git+https://github.com/x/foo#abc123")
+                  ]
+                  [appPid]
+                  ( Resolve
+                      [ ResolveNode appPid []
+                      , ResolveNode regPid []
+                      , ResolveNode gitPid []
+                      ]
+                  )
+          meta `shouldBe'` expected
+
+    it' "a pinned version absent from the lock is unresolvable and omitted" $ do
+      root <- sendIO $ makeAbsolute $(mkRelDir "test/Cargo/testdata/missing_pinned")
+      members <- enumerateWorkspaceMembers root
+      analysis <- analyzeManifests root members
+      case parseCargoLock pinnedAbsentLock of
+        Left err -> expectationFailure' ("parseCargoLock failed: " ++ show err)
+        Right lock -> do
+          members `shouldBe'` [WorkspaceMember "app" root]
+          unresolvableDeps lock `shouldBe'` ["ansi_term"]
+          let appPid = PackageId "app" "0.1.0" (sourceUrl "path+file://" root)
+              atPid = mkPkgId "ansi_term" "0.12.1"
+              meta = lockfileToMetadata lock members analysis
+              expected =
+                CargoMetadata
+                  [ Package "app" "0.1.0" appPid Nothing Nothing [] Nothing
+                  , Package "ansi_term" "0.12.1" atPid Nothing Nothing [] (Just registrySource)
+                  ]
+                  [appPid]
+                  ( Resolve
+                      [ ResolveNode appPid []
+                      , ResolveNode atPid []
+                      ]
+                  )
           meta `shouldBe'` expected
 
 -- ===========================================================================
