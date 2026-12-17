@@ -10,7 +10,7 @@ import Control.Effect.Lift (sendIO)
 import Data.Map.Strict qualified as Map
 import Data.Maybe (fromMaybe)
 import Data.Set qualified as Set
-import Data.String.Conversion (toText)
+import Data.String.Conversion (toString, toText)
 import Data.Text (Text)
 import Data.Text qualified as Text
 import DepTypes
@@ -18,7 +18,7 @@ import Diag.Result (Result (..), renderSuccess)
 import Effect.Logger (renderIt)
 import GraphUtil
 import Graphing qualified
-import Path (Abs, Dir, Path, mkRelDir, toFilePath, (</>))
+import Path (Abs, Dir, Path, mkRelDir, mkRelFile, toFilePath, (</>))
 import Path.IO (makeAbsolute)
 import Strategy.Cargo
 import Strategy.Cargo.Lock (
@@ -29,14 +29,17 @@ import Strategy.Cargo.Lock (
   WorkspaceMember (..),
   analyzeManifests,
   enumerateWorkspaceMembers,
+  lockfileToDeps,
   lockfileToMetadata,
   parseCargoLock,
   parseDependencyString,
   reqSatisfies,
   unresolvableDeps,
  )
-import Test.Effect (expectationFailure', it', shouldBe', shouldContain', shouldNotContain', shouldSatisfy')
+import System.Directory (createDirectoryIfMissing)
+import Test.Effect (EffectStack, expectationFailure', it', itWithTempDir', shouldBe', shouldContain', shouldNotContain', shouldSatisfy')
 import Test.Hspec (Spec, describe, expectationFailure, it, shouldBe)
+import Types (GraphBreadth (Complete))
 
 registrySource :: Text
 registrySource = "registry+https://github.com/rust-lang/crates.io-index"
@@ -79,6 +82,7 @@ spec = do
   sourceSuffixSpecs
   goldenConversionSpecs
   propagationSpecs
+  lockfileEdgeCaseSpecs
 
 -- ===========================================================================
 -- Workspace member enumeration
@@ -1145,3 +1149,171 @@ propagationSpecs =
                       ]
                   )
           meta `shouldBe'` expected
+
+-- ===========================================================================
+-- Remaining lockfile edge cases
+
+writeTomlAt :: Path Abs Dir -> Text -> EffectStack ()
+writeTomlAt dir contents = do
+  sendIO $ createDirectoryIfMissing True (toFilePath dir)
+  sendIO $ writeFile (toFilePath (dir </> $(mkRelFile "Cargo.toml"))) (toString contents)
+
+nestedPathLock :: Text
+nestedPathLock =
+  "version = 3\n"
+    <> "\n[[package]]\nname = \"app\"\nversion = \"0.1.0\"\ndependencies = [\"pathdep\"]\n"
+    <> "\n[[package]]\nname = \"pathdep\"\nversion = \"0.1.0\"\ndependencies = [\"nested\"]\n"
+    <> "\n[[package]]\nname = \"nested\"\nversion = \"0.1.0\"\n"
+
+versionlessGitLock :: Text
+versionlessGitLock =
+  "version = 3\n"
+    <> "\n[[package]]\nname = \"app\"\nversion = \"0.1.0\"\ndependencies = [\"git_dep_b\", \"git_dep_tagged\"]\n"
+    <> "\n[[package]]\nname = \"git_dep_b\"\nsource = \"git+https://github.com/example/git_dep_b#def456abc7890123456789012345678901234abcd\"\n"
+    <> "\n[[package]]\nname = \"git_dep_tagged\"\nsource = \"git+https://github.com/example/git_dep_tagged?tag=v1.0.0#abc123\"\n"
+
+lockfileEdgeCaseSpecs :: Spec
+lockfileEdgeCaseSpecs =
+  describe "lockfile edge cases" $ do
+    it' "a transitive path dep falls back to file://<name> while its parent gets the real path" $ do
+      root <- sendIO $ makeAbsolute $(mkRelDir "test/Cargo/testdata/nested_path_ws")
+      members <- enumerateWorkspaceMembers root
+      members `shouldBe'` [WorkspaceMember "app" root]
+      analysis <- analyzeManifests root members
+      let pathdepDir = root </> $(mkRelDir "libs/pathdep")
+      Map.lookup "pathdep" (manifestPathDeps analysis) `shouldBe'` Just pathdepDir
+      Map.lookup "nested" (manifestPathDeps analysis) `shouldBe'` Nothing
+      case parseCargoLock nestedPathLock of
+        Left err -> expectationFailure' ("parseCargoLock failed: " ++ show err)
+        Right lock -> do
+          unresolvableDeps lock `shouldBe'` []
+          let appPid = PackageId "app" "0.1.0" (sourceUrl "path+file://" root)
+              pathdepPid = PackageId "pathdep" "0.1.0" (sourceUrl "file://" pathdepDir)
+              nestedPid = PackageId "nested" "0.1.0" "file://nested"
+              meta = lockfileToMetadata lock members analysis
+              expected =
+                CargoMetadata
+                  [ Package "app" "0.1.0" appPid Nothing Nothing [] Nothing
+                  , Package "pathdep" "0.1.0" pathdepPid Nothing Nothing [] Nothing
+                  , Package "nested" "0.1.0" nestedPid Nothing Nothing [] Nothing
+                  ]
+                  [appPid]
+                  ( Resolve
+                      [ ResolveNode appPid [NodeDependency pathdepPid [nullKind]]
+                      , ResolveNode pathdepPid [NodeDependency nestedPid [nullKind]]
+                      , ResolveNode nestedPid []
+                      ]
+                  )
+          meta `shouldBe'` expected
+          let graph = buildGraph False meta
+              pathdepDep = mkDep (normalizedDirPath pathdepDir) "0.1.0" UnresolvedPathType [EnvProduction]
+              nestedDep = mkDep "nested" "0.1.0" UnresolvedPathType [EnvProduction]
+          expectDeps' [pathdepDep, nestedDep] graph
+          expectDirect' [pathdepDep] graph
+          expectEdge' graph pathdepDep nestedDep
+
+    itWithTempDir' "the manifest walk skips hidden directories and node_modules" $ \dir -> do
+      writeTomlAt dir "[workspace]\nmembers = [\"**\"]\n"
+      writeTomlAt (dir </> $(mkRelDir "crates/app")) "[package]\nname = \"app\"\nversion = \"0.1.0\"\n"
+      writeTomlAt (dir </> $(mkRelDir ".hidden")) "[package]\nname = \"hidden\"\nversion = \"0.1.0\"\n"
+      writeTomlAt (dir </> $(mkRelDir "node_modules")) "[package]\nname = \"nm\"\nversion = \"0.1.0\"\n"
+      ms <- enumerateWorkspaceMembers dir
+      ms `shouldBe'` [WorkspaceMember "app" (dir </> $(mkRelDir "crates/app"))]
+
+    itWithTempDir' "an unbalanced brace member entry warns instead of crashing" $ \dir -> do
+      writeTomlAt dir "[workspace]\nmembers = [\"crates/{a,b\"]\n"
+      result <- errorBoundary $ enumerateWorkspaceMembers dir
+      case result of
+        Failure _ _ -> expectationFailure' "expected member enumeration to succeed with a warning"
+        Success ws ms -> do
+          ms `shouldBe'` []
+          case renderSuccess ws mempty of
+            Nothing -> expectationFailure' "expected an unresolvable-member warning"
+            Just rendered ->
+              renderIt rendered `shouldSatisfy'` Text.isInfixOf "member entry 'crates/{a,b' did not resolve to a manifest with a [package] table"
+
+    itWithTempDir' "an absolute workspace member entry is resolved as absolute" $ \dir -> do
+      let wsDir = dir </> $(mkRelDir "ws")
+          siblingDir = dir </> $(mkRelDir "sibling")
+      writeTomlAt wsDir ("[workspace]\nmembers = [\"" <> toText (toFilePath siblingDir) <> "\"]\n")
+      writeTomlAt siblingDir "[package]\nname = \"sibling\"\nversion = \"0.1.0\"\n"
+      ms <- enumerateWorkspaceMembers wsDir
+      ms `shouldBe'` [WorkspaceMember "sibling" siblingDir]
+
+    itWithTempDir' "an absolute path dependency resolves to that absolute path" $ \dir -> do
+      let appDir = dir </> $(mkRelDir "app")
+          libDir = dir </> $(mkRelDir "lib")
+      writeTomlAt appDir ("[package]\nname = \"app\"\nversion = \"0.1.0\"\n\n[dependencies]\nlibdep = { path = \"" <> toText (toFilePath libDir) <> "\" }\n")
+      writeTomlAt libDir "[package]\nname = \"libdep\"\nversion = \"0.1.0\"\n"
+      ms <- enumerateWorkspaceMembers appDir
+      analysis <- analyzeManifests appDir ms
+      Map.lookup "libdep" (manifestPathDeps analysis) `shouldBe'` Just libDir
+
+    it' "a versionless git package converts concretely" $ do
+      root <- sendIO $ makeAbsolute $(mkRelDir "test/Cargo/testdata/git_ws")
+      members <- enumerateWorkspaceMembers root
+      analysis <- analyzeManifests root members
+      let appDir = root </> $(mkRelDir "crates/app")
+      case parseCargoLock versionlessGitLock of
+        Left err -> expectationFailure' ("parseCargoLock failed: " ++ show err)
+        Right lock -> do
+          unresolvableDeps lock `shouldBe'` []
+          let appPid = PackageId "app" "0.1.0" (sourceUrl "path+file://" appDir)
+              gitBPid = PackageId "git_dep_b" "*" "git+https://github.com/example/git_dep_b"
+              taggedPid = PackageId "git_dep_tagged" "*" "git+https://github.com/example/git_dep_tagged?tag=v1.0.0"
+              meta = lockfileToMetadata lock members analysis
+              expected =
+                CargoMetadata
+                  [ Package "app" "0.1.0" appPid Nothing Nothing [] Nothing
+                  , Package "git_dep_b" "*" gitBPid Nothing Nothing [] (Just "git+https://github.com/example/git_dep_b#def456abc7890123456789012345678901234abcd")
+                  , Package "git_dep_tagged" "*" taggedPid Nothing Nothing [] (Just "git+https://github.com/example/git_dep_tagged?tag=v1.0.0#abc123")
+                  ]
+                  [appPid]
+                  ( Resolve
+                      [ ResolveNode appPid [NodeDependency gitBPid [nullKind], NodeDependency taggedPid [nullKind]]
+                      , ResolveNode gitBPid []
+                      , ResolveNode taggedPid []
+                      ]
+                  )
+          meta `shouldBe'` expected
+          let graph = buildGraph True meta
+              gitBDep = mkDep "github.com/example/git_dep_b#git_dep_b" "def456abc7890123456789012345678901234abcd" CargoType [EnvProduction]
+              -- Cargo rejects versionless lockfile entries; the tagged one
+              -- keeps the "*" placeholder from the metadata path.
+              taggedDep = mkDep "github.com/example/git_dep_tagged#git_dep_tagged" "*" CargoType [EnvProduction]
+          expectDeps' [gitBDep, taggedDep] graph
+
+    itWithTempDir' "lockfileToDeps warns on manifest, lock, missing-member, and unresolvable issues" $ \dir -> do
+      writeTomlAt dir "[package]\nname = \"app\"\nversion = \"0.1.0\"\n\n[dependencies]\nmystery = { workspace = true }\n"
+      let lockText =
+            "version = 9\n"
+              <> "\n[[package]]\nname = \"foo\"\nversion = \"1.0.0\"\nsource = \""
+              <> registrySource
+              <> "\"\nchecksum = \"aa\"\ndependencies = [\"missing_dep 1.0.0\"]\n"
+      case parseCargoLock lockText of
+        Left err -> expectationFailure' ("parseCargoLock failed: " ++ show err)
+        Right lock -> do
+          res <- errorBoundary $ lockfileToDeps False dir lock
+          case res of
+            Failure _ _ -> expectationFailure' "expected lockfileToDeps to succeed with warnings"
+            Success ws (_, breadth) -> do
+              breadth `shouldBe'` Complete
+              case renderSuccess ws mempty of
+                Nothing -> expectationFailure' "expected warnings"
+                Just rendered -> do
+                  let text = renderIt rendered
+                  text `shouldSatisfy'` Text.isInfixOf "Cargo.lock version 9 is newer than the latest known lockfile version (4); parsed on a best-effort basis."
+                  text `shouldSatisfy'` Text.isInfixOf "does not contain workspace member(s): app; their dependencies are omitted."
+                  text `shouldSatisfy'` Text.isInfixOf "references package(s) that match no [[package]] entry; omitted from the dependency graph: missing_dep"
+                  text `shouldSatisfy'` Text.isInfixOf "uses workspace inheritance but no matching [workspace.dependencies] entry was found; classified as Production."
+
+    itWithTempDir' "a workspace member absent from the lockfile yields no member ids" $ \dir -> do
+      writeTomlAt dir "[package]\nname = \"app\"\nversion = \"0.1.0\"\n"
+      members <- enumerateWorkspaceMembers dir
+      analysis <- analyzeManifests dir members
+      let lockText = "version = 3\n\n[[package]]\nname = \"foo\"\nversion = \"1.0.0\"\nsource = \"" <> registrySource <> "\"\nchecksum = \"aa\"\n"
+      case parseCargoLock lockText of
+        Left err -> expectationFailure' ("parseCargoLock failed: " ++ show err)
+        Right lock -> do
+          let meta = lockfileToMetadata lock members analysis
+          metadataWorkspaceMembers meta `shouldBe'` []

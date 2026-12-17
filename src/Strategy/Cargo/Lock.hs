@@ -81,9 +81,7 @@ data CargoPackage = CargoPackage
   }
   deriving (Eq, Show)
 
--- | A single entry of a [[package]] "dependencies" array. A v1-style
--- full @"name version (source)"@ entry carries its source; a compact entry
--- has 'Nothing'.
+-- | A single entry of a [[package]] "dependencies" array.
 data CargoDependency = CargoDependency
   { depName :: Text
   , depVersion :: Maybe Text
@@ -162,9 +160,7 @@ versionWarnings version
   | otherwise = []
 
 -- | Split a "dependencies" entry into name, optional version, and optional
--- source, stripping a trailing parenthesized source suffix first:
--- "ansi_term" -> no version, "ansi_term 0.12.1" -> version 0.12.1,
--- "bar 0.1.0 (registry+https://…)" -> version 0.1.0 and that source.
+-- source.
 parseDependencyString :: Text -> CargoDependency
 parseDependencyString s =
   let (plain, source) = splitSourceSuffix s
@@ -173,10 +169,8 @@ parseDependencyString s =
         then CargoDependency plain Nothing source
         else CargoDependency (Text.stripEnd prefix) (Just version) source
 
--- | Split a trailing parenthesized source suffix off a "dependencies" entry,
--- returning the name/version text and the source. A malformed or unbalanced
--- parentheses suffix is treated as no suffix (the original text unchanged,
--- 'Nothing').
+-- | Split a trailing parenthesized source suffix off a "dependencies" entry.
+-- A malformed or unbalanced parentheses suffix is treated as no suffix.
 splitSourceSuffix :: Text -> (Text, Maybe Text)
 splitSourceSuffix s =
   case Text.stripSuffix ")" s of
@@ -504,8 +498,8 @@ pickReqOp t
   | Just r <- Text.stripPrefix "<" t = (ReqLt, r)
   | otherwise = (CaretReq, t)
 
--- | Parse the numeric part list, also accepting a trailing wildcard ("*"
--- or Cargo's "x"/"X" spelling). The flag is True for a wildcard entry.
+-- | Parse the numeric part list. The 'Bool' is True when the last part was a
+-- wildcard.
 parseVersionParts :: Text -> Maybe ([Int], Bool)
 parseVersionParts t
   | Text.null t = Nothing
@@ -548,8 +542,8 @@ satisfiesCargoOp op parts v =
         (_ : _ : _) -> (maj, mnr + 1, 0)
         _ -> (maj + 1, 0, 0)
 
-    -- Cargo caret upper bound by declared part count: ^1.2.3 -> <2.0.0,
-    -- \^0.2.3 -> <0.3.0, ^0.0.3 -> <0.0.4, ^0.0 -> <0.1.0, ^0 -> <1.0.0.
+    -- Cargo's caret upper bound follows the declared part count, not the
+    -- zero-padded version.
     caretUpper =
       case parts of
         [m] -> (m + 1, 0, 0)
@@ -847,8 +841,11 @@ lockfileToDeps emitGitBackedLocators manifestDir lock =
   context "Building dependency graph" $ do
     members <- enumerateWorkspaceMembers manifestDir
     analysis <- analyzeManifests manifestDir members
+    let lockNames = Set.fromList (map packageName (lockPackages lock))
+        missingMembers = filter (`Set.notMember` lockNames) (nub (map memberName members))
     for_ (lockWarnings lock) warn
     for_ (manifestWarnings analysis) warn
+    unless (null missingMembers) $ warn (missingMemberWarning manifestDir missingMembers)
     -- Unresolvable references are omitted from the graph by
     -- 'lockfileToMetadata'; surface them so a drifted/corrupt lockfile is
     -- visible rather than silently producing fewer edges.
@@ -864,13 +861,21 @@ lockfileToDeps emitGitBackedLocators manifestDir lock =
         <> " references package(s) that match no [[package]] entry; omitted from the dependency graph: "
         <> Text.intercalate ", " unresolvable
 
+missingMemberWarning :: Path Abs Dir -> [CrateName] -> Text
+missingMemberWarning manifestDir names =
+  "Cargo.lock for project at "
+    <> toText (toFilePath manifestDir)
+    <> " does not contain workspace member(s): "
+    <> Text.intercalate ", " names
+    <> "; their dependencies are omitted."
+
 -- | Resolve a "dependencies" entry to the [[package]] it refers to.
 --
 -- A pinned version matches packages of that exact name and version only (no
 -- name-only fallback). An unpinned entry matches by name. A source suffix
--- restricts the match to that source (exact first, then ignoring a trailing
+-- restricts the match to that source: exact first, then ignoring a trailing
 -- @#fragment@ since git packages carry the commit in their source while the
--- dependency entry may omit it). Ambiguity or no match yields 'Nothing'.
+-- dependency entry may omit it.
 resolveDepPackage :: [CargoPackage] -> CargoDependency -> Maybe CargoPackage
 resolveDepPackage packages dep =
   case candidates of
