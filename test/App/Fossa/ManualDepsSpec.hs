@@ -15,22 +15,29 @@ import App.Fossa.ManualDeps (
   LocatorDependency (..),
   ManagedReferenceDependency (..),
   ManualDependencies (ManualDependencies),
+  ManualDepsResult (ManualDepsResult),
   ReferencedDependency (..),
   RemoteDependency (RemoteDependency),
   VendoredDependency (VendoredDependency),
+  analyzeFossaDepsFile,
   collectInteriorLabels,
   getScanCfg,
  )
 import App.Fossa.VendoredDependency (VendoredDependencyScanMode (..))
+import Control.Carrier.Writer.Strict (runWriter)
 import Control.Effect.Exception (displayException)
 import Data.Aeson qualified as Json
 import Data.ByteString qualified as BS
 import Data.Map (Map)
 import Data.Map qualified as Map
+import Data.Sequence (Seq)
+import Data.Sequence qualified as Seq
 import Data.String.Conversion (encodeUtf8, toText)
 import Data.Text (Text)
 import Data.Yaml qualified as Yaml
 import DepTypes (DepType (..))
+import Effect.Logger (Severity (SevWarn), renderIt, withWriterLogger)
+import Effect.ReadFS (getCurrentDir)
 import Fossa.API.Types (OrgId (OrgId), Organization (..))
 import Srclib.Types (Locator (Locator), ProvidedPackageLabel (..), ProvidedPackageLabelScope (..))
 import Test.Effect (expectFatal', it', shouldBe')
@@ -44,7 +51,7 @@ getTestDataFile :: String -> SpecM a BS.ByteString
 getTestDataFile name = runIO . BS.readFile $ "test/App/Fossa/testdata/" <> name
 
 theWorks :: ManualDependencies
-theWorks = ManualDependencies references customs vendors remotes locators forkAliases
+theWorks = ManualDependencies references customs vendors remotes locators forkAliases mempty
   where
     references =
       [ Managed (ManagedReferenceDependency "one" GemType Nothing [])
@@ -76,7 +83,7 @@ theWorks = ManualDependencies references customs vendors remotes locators forkAl
       ]
 
 theWorksLabeled :: ManualDependencies
-theWorksLabeled = ManualDependencies references customs vendors remotes locators forkAliases
+theWorksLabeled = ManualDependencies references customs vendors remotes locators forkAliases mempty
   where
     references =
       [ Managed (ManagedReferenceDependency "one" GemType Nothing [ProvidedPackageLabel "gem-label" ProvidedPackageLabelScopeRevision])
@@ -212,6 +219,17 @@ spec = do
     vendorDepSpec
     locatorDepSpec
     forkAliasSpec
+
+  describe "fossa-deps unknown keys" $
+    it' "should warn about a misspelled top-level key" $ do
+      cwd <- getCurrentDir
+      let opts = VendoredDependencyOptions{forceRescans = False, licenseScanMethod = Nothing, licenseScanPathFilters = Nothing}
+      (logs, result) <-
+        runWriter . withWriterLogger @Seq SevWarn $
+          analyzeFossaDepsFile cwd (Just "test/App/Fossa/testdata/misspelled-key.yml") Nothing opts
+      result `shouldBe'` ManualDepsResult Nothing []
+      (renderIt <$> logs)
+        `shouldBe'` Seq.singleton "Ignoring unknown top-level keys in fossa-deps file: referenced-dependency (did you mean referenced-dependencies?). Valid keys are: version, referenced-dependencies, custom-dependencies, vendored-dependencies, remote-dependencies, locator-dependencies, fork-aliases"
 
   describe "getScanCfg" $ do
     it' "should fail if you try to force a license scan but the FOSSA server does not support it" $ do
@@ -459,6 +477,7 @@ linuxRefManualDep os epoch =
     mempty
     mempty
     mempty
+    mempty
 
 forkAliasManualDep :: ManualDependencies
 forkAliasManualDep =
@@ -474,6 +493,7 @@ forkAliasManualDep =
         , forkAliasLabels = []
         }
     ]
+    mempty
 
 customDepWithEmptyVersion :: Text
 customDepWithEmptyVersion =
