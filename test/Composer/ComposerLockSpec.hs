@@ -142,15 +142,18 @@ spec = do
               symfonyClient = mkDep EnvProduction "symfony/http-client" "v7.2.0"
               polyfill = mkDep EnvProduction "symfony/polyfill-mbstring" "v1.31.0"
               sanctum = mkDep EnvDevelopment "laravel/sanctum" "v4.3.3"
-              allDeps = [httpConsumer, logger, guzzle, laravel, symfonyClient, polyfill, sanctum]
+              mockClient = mkDep EnvDevelopment "php-http/mock-client" "1.6.1"
+              allDeps = [httpConsumer, logger, guzzle, laravel, symfonyClient, polyfill, sanctum, mockClient]
           expectDeps allDeps graph
           expectDirect allDeps graph
           expectEdges
             [ (httpConsumer, logger)
             , (httpConsumer, guzzle)
             , (httpConsumer, symfonyClient)
-            , (guzzle, symfonyClient)
             , (sanctum, laravel)
+            , (sanctum, guzzle)
+            , (sanctum, symfonyClient)
+            , (sanctum, mockClient)
             ]
             graph
         Left err -> expectationFailure $ show err
