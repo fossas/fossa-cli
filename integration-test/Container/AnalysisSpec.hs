@@ -12,6 +12,8 @@ import Container.Types (
   ContainerScan (imageData, imageTag),
   ContainerScanImage (imageLayers, imageOs, imageOsRelease),
  )
+import Control.Carrier.FossaApiClient.Session (newFossaApiSession)
+import Control.Carrier.Reader (runReader)
 import Data.Flag (toFlag')
 import Diag.Result (Result (..))
 import Test.Hspec (Spec, aroundAll, describe, it, shouldBe, shouldSatisfy)
@@ -37,7 +39,8 @@ registrySourceCfg =
 
 runAnalyze :: ContainerAnalyzeConfig -> (ContainerScan -> IO ()) -> IO ()
 runAnalyze analyzeCfg action = do
-  res <- runContainerEffs (analyzeExperimental analyzeCfg)
+  session <- newFossaApiSession
+  res <- runContainerEffs . runReader session $ analyzeExperimental analyzeCfg
   case res of
     Failure _ errGroup -> fail . show $ errGroup
     Success _ a -> action a

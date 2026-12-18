@@ -124,6 +124,7 @@ import Codec.Compression.GZip qualified as GZIP
 import Container.Types qualified as NativeContainer
 import Control.Algebra (type (:+:))
 import Control.Carrier.Empty.Maybe (Empty, EmptyC, runEmpty)
+import Control.Carrier.FossaApiClient.Session (FossaApiSession, cacheOrganization, cachedOrganization, sessionManager)
 import Control.Effect.Debug (Debug, debugLog)
 import Control.Effect.Diagnostics (Diagnostics, ToDiagnostic (..), context, errCtx, fatal, fatalText, fromMaybeText, warnOnErr, (<||>))
 import Control.Effect.Empty (empty)
@@ -269,9 +270,9 @@ newtype FossaReq m a = FossaReq {unFossaReq :: m a}
 instance Has (Lift IO) sig m => MonadIO (FossaReq m) where
   liftIO = sendIO
 
-setMgrFromReader :: Has (Reader HTTP.Manager) sig m => m HttpConfig
+setMgrFromReader :: (Has (Lift IO) sig m, Has (Reader FossaApiSession) sig m) => m HttpConfig
 setMgrFromReader = do
-  mgr <- ask
+  mgr <- sendIO . sessionManager =<< ask
   pure
     httpConfigRetryTimeouts
       { httpConfigAltManager = Just mgr
@@ -310,7 +311,7 @@ checkForSignInPage sent res
     redirected :: Bool
     redirected = HTTP.path landed /= HTTP.path sent || HTTP.host landed /= HTTP.host sent
 
-type APIClientEffs sig m = (Has (Lift IO) sig m, Has Debug sig m, Has Diagnostics sig m, Has (Reader HTTP.Manager) sig m)
+type APIClientEffs sig m = (Has (Lift IO) sig m, Has Debug sig m, Has Diagnostics sig m, Has (Reader FossaApiSession) sig m)
 
 instance APIClientEffs sig m => MonadHttp (FossaReq m) where
   getHttpConfig = setMgrFromReader
@@ -704,7 +705,7 @@ containerUploadUrl service baseurl =
     Sparkle -> baseurl /: "api" /: "proxy" /: "analysis" /: "api" /: "container" /: "upload"
 
 uploadNativeContainerScan ::
-  (Has (Lift IO) sig m, Has Debug sig m, Has Diagnostics sig m, Has (Reader HTTP.Manager) sig m) =>
+  (Has (Lift IO) sig m, Has Debug sig m, Has Diagnostics sig m, Has (Reader FossaApiSession) sig m) =>
   ApiOpts ->
   ProjectRevision ->
   ProjectMetadata ->
@@ -1374,9 +1375,17 @@ organizationEndpoint :: Url scheme -> Url scheme
 organizationEndpoint baseurl = baseurl /: "api" /: "cli" /: "organization"
 
 getOrganization :: APIClientEffs sig m => ApiOpts -> m Organization
-getOrganization apiOpts = fossaReq $ do
-  (baseUrl, baseOpts) <- useApiOpts apiOpts
-  responseBody <$> req GET (organizationEndpoint baseUrl) NoReqBody jsonResponse baseOpts
+getOrganization apiOpts = do
+  session <- ask
+  cached <- sendIO $ cachedOrganization session apiOpts
+  case cached of
+    Just org -> pure org
+    Nothing -> do
+      org <- fossaReq $ do
+        (baseUrl, baseOpts) <- useApiOpts apiOpts
+        responseBody <$> req GET (organizationEndpoint baseUrl) NoReqBody jsonResponse baseOpts
+      sendIO $ cacheOrganization session apiOpts org
+      pure org
 
 ----------
 

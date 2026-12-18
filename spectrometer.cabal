@@ -339,6 +339,7 @@ library
     Control.Carrier.FossaApiClient.Internal.FossaAPIV1
     Control.Carrier.FossaApiClient.Internal.LicenseScanning
     Control.Carrier.FossaApiClient.Internal.VSI
+    Control.Carrier.FossaApiClient.Session
     Control.Carrier.Git
     Control.Carrier.Output.IO
     Control.Carrier.Simple
@@ -670,6 +671,7 @@ test-suite unit-tests
     Container.TarballSpec
     Control.Carrier.DiagnosticsSpec
     Control.Carrier.FossaApiClient.Internal.FossaAPIV1Spec
+    Control.Carrier.FossaApiClient.SessionSpec
     Control.Carrier.TelemetrySpec
     Control.TimeoutSpec
     Dart.PubDepsSpec

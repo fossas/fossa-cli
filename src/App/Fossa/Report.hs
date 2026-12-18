@@ -16,10 +16,12 @@ import App.Fossa.Subcommand (SubCommand)
 import App.Types (LocatorType (..), ProjectRevision (..))
 import Control.Carrier.Debug (ignoreDebug)
 import Control.Carrier.FossaApiClient (runFossaApiClient)
+import Control.Carrier.FossaApiClient.Session (FossaApiSession)
 import Control.Carrier.StickyLogger (StickyLogger, logSticky, runStickyLogger)
 import Control.Effect.Diagnostics (Diagnostics, (<||>))
 import Control.Effect.FossaApiClient (FossaApiClient, getAttribution)
 import Control.Effect.Lift (Has, Lift)
+import Control.Effect.Reader (Reader)
 import Control.Monad (void, when)
 import Control.Timeout (timeout')
 import Data.Functor (($>))
@@ -41,6 +43,7 @@ report ::
   ( Has Diagnostics sig m
   , Has (Lift IO) sig m
   , Has Logger sig m
+  , Has (Reader FossaApiSession) sig m
   ) =>
   ReportConfig ->
   m ()

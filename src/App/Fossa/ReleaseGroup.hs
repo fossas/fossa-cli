@@ -18,8 +18,10 @@ import Control.Algebra (Has)
 import Control.Carrier.Debug (ignoreDebug)
 import Control.Carrier.Diagnostics (context)
 import Control.Carrier.FossaApiClient (runFossaApiClient)
+import Control.Carrier.FossaApiClient.Session (FossaApiSession)
 import Control.Effect.Diagnostics (Diagnostics)
 import Control.Effect.Lift (Lift)
+import Control.Effect.Reader (Reader)
 import Effect.Logger (Logger, logInfo)
 
 releaseGroupSubCommand :: SubCommand ReleaseGroupCommand ReleaseGroupConfig
@@ -29,6 +31,7 @@ releaseGroupMain ::
   ( Has (Lift IO) sig m
   , Has Diagnostics sig m
   , Has Logger sig m
+  , Has (Reader FossaApiSession) sig m
   ) =>
   ReleaseGroupConfig ->
   m ()

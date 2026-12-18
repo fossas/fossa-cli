@@ -12,10 +12,12 @@ import App.Types (ComponentUploadFileType (..), ProjectMetadata (..), ProjectRev
 import Control.Carrier.Debug (Debug)
 import Control.Carrier.Diagnostics qualified as Diag
 import Control.Carrier.FossaApiClient (runFossaApiClient)
+import Control.Carrier.FossaApiClient.Session (FossaApiSession)
 import Control.Carrier.StickyLogger (StickyLogger, logSticky, runStickyLogger)
 import Control.Carrier.Telemetry.Types (CountableCliFeature (SBOMAnalyzeUsage))
 import Control.Effect.FossaApiClient (FossaApiClient, PackageRevision (PackageRevision), getOrganization, getSignedUploadUrl, queueSBOMBuild, uploadArchive)
 import Control.Effect.Lift
+import Control.Effect.Reader (Reader)
 import Control.Effect.Telemetry (Telemetry, trackUsage)
 import Control.Monad (void, when)
 import Data.Aeson qualified as Aeson
@@ -34,6 +36,7 @@ analyze ::
   , Has Logger sig m
   , Has Debug sig m
   , Has Telemetry sig m
+  , Has (Reader FossaApiSession) sig m
   ) =>
   SBOMAnalyzeConfig ->
   m ()

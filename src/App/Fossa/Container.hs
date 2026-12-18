@@ -12,11 +12,13 @@ import App.Fossa.Container.AnalyzeNative qualified as AnalyzeNative
 import App.Fossa.Container.ListTargets (listTargets)
 import App.Fossa.Container.Test qualified as Test
 import App.Fossa.Subcommand (SubCommand)
+import Control.Carrier.FossaApiClient.Session (FossaApiSession)
 import Control.Effect.Diagnostics (
   Diagnostics,
   Has,
  )
 import Control.Effect.Lift (Lift)
+import Control.Effect.Reader (Reader)
 import Control.Effect.Telemetry (Telemetry)
 import Control.Monad (void, when)
 import Effect.Exec (Exec)
@@ -37,6 +39,7 @@ dispatch ::
   , Has Logger sig m
   , Has ReadFS sig m
   , Has Telemetry sig m
+  , Has (Reader FossaApiSession) sig m
   ) =>
   ContainerScanConfig ->
   m ()

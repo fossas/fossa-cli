@@ -13,11 +13,13 @@ import App.Fossa.Subcommand (SubCommand)
 import App.Fossa.Test (testMain)
 import Control.Carrier.Debug (ignoreDebug)
 import Control.Carrier.Diagnostics qualified as Diag
+import Control.Carrier.FossaApiClient.Session (FossaApiSession)
 import Control.Effect.Diagnostics (
   Diagnostics,
   Has,
  )
 import Control.Effect.Lift (Lift, sendIO)
+import Control.Effect.Reader (Reader)
 import Control.Effect.Telemetry (Telemetry)
 import Data.Aeson qualified as Aeson
 import Data.ByteString.Lazy qualified as BL
@@ -39,6 +41,7 @@ dispatch ::
   , Has ReadFS sig m
   , Has Exec sig m
   , Has Telemetry sig m
+  , Has (Reader FossaApiSession) sig m
   ) =>
   SBOMScanConfig ->
   m ()

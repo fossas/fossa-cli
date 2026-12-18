@@ -10,8 +10,11 @@ import App.Fossa.Lernie.Analyze (analyzeWithLernie, analyzeWithLernieWithOrgInfo
 import App.Fossa.Lernie.Types (GrepEntry (..), GrepOptions (..), LernieConfig (..), LernieError (..), LernieMatch (..), LernieMatchData (..), LernieMessage (..), LernieMessages (..), LernieRegex (..), LernieResults (..), LernieScanType (..), LernieWarning (..), OrgWideCustomLicenseConfigPolicy (..))
 import App.Types (FileUpload (..))
 import Control.Carrier.Debug (ignoreDebug)
+import Control.Carrier.FossaApiClient.Session (newFossaApiSession)
+import Control.Carrier.Reader (runReader)
 import Control.Carrier.Telemetry (withoutTelemetry)
 import Control.Effect.FossaApiClient (FossaApiClientF (..))
+import Control.Effect.Lift (sendIO)
 import Data.List (nub, sort)
 import Data.List.NonEmpty qualified as NE
 import Data.Maybe (fromMaybe)
@@ -331,7 +334,8 @@ spec = do
     let fixedOnePath = fromMaybe onePath (Text.stripSuffix (toText pathSeparator) onePath)
 
     it' "should analyze a directory with the provided config if no API keys are passed in" $ do
-      result <- ignoreDebug . withoutTelemetry $ analyzeWithLernie scanDir Nothing grepOptions{configFilePath = (Just $ scanDir </> $(mkRelFile ".fossa.yml"))} Nothing
+      session <- sendIO newFossaApiSession
+      result <- ignoreDebug . withoutTelemetry . runReader session $ analyzeWithLernie scanDir Nothing grepOptions{configFilePath = (Just $ scanDir </> $(mkRelFile ".fossa.yml"))} Nothing
       -- Fix the paths in the expected data. We need to do this here because they include the full path to the file
       let actualUnitData =
             expectedUnitData
@@ -411,7 +415,8 @@ spec = do
           sort (nub matchNames) `shouldBe'` ["Confidential", "Proprietary License"]
 
     it' "should handle Nothing licenseScanPathFilters without crashing" $ do
-      result <- ignoreDebug . withoutTelemetry $ analyzeWithLernie scanDir Nothing grepOptions Nothing
+      session <- sendIO newFossaApiSession
+      result <- ignoreDebug . withoutTelemetry . runReader session $ analyzeWithLernie scanDir Nothing grepOptions Nothing
       case result of
         Nothing -> expectationFailure' "analyzeWithLernie should not return Nothing"
         Just _ -> pure ()
@@ -424,7 +429,8 @@ spec = do
               , licenseScanPathFilterFileExclude = []
               }
 
-      result <- ignoreDebug . withoutTelemetry $ analyzeWithLernie scanDir Nothing grepOptions (Just filters)
+      session <- sendIO newFossaApiSession
+      result <- ignoreDebug . withoutTelemetry . runReader session $ analyzeWithLernie scanDir Nothing grepOptions (Just filters)
       case result of
         Nothing -> expectationFailure' "analyzeWithLernie should not return Nothing when given valid licenseScanPathFilters"
         Just res -> do
@@ -439,7 +445,8 @@ spec = do
               , licenseScanPathFilterFileExclude = []
               }
 
-      result <- ignoreDebug . withoutTelemetry $ analyzeWithLernie scanDir Nothing grepOptions (Just filters)
+      session <- sendIO newFossaApiSession
+      result <- ignoreDebug . withoutTelemetry . runReader session $ analyzeWithLernie scanDir Nothing grepOptions (Just filters)
       case result of
         Nothing -> expectationFailure' "analyzeWithLernie should not return Nothing when given valid licenseScanPathFilters"
         Just res -> do
