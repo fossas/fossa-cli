@@ -4,6 +4,7 @@ module Strategy.Conan (
   discover,
   discoverVisitor,
   mkProject,
+  ConanProject,
 )
 where
 
@@ -19,6 +20,7 @@ import Control.Effect.Reader (Reader)
 import Data.Aeson (ToJSON)
 import Data.Maybe (catMaybes)
 import Discovery.Filters (AllFilters)
+import Discovery.Roots (HasProjectRoots (..), manifestRoots)
 import Discovery.Simple (simpleDiscover)
 import Discovery.Walk (
   WalkStep (WalkContinue),
@@ -49,6 +51,11 @@ discover = simpleDiscover findProjects mkProject ConanProjectType
 
 findProjects :: (Has ReadFS sig m, Has Diagnostics sig m, Has (Reader AllFilters) sig m) => Path Abs Dir -> m [ConanProject]
 findProjects = walkWithFilters' discoverVisitor
+
+-- | Root detection: @conanfile.py@ preferred over @conanfile.txt@ (the
+-- strategy's own preference order).
+instance HasProjectRoots ConanProject where
+  projectRoots _ dir files = pure (manifestRoots ConanProjectType ["conanfile.py", "conanfile.txt"] dir files)
 
 discoverVisitor :: (Has ReadFS sig m) => Path Abs Dir -> [Path Abs Dir] -> [Path Abs File] -> m ([ConanProject], WalkStep)
 discoverVisitor dir _ files = do

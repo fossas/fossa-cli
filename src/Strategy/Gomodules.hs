@@ -14,6 +14,7 @@ import Control.Effect.Diagnostics (Diagnostics, context, recover, (<||>))
 import Control.Effect.Reader (Reader, ask)
 import Data.Aeson (ToJSON)
 import Discovery.Filters (AllFilters)
+import Discovery.Roots (HasProjectRoots (..), manifestRoots)
 import Discovery.Simple (simpleDiscover)
 import Discovery.Walk (
   WalkStep (WalkSkipSome),
@@ -41,6 +42,10 @@ discover = simpleDiscover findProjects mkProject GomodProjectType
 
 findProjects :: (Has ReadFS sig m, Has Diagnostics sig m, Has (Reader AllFilters) sig m) => Path Abs Dir -> m [GomodulesProject]
 findProjects = walkWithFilters' discoverVisitor
+
+-- | Root detection: the exact @go.mod@ manifest.
+instance HasProjectRoots GomodulesProject where
+  projectRoots _ dir files = pure (manifestRoots GomodProjectType ["go.mod"] dir files)
 
 discoverVisitor :: (Has ReadFS sig m) => Path Abs Dir -> [Path Abs Dir] -> [Path Abs File] -> m ([GomodulesProject], WalkStep)
 discoverVisitor dir _ files = do

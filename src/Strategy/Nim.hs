@@ -3,6 +3,7 @@ module Strategy.Nim (
   findProjects,
   mkProject,
   discoverVisitor,
+  NimbleProject,
 ) where
 
 import App.Fossa.Analyze.Types (AnalyzeProject (analyzeProject, analyzeProjectStaticOnly))
@@ -10,6 +11,7 @@ import Control.Effect.Diagnostics (Diagnostics)
 import Control.Effect.Reader (Reader)
 import Data.Aeson (ToJSON)
 import Discovery.Filters (AllFilters)
+import Discovery.Roots (HasProjectRoots (..), manifestRoots)
 import Discovery.Simple (simpleDiscover)
 import Discovery.Walk (
   WalkStep (WalkContinue),
@@ -40,6 +42,10 @@ discover = simpleDiscover findProjects mkProject NimbleProjectType
 
 findProjects :: (Has ReadFS sig m, Has Diagnostics sig m, Has (Reader AllFilters) sig m) => Path Abs Dir -> m [NimbleProject]
 findProjects = walkWithFilters' discoverVisitor
+
+-- | Root detection: the exact @nimble.lock@ manifest.
+instance HasProjectRoots NimbleProject where
+  projectRoots _ dir files = pure (manifestRoots NimbleProjectType ["nimble.lock"] dir files)
 
 discoverVisitor :: (Has ReadFS sig m) => Path Abs Dir -> [Path Abs Dir] -> [Path Abs File] -> m ([NimbleProject], WalkStep)
 discoverVisitor dir _ files = do

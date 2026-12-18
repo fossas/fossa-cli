@@ -4,6 +4,7 @@ module Strategy.Conda (
   discover,
   discoverVisitor,
   mkProject,
+  CondaProject,
 ) where
 
 import App.Fossa.Analyze.Types (AnalyzeProject (analyzeProjectStaticOnly), analyzeProject)
@@ -20,6 +21,7 @@ import Control.Effect.Reader (Reader, ask)
 import Data.Aeson (ToJSON)
 import Data.String.Conversion (toText)
 import Discovery.Filters (AllFilters)
+import Discovery.Roots (HasProjectRoots (..), manifestRoots)
 import Discovery.Simple (simpleDiscover)
 import Discovery.Walk (
   WalkStep (WalkContinue, WalkSkipAll),
@@ -52,6 +54,10 @@ discover = simpleDiscover findProjects mkProject CondaProjectType
 
 findProjects :: (Has ReadFS sig m, Has Diagnostics sig m, Has (Reader AllFilters) sig m) => Path Abs Dir -> m [CondaProject]
 findProjects = walkWithFilters' discoverVisitor
+
+-- | Root detection: the exact @environment.yml@ manifest.
+instance HasProjectRoots CondaProject where
+  projectRoots _ dir files = pure (manifestRoots CondaProjectType ["environment.yml"] dir files)
 
 discoverVisitor :: (Has ReadFS sig m) => Path Abs Dir -> [Path Abs Dir] -> [Path Abs File] -> m ([CondaProject], WalkStep)
 discoverVisitor dir _ files = do

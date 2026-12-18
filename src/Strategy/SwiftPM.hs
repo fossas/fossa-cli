@@ -24,6 +24,7 @@ import Data.Maybe (listToMaybe)
 import DepTypes (Dependency)
 import Diag.Common (AllDirectDeps (AllDirectDeps), MissingEdges (MissingEdges))
 import Discovery.Filters (AllFilters)
+import Discovery.Roots (HasProjectRoots (..), manifestRoots)
 import Discovery.Simple (simpleDiscover)
 import Discovery.Walk (
   WalkStep (WalkContinue, WalkSkipSome),
@@ -87,6 +88,12 @@ findProjects dir = do
   swiftPackageProjects <- context "Finding swift package projects" $ findSwiftPackageProjects dir
   xCodeProjects <- context "Finding xcode projects using swift package manager" $ findXcodeProjects dir
   pure (swiftPackageProjects <> xCodeProjects)
+
+-- | Root detection: the exact @Package.swift@ manifest (the Swift package half
+-- of the strategy). The Xcode half keys on @project.pbxproj@ plus a content
+-- check, which is not an exact-filename shape.
+instance HasProjectRoots SwiftProject where
+  projectRoots _ dir files = pure (manifestRoots SwiftProjectType ["Package.swift"] dir files)
 
 -- | Per-directory collector for the shared discovery walk: the Swift package
 -- half of 'findProjects', with 'findSwiftPackageProjects'' skip semantics.
