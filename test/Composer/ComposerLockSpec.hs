@@ -103,6 +103,7 @@ spec :: Spec
 spec = do
   testFile <- runIO (BS.readFile "test/Composer/testdata/composer.lock")
   platformFile <- runIO (BS.readFile "test/Composer/testdata/platform_requirements.lock")
+  unlockedFile <- runIO (BS.readFile "test/Composer/testdata/unlocked_requirements.lock")
   describe "composer.lock analyzer" $
     it "reads a file and constructs an accurate graph" $
       case eitherDecodeStrict testFile of
@@ -128,7 +129,44 @@ spec = do
 
     it "do not include registry packages with a platform-like prefix" $
       filter isPlatformPackage packageNames `shouldBe` []
+
+  describe "required names with no lock entry" $
+    it "become edges to the packages that provide or replace them" $
+      case eitherDecodeStrict unlockedFile of
+        Right res -> do
+          let graph = buildGraph res
+              httpConsumer = mkDep EnvProduction "acme/http-consumer" "1.0.0"
+              logger = mkDep EnvProduction "Acme/Logger" "2.0.0"
+              guzzle = mkDep EnvProduction "guzzlehttp/guzzle" "8.2.0"
+              laravel = mkDep EnvProduction "laravel/framework" "v13.35.0"
+              symfonyClient = mkDep EnvProduction "symfony/http-client" "v7.2.0"
+              polyfill = mkDep EnvProduction "symfony/polyfill-mbstring" "v1.31.0"
+              sanctum = mkDep EnvDevelopment "laravel/sanctum" "v4.3.3"
+              mockClient = mkDep EnvDevelopment "php-http/mock-client" "1.6.1"
+              allDeps = [httpConsumer, logger, guzzle, laravel, symfonyClient, polyfill, sanctum, mockClient]
+          expectDeps allDeps graph
+          expectDirect allDeps graph
+          expectEdges
+            [ (httpConsumer, logger)
+            , (httpConsumer, guzzle)
+            , (httpConsumer, symfonyClient)
+            , (sanctum, laravel)
+            , (sanctum, guzzle)
+            , (sanctum, symfonyClient)
+            , (sanctum, mockClient)
+            ]
+            graph
+        Left err -> expectationFailure $ show err
   where
+    mkDep env name version =
+      Dependency
+        { dependencyType = ComposerType
+        , dependencyName = name
+        , dependencyVersion = Just (CEq version)
+        , dependencyLocations = []
+        , dependencyEnvironments = Set.singleton env
+        , dependencyTags = Map.empty
+        }
     platformNames =
       [ "php"
       , "php-64bit"

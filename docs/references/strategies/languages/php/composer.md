@@ -16,6 +16,14 @@ Find a file named `composer.lock`.
 
 Composer's [platform packages](https://getcomposer.org/doc/01-basic-usage.md#platform-packages) (`php`, `php-*`, `hhvm`, `ext-*`, `lib-*`, `composer`, `composer-plugin-api` and `composer-runtime-api`) are provided by the environment Composer runs in, so they are not reported as dependencies.
 
+Composer has two directives, [`provide`](https://getcomposer.org/doc/04-schema.md#provide) and [`replace`](https://getcomposer.org/doc/04-schema.md#replace). Either one lets a package satisfy a requirement for a different package name. When a package requires a name that another package provides or replaces:
+
+- If the name has its own entry in `composer.lock`, the requiring package is linked to that entry.
+- If it doesn't, the requiring package is linked to the packages that provide or replace the name. The name itself is not reported as a dependency.
+- If no package in `composer.lock` provides or replaces the name, it is not reported. This happens when the project's own `composer.json` replaces it.
+
+For example, `laravel/sanctum` requires `illuminate/support`, and `laravel/framework` replaces `illuminate/support`. If `illuminate/support` has no entry in `composer.lock`, `laravel/sanctum` is linked to `laravel/framework`.
+
 ## Example 
 
 1. Execute `composer init` to create a new project or create `composer.json` manually:

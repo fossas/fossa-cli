@@ -1,5 +1,9 @@
 # FOSSA CLI Changelog
 
+## Unreleased
+
+- Composer: Support the `provide` and `replace` directives. Required names that another package provides or replaces are no longer reported as dependencies with no version. ([#1912](https://github.com/fossas/fossa-cli/pull/1912))
+
 ## 3.24.1
 
 - Python: `setup.py` files whose `name` is not a plain package name no longer fail analysis. ([#1889](https://github.com/fossas/fossa-cli/pull/1889))

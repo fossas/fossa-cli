@@ -1,0 +1,70 @@
+{
+    "packages": [
+        {
+            "name": "acme/http-consumer",
+            "version": "1.0.0",
+            "require": {
+                "psr/http-client-implementation": "^1.0",
+                "acme/logger": "^2.0",
+                "ext-mbstring": "*"
+            }
+        },
+        {
+            "name": "Acme/Logger",
+            "version": "2.0.0"
+        },
+        {
+            "name": "guzzlehttp/guzzle",
+            "version": "8.2.0",
+            "provide": {
+                "psr/http-client-implementation": "1.0"
+            },
+            "require": {
+                "psr/http-client-implementation": "^1.0"
+            }
+        },
+        {
+            "name": "laravel/framework",
+            "version": "v13.35.0",
+            "require": {
+                "symfony/polyfill-php80": "^1.31"
+            },
+            "replace": {
+                "illuminate/support": "self.version",
+                "acme/logger": "*"
+            }
+        },
+        {
+            "name": "symfony/http-client",
+            "version": "v7.2.0",
+            "provide": {
+                "psr/http-client-implementation": "1.0"
+            }
+        },
+        {
+            "name": "symfony/polyfill-mbstring",
+            "version": "v1.31.0",
+            "provide": {
+                "ext-mbstring": "*"
+            }
+        }
+    ],
+    "packages-dev": [
+        {
+            "name": "laravel/sanctum",
+            "version": "v4.3.3",
+            "require": {
+                "illuminate/support": "^13.0",
+                "laravel/framework": "^13.0",
+                "psr/http-client-implementation": "^1.0"
+            }
+        },
+        {
+            "name": "php-http/mock-client",
+            "version": "1.6.1",
+            "provide": {
+                "psr/http-client-implementation": "1.0"
+            }
+        }
+    ]
+}
