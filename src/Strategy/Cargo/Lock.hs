@@ -448,7 +448,7 @@ depVersionReq wsDeps key v =
 -- ===========================================================================
 -- Cargo version-requirement matching (pure)
 
--- | The operator a manifest version requirement was declared with.
+-- | The form of a manifest version requirement, as parsed from its string.
 data CargoReqOp
   = CaretReq
   | TildeReq
@@ -461,7 +461,7 @@ data CargoReqOp
   deriving (Eq, Show)
 
 -- | Whether a resolved crate version satisfies a member's manifest version
--- requirement, implementing Cargo's documented caret rules (pinned by the
+-- requirement, implementing Cargo's version-requirement rules (pinned by the
 -- reqSatisfies spec).
 reqSatisfies :: Requirement -> Requirement -> Bool
 reqSatisfies reqText resolvedText =
