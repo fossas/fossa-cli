@@ -1,0 +1,108 @@
+{-# LANGUAGE TemplateHaskell #-}
+
+module Discovery.RootsSpec (
+  spec,
+) where
+
+import Control.Effect.Lift (sendIO)
+import Data.ByteString qualified as BS
+import Data.Proxy (Proxy (..))
+import Discovery.Roots
+import Path (Abs, Dir, File, Path, Rel, mkRelFile, parent, toFilePath, (</>))
+import Path.IO (createDirIfMissing)
+import Strategy.Gradle (GradleProject)
+import Test.Effect
+import Test.Hspec (Spec, describe)
+import Types (DiscoveredProjectType (CargoProjectType, GradleProjectType))
+
+-- | Stand-in single-manifest strategy: lifts the pure 'manifestRoots'
+-- helper into the effectful capability, the way simple strategies do.
+-- Only the manifest-name matching is under test, so any real project type
+-- will do; Cargo is an arbitrary one.
+data FakeCrate = FakeCrate deriving (Eq, Ord, Show)
+
+instance HasProjectRoots FakeCrate where
+  projectRoots _ dir files = pure (manifestRoots CargoProjectType ["fake.crate"] dir files)
+
+-- | Create an (empty) marker file, making parent directories as needed.
+mkMarker :: Path Abs Dir -> Path Rel File -> IO (Path Abs File)
+mkMarker base rel = do
+  let f = base </> rel
+  createDirIfMissing True (parent f)
+  BS.writeFile (toFilePath f) ""
+  pure f
+
+spec :: Spec
+spec = describe "Discovery.Roots" $ do
+  it' "settings.gradle alone yields one root marked by the settings file" $
+    withTempDir "roots-settings-only" $ \tmpDir -> do
+      f <- sendIO $ mkMarker tmpDir $(mkRelFile "settings.gradle")
+      roots <- projectRoots (Proxy :: Proxy GradleProject) tmpDir [f]
+      roots `shouldBe'` [ProjectRoot tmpDir GradleProjectType f]
+
+  it' "settings.gradle.kts yields one root (the .kts prefix match)" $
+    withTempDir "roots-settings-kts" $ \tmpDir -> do
+      f <- sendIO $ mkMarker tmpDir $(mkRelFile "settings.gradle.kts")
+      roots <- projectRoots (Proxy :: Proxy GradleProject) tmpDir [f]
+      roots `shouldBe'` [ProjectRoot tmpDir GradleProjectType f]
+
+  it' "build.gradle without a settings file is a standalone root marked by the build file" $
+    withTempDir "roots-standalone-build" $ \tmpDir -> do
+      f <- sendIO $ mkMarker tmpDir $(mkRelFile "build.gradle")
+      roots <- projectRoots (Proxy :: Proxy GradleProject) tmpDir [f]
+      roots `shouldBe'` [ProjectRoot tmpDir GradleProjectType f]
+
+  it' "a build file with a settings file yields one root marked by the build file" $
+    withTempDir "roots-build-and-settings" $ \tmpDir -> do
+      b <- sendIO $ mkMarker tmpDir $(mkRelFile "build.gradle")
+      s <- sendIO $ mkMarker tmpDir $(mkRelFile "settings.gradle")
+      roots <- projectRoots (Proxy :: Proxy GradleProject) tmpDir [b, s]
+      roots `shouldBe'` [ProjectRoot tmpDir GradleProjectType b]
+
+  it' "a directory with no Gradle markers yields no roots" $
+    withTempDir "roots-no-markers" $ \tmpDir -> do
+      f <- sendIO $ mkMarker tmpDir $(mkRelFile "README.md")
+      roots <- projectRoots (Proxy :: Proxy GradleProject) tmpDir [f]
+      roots `shouldBe'` []
+
+  it' "the lifted manifestRoots helper makes manifest dirs roots and ignores other files" $
+    withTempDir "roots-default-member" $ \tmpDir -> do
+      f <- sendIO $ mkMarker tmpDir $(mkRelFile "fake.crate")
+      g <- sendIO $ mkMarker tmpDir $(mkRelFile "readme.txt")
+      roots <- projectRoots (Proxy :: Proxy FakeCrate) tmpDir [f, g]
+      roots `shouldBe'` [ProjectRoot tmpDir CargoProjectType f]
+      noRoots <- projectRoots (Proxy :: Proxy FakeCrate) tmpDir [g]
+      noRoots `shouldBe'` []
+
+  it' "build.gradle.kts alone is a standalone root marked by the .kts build file" $
+    withTempDir "roots-kts-standalone" $ \tmpDir -> do
+      f <- sendIO $ mkMarker tmpDir $(mkRelFile "build.gradle.kts")
+      roots <- projectRoots (Proxy :: Proxy GradleProject) tmpDir [f]
+      roots `shouldBe'` [ProjectRoot tmpDir GradleProjectType f]
+
+  it' "the marker is build.gradle whichever order the build variants are listed" $
+    withTempDir "roots-both-builds" $ \tmpDir -> do
+      b <- sendIO $ mkMarker tmpDir $(mkRelFile "build.gradle")
+      k <- sendIO $ mkMarker tmpDir $(mkRelFile "build.gradle.kts")
+      roots <- projectRoots (Proxy :: Proxy GradleProject) tmpDir [b, k]
+      roots `shouldBe'` [ProjectRoot tmpDir GradleProjectType b]
+      rootsKs <- projectRoots (Proxy :: Proxy GradleProject) tmpDir [k, b]
+      rootsKs `shouldBe'` [ProjectRoot tmpDir GradleProjectType b]
+
+  it' "backup and editor files do not make a directory a root" $
+    withTempDir "roots-backup-files" $ \tmpDir -> do
+      b <- sendIO $ mkMarker tmpDir $(mkRelFile "build.gradle~")
+      s <- sendIO $ mkMarker tmpDir $(mkRelFile "settings.gradle.bak")
+      roots <- projectRoots (Proxy :: Proxy GradleProject) tmpDir [b, s]
+      roots `shouldBe'` []
+
+  it' "near-match manifest names are not roots (exact-name matching)" $
+    withTempDir "roots-default-near-match" $ \tmpDir -> do
+      f <- sendIO $ mkMarker tmpDir $(mkRelFile "fake.crate~")
+      roots <- projectRoots (Proxy :: Proxy FakeCrate) tmpDir [f]
+      roots `shouldBe'` []
+
+  it' "an empty directory yields no roots" $
+    withTempDir "roots-empty" $ \tmpDir -> do
+      roots <- projectRoots (Proxy :: Proxy GradleProject) tmpDir []
+      roots `shouldBe'` []
