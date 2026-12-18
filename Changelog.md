@@ -2,7 +2,7 @@
 
 ## Unreleased
 
-- Containers: images of BusyBox 1.37 and later no longer fail OS detection.
+- Containers: images of BusyBox 1.37 and later no longer fail OS detection. ([#1913](https://github.com/fossas/fossa-cli/pull/1913))
 
 ## 3.24.1
 
