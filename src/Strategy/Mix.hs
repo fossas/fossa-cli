@@ -10,6 +10,7 @@ module Strategy.Mix (
 import Control.Effect.Diagnostics (Diagnostics)
 import Control.Effect.Reader (Reader)
 import Discovery.Filters (AllFilters)
+import Discovery.Roots (HasProjectRoots (..), manifestRoots)
 import Discovery.Simple (simpleDiscover)
 import Discovery.Walk (
   WalkStep (WalkContinue, WalkSkipSome),
@@ -26,6 +27,10 @@ discover = simpleDiscover findProjects mkProject MixProjectType
 
 findProjects :: (Has ReadFS sig m, Has Diagnostics sig m, Has (Reader AllFilters) sig m) => Path Abs Dir -> m [MixProject]
 findProjects = walkWithFilters' discoverVisitor
+
+-- | Root detection: the exact @mix.exs@ manifest.
+instance HasProjectRoots MixProject where
+  projectRoots _ dir files = pure (manifestRoots MixProjectType ["mix.exs"] dir files)
 
 discoverVisitor :: (Has ReadFS sig m) => Path Abs Dir -> [Path Abs Dir] -> [Path Abs File] -> m ([MixProject], WalkStep)
 discoverVisitor dir _ files = do

@@ -58,6 +58,7 @@ import Diag.Common (
   MissingEdges (MissingEdges),
  )
 import Discovery.Filters (AllFilters)
+import Discovery.Roots (HasProjectRoots (..), ProjectRoot (..))
 import Discovery.Simple (simpleDiscover)
 import Discovery.Walk (
   WalkStep (WalkContinue),
@@ -91,6 +92,15 @@ discover = simpleDiscover findProjects mkProject PipenvProjectType
 
 findProjects :: (Has ReadFS sig m, Has Diagnostics sig m, Has (Reader AllFilters) sig m) => Path Abs Dir -> m [PipenvProject]
 findProjects = walkWithFilters' discoverVisitor
+
+-- | Root detection: a directory is a Pipenv root exactly when the strategy
+-- finds a project there — both @Pipfile@ and @Pipfile.lock@ present. The
+-- marker is the @Pipfile@.
+instance HasProjectRoots PipenvProject where
+  projectRoots _ dir files =
+    pure $ case (findFileNamed "Pipfile" files, findFileNamed "Pipfile.lock" files) of
+      (Just pipfile, Just _) -> [ProjectRoot dir PipenvProjectType pipfile]
+      _ -> []
 
 discoverVisitor :: (Has ReadFS sig m) => Path Abs Dir -> [Path Abs Dir] -> [Path Abs File] -> m ([PipenvProject], WalkStep)
 discoverVisitor _ _ files = do

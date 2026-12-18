@@ -43,6 +43,7 @@ import DepTypes (
   insertEnvironment,
  )
 import Discovery.Filters (AllFilters)
+import Discovery.Roots (HasProjectRoots (..), manifestRoots)
 import Discovery.Simple (simpleDiscover)
 import Discovery.Walk (
   WalkStep (WalkContinue),
@@ -75,6 +76,10 @@ discover = simpleDiscover findProjects mkProject ComposerProjectType
 
 findProjects :: (Has ReadFS sig m, Has Diagnostics sig m, Has (Reader AllFilters) sig m) => Path Abs Dir -> m [ComposerProject]
 findProjects = walkWithFilters' discoverVisitor
+
+-- | Root detection: the exact @composer.json@ manifest.
+instance HasProjectRoots ComposerProject where
+  projectRoots _ dir files = pure (manifestRoots ComposerProjectType ["composer.json"] dir files)
 
 discoverVisitor :: (Has ReadFS sig m) => Path Abs Dir -> [Path Abs Dir] -> [Path Abs File] -> m ([ComposerProject], WalkStep)
 discoverVisitor dir _ files = do

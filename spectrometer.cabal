@@ -687,6 +687,15 @@ test-suite unit-tests
     Diag.ResultSpec
     Discovery.ArchiveSpec
     Discovery.FiltersSpec
+    Discovery.Roots.DartSpec
+    Discovery.Roots.ErlangElixirSpec
+    Discovery.Roots.HaskellStackSpec
+    Discovery.Roots.JvmSpec
+    Discovery.Roots.NodeSpec
+    Discovery.Roots.PhpSpec
+    Discovery.Roots.PythonSpec
+    Discovery.Roots.RootsUtil
+    Discovery.Roots.RubySpec
     Discovery.Roots.WalkSpec
     Discovery.RootsSpec
     Discovery.Walk.BroadcastSpec

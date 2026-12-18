@@ -25,6 +25,7 @@ import Data.Text hiding (filter, group, isSuffixOf, map)
 import DepTypes (Dependency)
 import Diag.Common (MissingDeepDeps (MissingDeepDeps), MissingEdges (MissingEdges))
 import Discovery.Filters (AllFilters, MavenScopeFilters, mavenScopeFilterSet)
+import Discovery.Roots (HasProjectRoots (..), manifestRoots)
 import Discovery.Simple (simpleDiscover)
 import Discovery.Walk (WalkStep (WalkSkipSome), fileName)
 import Effect.Exec (CandidateCommandEffs, GetDepsEffs)
@@ -61,6 +62,12 @@ discoverVisitor :: (Has ReadFS sig m) => Path Abs Dir -> [Path Abs Dir] -> [Path
 discoverVisitor _ _ files = pure (filter isPom files, WalkSkipSome ["target"])
   where
     isPom file = "pom.xml" `isSuffixOf` fileName file || ".pom" `isSuffixOf` fileName file
+
+-- | Root detection: the exact @pom.xml@ manifest. Detection reads no
+-- content: a pom is a root whatever its contents — enumerating submodules
+-- is the dynamic run's job below it.
+instance HasProjectRoots MavenProject where
+  projectRoots _ dir files = pure (manifestRoots MavenProjectType ["pom.xml"] dir files)
 
 -- | Batch phase for the shared discovery walk: build the global pom closure
 -- and per-project closures over the whole collected pom set (the same
