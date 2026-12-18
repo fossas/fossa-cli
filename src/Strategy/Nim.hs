@@ -44,8 +44,8 @@ findProjects :: (Has ReadFS sig m, Has Diagnostics sig m, Has (Reader AllFilters
 findProjects = walkWithFilters' discoverVisitor
 
 -- | Root detection: the exact @nimble.lock@ manifest preferred, then the
--- @*.nimble@ suffix. The lock and the package file are the same signal:
--- either makes a root, the lock preferred as marker.
+-- @*.nimble@ suffix (sorted-first file). The lock and the package file are
+-- the same signal: either makes a root, the lock preferred as marker.
 instance HasProjectRoots NimbleProject where
   projectRoots _ dir files = pure $ case manifestRoots NimbleProjectType ["nimble.lock"] dir files of
     (root : _) -> [root]

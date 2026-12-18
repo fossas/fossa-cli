@@ -25,10 +25,10 @@
 -- same-ecosystem manifests below a root are not reported. Enumeration below
 -- a root belongs to the dynamic run inside the root. Simple strategies
 -- answer from the listing alone; no strategy reads manifest CONTENT to
--- decide what a root is. The only reads are detection reads that gate root
--- EXISTENCE — Buildroot's @.config@ header check and RepoManifest's @.repo@
--- stat — a read failure fails open (the root is claimed plus a diagnostic), a
--- definite mismatch fails closed (the root is refused).
+-- decide what a root is. The only reads left are detection reads that gate
+-- root EXISTENCE — Buildroot's @.config@ header check and RepoManifest's
+-- @.repo@ listing — a read failure fails open (the root is claimed plus a
+-- diagnostic), a definite mismatch fails closed (the root is refused).
 module Discovery.Roots (
   ProjectRoot (..),
   HasProjectRoots (..),
@@ -69,20 +69,25 @@ data ProjectRoot = ProjectRoot
 -- | Root detection for a strategy, keyed by the strategy's raw discovered
 -- project type (e.g. 'GradleProject'). One capability, one method.
 --
--- NOTE: this is not yet reachable from the shared strategy interface
--- ("App.Fossa.Analyze.Discover" 'DiscoverFunc'): that is a GADT, not a class,
--- and carries no dictionary for @p@. Wiring roots into it is future work.
+-- NOTE: roots ARE wired into the app — but not through the shared strategy
+-- interface ("App.Fossa.Analyze.Discover" 'DiscoverFunc'): that is a GADT,
+-- not a class, carries no dictionary for @p@, and stays untouched. The
+-- wiring is the explicit rootStrategies list in "App.Fossa.Roots", one
+-- visitor per strategy. Sync obligation: rootStrategies and
+-- 'discoverFuncsFor' are parallel hand-written lists — a new instance
+-- missing from rootStrategies silently emits no roots, and no type-level
+-- guard exists (the GADT carries no dictionary to check).
 class HasProjectRoots p where
   -- | The roots held by one directory, from the files directly in it. The
   -- strategy inspects the listing itself; a simple exact-name strategy lifts
-  -- 'manifestRoots' with 'pure'. A few strategies read through ReadFS to gate
-  -- root EXISTENCE — Buildroot's @.config@ header check and RepoManifest's
-  -- @.repo@ stat are the detection reads; a peek at a directory entry the
-  -- listing cannot show is fine too — but must not re-list the directory: the
-  -- walk already produced this listing. A read failure on a detection read
-  -- fails open: the root is claimed plus a diagnostic, never a skip on
-  -- uncertainty. A walk supplies the files and skips below every returned
-  -- root (see the module header).
+  -- 'manifestRoots' with 'pure'. A few strategies read through ReadFS to
+  -- gate root EXISTENCE — Buildroot's @.config@ header check and
+  -- RepoManifest's @.repo@ listing are the detection reads; a peek at a
+  -- directory entry the listing cannot show is fine too — but must not
+  -- re-list the directory: the walk already produced this listing. A read
+  -- failure on a detection read fails open: the root is claimed plus a
+  -- diagnostic, never a skip on uncertainty. A walk supplies the files and
+  -- skips below every returned root (see the module header).
   projectRoots ::
     (Has ReadFS sig m, Has Diagnostics sig m) =>
     Proxy p -> Path Abs Dir -> [Path Abs File] -> m [ProjectRoot]

@@ -187,10 +187,10 @@ discoverVisitor dir _ files = do
     then pure ([CabalProject dir manifestFiles], WalkSkipAll)
     else pure ([], WalkContinue)
 
--- | Root detection: @*.cabal@ manifests plus the @cabal.project@ declaration.
--- A directory holding either makes a root: the marker is the @*.cabal@ file
--- when one is present, else @cabal.project@ marked by itself — the Gradle
--- settings-alone precedent.
+-- | Root detection: @*.cabal@ manifests (the sorted-first file is the
+-- marker) plus the @cabal.project@ declaration. A directory holding either
+-- makes a root: the marker is the @*.cabal@ file when one is present, else
+-- @cabal.project@ marked by itself — the Gradle settings-alone precedent.
 instance HasProjectRoots CabalProject where
   projectRoots _ dir files = pure $ case suffixManifests CabalProjectType [".cabal"] dir files of
     (root : _) -> [root]

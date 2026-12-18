@@ -2,9 +2,26 @@
 
 -- | Hidden debugging/ops command: run multi-strategy project-root discovery
 -- ("Discovery.Roots.Walk") over a directory and print the discovered roots
--- to stdout as a JSON array. No uploads, no API calls, no .fossa.yml
+-- to stdout as a JSON array. No uploads, no API calls — telemetry is forced
+-- off for this command (the Subcommand machinery would otherwise collect a
+-- sink and emit its trackConfig event whenever an API key is in the
+-- environment; see "App.Fossa.Config.Roots" 'GetCommonOpts') — no .fossa.yml
 -- dependency, no filtering. Registered in the private lane of
 -- "App.Fossa.Main", so it does not appear in @fossa --help@.
+--
+-- Performance: the walk runs one visitor per registered strategy
+-- ('rootStrategies'; 32 today) per directory listing. Detection is
+-- filename-gated: the only filesystem reads are the two that gate root
+-- existence — Buildroot's @.config@ header check and RepoManifest's @.repo@
+-- stat (one per directory) plus the @.repo/manifests@ listing it gates; every
+-- other strategy answers from the listing alone. That cost is in the same
+-- class as the analyze walk's, which already stats every directory
+-- (getIdentifier).
+--
+-- Partial-walk limitation: the shared walk warns on stderr and skips a
+-- subtree whose listing or identifier read fails, so the JSON alone does
+-- not prove completeness — the same semantics as the analyze walk. A
+-- completeness flag is future work.
 module App.Fossa.Roots (
   rootsSubCommand,
   rootsToJson,
@@ -69,8 +86,12 @@ rootsSubCommand = mkSubCommand rootsMain
 rootsMain :: RootsConfig -> EffStack ()
 rootsMain RootsConfig{..} = do
   -- The EffStack has no Reader carrier, so the filters are supplied here.
-  -- This command deliberately applies no filters: 'mempty' (AllFilters is
-  -- monoidal) makes the walk visit every directory.
+  -- This command deliberately applies no path filters ('mempty'; AllFilters
+  -- is monoidal) — but the walk still prunes the default non-production
+  -- paths (tests/, vendor/, node_modules/ and friends), the same prune the
+  -- analyze walk applies: root discovery must stay fast. Roots inside
+  -- pruned subtrees are therefore NOT reported; a no-prune option is
+  -- future work if ops ever need vendored roots.
   roots <- runReader (mempty :: AllFilters) $ discoverRootsAll rootStrategies (unBaseDir baseDir)
   logStdout (encodeJSONToText (rootsToJson roots))
 

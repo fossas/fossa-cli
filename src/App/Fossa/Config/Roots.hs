@@ -17,7 +17,7 @@ import App.Fossa.Config.Common (
   collectBaseDir,
   commonOpts,
  )
-import App.Fossa.Config.ConfigFile (ConfigFile)
+import App.Fossa.Config.ConfigFile (ConfigFile, ConfigTelemetryScope (NoTelemetry))
 import App.Fossa.Config.EnvironmentVars (EnvVars)
 import App.Fossa.Subcommand (
   EffStack,
@@ -47,7 +47,7 @@ rootsInfo :: InfoMod a
 rootsInfo =
   progDescDoc $
     formatStringToDoc
-      "Print the project roots discovered under a directory as a JSON array. Roots come only from the strategies that declare roots detection; every other strategy never emits roots."
+      "Print the project roots discovered under a directory as a JSON array. Roots come only from the strategies that declare roots detection; every other strategy never emits roots. The walk prunes the default non-production paths (tests/, vendor/, node_modules/) and warns on stderr about unreadable subtrees it skips, so the JSON alone does not prove completeness."
 
 parser :: Parser RootsCliOpts
 parser =
@@ -76,7 +76,15 @@ instance GetSeverity RootsCliOpts where
   getSeverity RootsCliOpts{commons = CommonOpts{optDebug}} = if optDebug then SevDebug else SevInfo
 
 instance GetCommonOpts RootsCliOpts where
-  getCommonOpts RootsCliOpts{commons} = Just commons
+  -- Force the telemetry scope to NoTelemetry at the command-line precedence
+  -- slot ("App.Fossa.Subcommand" 'mergeAndRun' feeds getCommonOpts to
+  -- "App.Fossa.Config.Common" 'collectTelemetrySink', which always fires
+  -- trackConfig): without this, an API key in the environment collects an
+  -- endpoint telemetry sink and this command's config record is uploaded.
+  -- The no-upload contract overrides the env/config scopes and the
+  -- --with-telemetry-scope flag; with no sink collected, the machinery's
+  -- telemetry events are discarded at teardown.
+  getCommonOpts RootsCliOpts{commons} = Just commons{optTelemetry = Just NoTelemetry}
 
 newtype RootsConfig = RootsConfig
   { baseDir :: BaseDir

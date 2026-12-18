@@ -15,7 +15,7 @@ import Strategy.Python.PDM.Pdm (PdmProject)
 import Strategy.Python.Poetry (PoetryProject)
 import Test.Effect
 import Test.Hspec (Spec, describe)
-import Types (DiscoveredProjectType (CargoProjectType, GradleProjectType, PdmProjectType, PoetryProjectType))
+import Types (DiscoveredProjectType (CargoProjectType, GradleProjectType))
 
 -- | Stand-in single-manifest strategy: lifts the pure 'manifestRoots'
 -- helper into the effectful capability, the way simple strategies do.
