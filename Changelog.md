@@ -2,7 +2,7 @@
 
 ## Unreleased
 
-- Composer: A required name that another package provides or replaces, such as `psr/http-client-implementation`, is no longer reported as a dependency with no version. The requiring package is linked to the packages that provide or replace it. ([#1912](https://github.com/fossas/fossa-cli/pull/1912))
+- Composer: Support the `provide` and `replace` directives. Required names that another package provides or replaces are no longer reported as dependencies with no version. ([#1912](https://github.com/fossas/fossa-cli/pull/1912))
 
 ## 3.24.1
 
