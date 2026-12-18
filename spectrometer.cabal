@@ -405,6 +405,7 @@ library
     Discovery.Filters
     Discovery.Projects
     Discovery.Roots
+    Discovery.Roots.Walk
     Discovery.Simple
     Discovery.Walk
     Discovery.Walk.Broadcast
@@ -683,6 +684,7 @@ test-suite unit-tests
     Diag.ResultSpec
     Discovery.ArchiveSpec
     Discovery.FiltersSpec
+    Discovery.Roots.WalkSpec
     Discovery.RootsSpec
     Discovery.Walk.BroadcastSpec
     Discovery.Walk.StreamSpec
