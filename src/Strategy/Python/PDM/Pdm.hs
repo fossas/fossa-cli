@@ -3,6 +3,7 @@ module Strategy.Python.PDM.Pdm (
   analyze,
   discoverVisitor,
   mkProject,
+  PdmProject (..),
 ) where
 
 import Control.Effect.Diagnostics (Diagnostics)
@@ -28,6 +29,7 @@ import Control.Effect.Reader (Reader)
 import Data.Aeson (ToJSON)
 import Data.Maybe (isNothing)
 import Discovery.Filters (AllFilters)
+import Discovery.Roots (HasProjectRoots (..), manifestRoots)
 import Discovery.Simple (simpleDiscover)
 import Discovery.Walk (WalkStep (WalkContinue, WalkSkipSome), findFileNamed, walkWithFilters')
 import GHC.Generics (Generic)
@@ -66,6 +68,14 @@ discoverVisitor dir _ files = do
       Just pyprojectToml -> pure ([PdmProject pyprojectToml pdmlockFile dir], WalkSkipSome [".venv"])
       Nothing -> pure ([], WalkContinue)
     _ -> pure ([], WalkContinue)
+
+-- | Root detection: the exact @pyproject.toml@ manifest, filename-only and
+-- coarse by design — no @tool.pdm@ content check here. Root existence is
+-- filename-coarse; discovery does the fine work. Shared with Poetry: both
+-- claim @pyproject.toml@, and the cross-strategy dedup collapses them to one
+-- root.
+instance HasProjectRoots PdmProject where
+  projectRoots _ dir files = pure (manifestRoots PdmProjectType ["pyproject.toml"] dir files)
 
 data PdmProject = PdmProject
   { pyproject :: Path Abs File

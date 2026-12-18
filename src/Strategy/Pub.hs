@@ -3,6 +3,7 @@ module Strategy.Pub (
   discover,
   discoverVisitor,
   mkProject,
+  PubProject,
 ) where
 
 import App.Fossa.Analyze.Types (AnalyzeProject (analyzeProjectStaticOnly), analyzeProject)
@@ -17,6 +18,7 @@ import Diag.Common (
   MissingEdges (MissingEdges),
  )
 import Discovery.Filters (AllFilters)
+import Discovery.Roots (HasProjectRoots (..), manifestRoots)
 import Discovery.Simple (simpleDiscover)
 import Discovery.Walk (WalkStep (WalkContinue), findFileNamed, walkWithFilters')
 import Effect.Exec (GetDepsEffs, Has)
@@ -35,6 +37,10 @@ discover = simpleDiscover findProjects mkProject PubProjectType
 
 findProjects :: (Has ReadFS sig m, Has Diagnostics sig m, Has (Reader AllFilters) sig m) => Path Abs Dir -> m [PubProject]
 findProjects = walkWithFilters' discoverVisitor
+
+-- | Root detection: the exact @pubspec.yaml@ manifest.
+instance HasProjectRoots PubProject where
+  projectRoots _ dir files = pure (manifestRoots PubProjectType ["pubspec.yaml"] dir files)
 
 discoverVisitor :: (Has ReadFS sig m) => Path Abs Dir -> [Path Abs Dir] -> [Path Abs File] -> m ([PubProject], WalkStep)
 discoverVisitor dir _ files = do

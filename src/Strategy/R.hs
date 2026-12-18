@@ -3,6 +3,7 @@ module Strategy.R (
   findProjects,
   mkProject,
   discoverVisitor,
+  RProject,
 ) where
 
 import App.Fossa.Analyze.Types (AnalyzeProject (analyzeProject, analyzeProjectStaticOnly))
@@ -16,6 +17,7 @@ import Diag.Common (
   MissingEdges (MissingEdges),
  )
 import Discovery.Filters (AllFilters)
+import Discovery.Roots (HasProjectRoots (..), manifestRoots)
 import Discovery.Simple (simpleDiscover)
 import Discovery.Walk (
   WalkStep (WalkContinue, WalkSkipSome),
@@ -76,6 +78,12 @@ findProjects ::
   Path Abs Dir ->
   m [RProject]
 findProjects = walkWithFilters' discoverVisitor
+
+-- | Root detection: @renv.lock@ preferred over @DESCRIPTION@ (the strategy
+-- treats either as a signal); the lock wins the marker when both are
+-- present.
+instance HasProjectRoots RProject where
+  projectRoots _ dir files = pure (manifestRoots RProjectType ["renv.lock", "DESCRIPTION"] dir files)
 
 discoverVisitor :: (Has ReadFS sig m) => Path Abs Dir -> [Path Abs Dir] -> [Path Abs File] -> m ([RProject], WalkStep)
 discoverVisitor dir _ files = do

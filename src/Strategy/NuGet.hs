@@ -22,7 +22,9 @@ import Data.Aeson (
  )
 import Data.List qualified as L
 import Data.Set qualified as Set
+import Data.Text (Text)
 import Discovery.Filters (AllFilters)
+import Discovery.Roots (HasProjectRoots (..), ProjectRoot (..), suffixManifests)
 import Discovery.Simple (simpleDiscover)
 import Discovery.Walk (
   WalkStep (WalkContinue),
@@ -91,6 +93,27 @@ findProjectAssetsJsonFile = findFileNamed "project.assets.json"
 
 isPackageRefFile :: Path b File -> Bool
 isPackageRefFile file = any (\x -> x `L.isSuffixOf` fileName file) [".csproj", ".xproj", ".vbproj", ".dbproj", ".fsproj"]
+
+-- | The project-file suffixes that make a directory a NuGet root, in
+-- marker-preference order (first present wins). Mirrors the suffixes
+-- 'isPackageRefFile' accepts.
+nugetProjectFileSuffixes :: [Text]
+nugetProjectFileSuffixes = [".csproj", ".xproj", ".vbproj", ".dbproj", ".fsproj"]
+
+-- | True for a @.sln@ solution file (the name ends in the @.sln@ extension):
+-- the fallback root marker when the directory holds no project file.
+isSolutionFile :: Path Abs File -> Bool
+isSolutionFile file = ".sln" `L.isSuffixOf` fileName file
+
+-- | Root detection: project-file suffixes (the first file matching the
+-- first-present suffix is the marker) plus the @.sln@ declaration. A
+-- directory holding either makes a root: the marker is the project file
+-- when one is present, else the @.sln@ file marked by itself — the Gradle
+-- settings-alone precedent.
+instance HasProjectRoots NuGetProject where
+  projectRoots _ dir files = pure $ case suffixManifests NuGetProjectType nugetProjectFileSuffixes dir files of
+    (root : _) -> [root]
+    [] -> maybe [] (\decl -> [ProjectRoot dir NuGetProjectType decl]) (L.find isSolutionFile files)
 
 mkProject :: NuGetProject -> DiscoveredProject NuGetProject
 mkProject project =

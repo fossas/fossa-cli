@@ -31,6 +31,7 @@ import Data.Text qualified as Text
 import Data.Text.Lazy qualified as TL
 import Diag.Common (MissingDeepDeps (MissingDeepDeps))
 import Discovery.Filters (AllFilters)
+import Discovery.Roots (HasProjectRoots (..), manifestRoots)
 import Discovery.Simple (simpleDiscover)
 import Discovery.Walk (
   WalkStep (WalkContinue, WalkSkipAll),
@@ -162,6 +163,13 @@ findProjects ::
   Path Abs Dir ->
   m [SbtTargets]
 findProjects tactics = walkWithFilters' (discoverVisitor tactics)
+
+-- | Root detection: the exact @build.sbt@ manifest. sbt has no aggregation
+-- declaration analogous to Gradle's @settings.gradle@: every directory
+-- holding a @build.sbt@ is a root in its own right, subject only to the
+-- top-most skip rule.
+instance HasProjectRoots ScalaProject where
+  projectRoots _ dir files = pure (manifestRoots ScalaProjectType ["build.sbt"] dir files)
 
 discoverVisitor ::
   ( Has Exec sig m

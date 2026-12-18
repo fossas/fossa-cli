@@ -48,7 +48,6 @@ import Data.ByteString qualified as BS
 import Data.ByteString.Lazy qualified as BL
 import Data.FileEmbed.Extra (embedFile')
 import Data.Foldable (find, traverse_)
-import Data.List (isPrefixOf)
 import Data.Map.Strict qualified as Map
 import Data.Maybe (fromMaybe, listToMaybe, mapMaybe)
 import Data.Set (Set)
@@ -62,6 +61,7 @@ import DepTypes (
   Dependency (..),
  )
 import Discovery.Filters (AllFilters)
+import Discovery.Roots (HasProjectRoots (..), ProjectRoot (..))
 import Discovery.Simple (simpleDiscover)
 import Discovery.Walk (WalkStep (..), fileName, findFileInAncestor, walkWithFilters')
 import Effect.Exec (AllowErr (..), Command (..), Exec, execThrow)
@@ -139,21 +139,14 @@ findProjects tactics = walkWithFilters' (discoverVisitor tactics)
 
 discoverVisitor :: (Has Exec sig m, Has ReadFS sig m, Has Diagnostics sig m) => AnalysisTacticTypes -> Path Abs Dir -> [Path Abs Dir] -> [Path Abs File] -> m ([GradleProject], WalkStep)
 discoverVisitor tactics dir _ files = do
-  let isProjectFile f =
-        any
-          (`isPrefixOf` fileName f)
-          [ "build.gradle"
-          , "settings.gradle"
-          ]
-
-  case (find isProjectFile files, tactics) of
+  case (gradleMarker files, tactics) of
     (Nothing, _) -> pure ([], WalkContinue)
     -- Listing subprojects runs Gradle, usually the scanned tree's own @gradlew@.
     -- Static-only analysis promises not to run third-party tools and cannot
     -- analyze Gradle projects anyway, so it reports the root project alone (as
     -- 'parseProjects' does for a build without subprojects) and runs nothing.
-    (Just buildFile, StaticOnly) -> pure ([GradleProject dir buildFile (Set.singleton "")], WalkSkipAll)
-    (Just buildFile, Any) -> do
+    (Just marker, StaticOnly) -> pure ([GradleProject dir marker (Set.singleton "")], WalkSkipAll)
+    (Just marker, Any) -> do
       projectsStdout <-
         recover
           . warnOnErr (FailedToListProjects dir)
@@ -176,7 +169,7 @@ discoverVisitor tactics dir _ files = do
           let project =
                 GradleProject
                   { gradleDir = dir
-                  , gradleBuildFile = buildFile
+                  , gradleBuildFile = marker
                   , gradleProjects = subprojects
                   }
 
@@ -194,6 +187,53 @@ instance ToJSON GradleProject
 instance AnalyzeProject GradleProject where
   analyzeProject = getDeps
   analyzeProjectStaticOnly _ = const $ fatalText "Cannot analyze Gradle target statically"
+
+-- | Gradle manifest names in marker preference order: the build script
+-- before its @.kts@ variant, and the build script before the settings file.
+-- Matching is by exact name, so backup and editor files (@build.gradle~@,
+-- @settings.gradle.bak@) never make a directory a root. Shared by the
+-- discovery walk and root detection.
+gradleManifestNames :: [Text]
+gradleManifestNames = buildManifestNames ++ settingsManifestNames
+
+buildManifestNames :: [Text]
+buildManifestNames = ["build.gradle", "build.gradle.kts"]
+
+settingsManifestNames :: [Text]
+settingsManifestNames = ["settings.gradle", "settings.gradle.kts"]
+
+-- | The first manifest file present, in 'gradleManifestNames' preference
+-- order, or 'Nothing' when the directory holds no Gradle manifest. Iterates
+-- the name list rather than the file list, so the choice is deterministic
+-- regardless of directory listing order. Shared by the discovery walk and
+-- root detection, so both report the same marker for a directory.
+gradleMarker :: [Path Abs File] -> Maybe (Path Abs File)
+gradleMarker files =
+  listToMaybe (mapMaybe (\n -> find ((n ==) . fileNameText) files) gradleManifestNames)
+
+-- | Gradle root detection: inspects the listing directly — 'gradleMarker'
+-- picks the marker — and lifts the pure body into the effectful capability
+-- unchanged; nothing here executes anything.
+--
+-- Rules:
+--
+-- * a directory holding @build.gradle@(@.kts@) or @settings.gradle@(@.kts@)
+--   is a root; the marker is the first manifest in 'gradleManifestNames'
+--   preference order (build before its @.kts@ variant, build before
+--   settings), so a directory holding several manifests still gets a
+--   deterministic one;
+-- * every root suppresses the subtree below its directory (the skip rule is
+--   single-sourced in "Discovery.Roots"): nested Gradle manifests are not
+--   reported, and subprojects are discovered dynamically inside the root;
+-- * matching is by exact file name, so backup and editor files
+--   (@build.gradle~@, @settings.gradle.bak@) never make a root.
+instance HasProjectRoots GradleProject where
+  projectRoots _ dir files = pure $ case gradleMarker files of
+    Nothing -> []
+    Just marker -> [ProjectRoot dir GradleProjectType marker]
+
+fileNameText :: Path Abs File -> Text
+fileNameText = toText . fileName
 
 gradleProjectsCmd :: Text -> Command
 gradleProjectsCmd baseCmd =

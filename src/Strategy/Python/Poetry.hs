@@ -32,6 +32,7 @@ import Diag.Common (
   MissingEdges (MissingEdges),
  )
 import Discovery.Filters (AllFilters)
+import Discovery.Roots (HasProjectRoots (..), manifestRoots)
 import Discovery.Simple (simpleDiscover)
 import Discovery.Walk (
   WalkStep (WalkContinue, WalkSkipAll),
@@ -144,6 +145,14 @@ discoverVisitor dir _ files = do
     (Nothing, Nothing, Nothing) -> pure ([], WalkContinue)
     -- Using uv for package management, don't treat this is a poetry project
     (_, _, Just _) -> pure ([], WalkContinue)
+
+-- | Root detection: the exact @pyproject.toml@ manifest, filename-only and
+-- coarse by design — no @tool.poetry@ content check here. Root existence
+-- is filename-coarse; discovery does the fine work. Shared with Pdm: both
+-- claim @pyproject.toml@, and the cross-strategy dedup collapses them to one
+-- root.
+instance HasProjectRoots PoetryProject where
+  projectRoots _ dir files = pure (manifestRoots PoetryProjectType ["pyproject.toml"] dir files)
 
 mkProject :: PoetryProject -> DiscoveredProject PoetryProject
 mkProject project =

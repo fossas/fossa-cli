@@ -40,6 +40,7 @@ import DepTypes (
   VerConstraint (CEq),
  )
 import Discovery.Filters (AllFilters)
+import Discovery.Roots (HasProjectRoots (..), manifestRoots)
 import Discovery.Simple (simpleDiscover)
 import Discovery.Walk (
   WalkStep (WalkContinue, WalkSkipAll),
@@ -108,6 +109,13 @@ data CarthageProject = CarthageProject
   deriving (Eq, Ord, Show, Generic)
 
 instance ToJSON CarthageProject
+
+-- | Root detection: the directory is a root exactly when it holds a
+-- Cartfile.resolved — the only file Carthage discovery itself keys on
+-- ('discoverVisitor' ignores a bare Cartfile, and so does this instance:
+-- code wins over the Cocoapods-shaped manifest+lock pairing).
+instance HasProjectRoots CarthageProject where
+  projectRoots _ dir files = pure (manifestRoots CarthageProjectType ["Cartfile.resolved"] dir files)
 
 instance AnalyzeProject CarthageProject where
   analyzeProject _ = getDeps

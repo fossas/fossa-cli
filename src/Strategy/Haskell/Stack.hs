@@ -12,6 +12,7 @@ module Strategy.Haskell.Stack (
   StackLocation (..),
   discoverVisitor,
   mkProject,
+  StackProject,
 ) where
 
 import App.Fossa.Analyze.Types (AnalyzeProject (analyzeProjectStaticOnly), analyzeProject)
@@ -38,6 +39,7 @@ import Data.Maybe (mapMaybe)
 import Data.String.Conversion (toString)
 import Data.Text (Text)
 import Discovery.Filters (AllFilters)
+import Discovery.Roots (HasProjectRoots (..), manifestRoots)
 import Discovery.Simple (simpleDiscover)
 import Discovery.Walk (
   WalkStep (WalkContinue, WalkSkipAll),
@@ -119,6 +121,10 @@ discover = simpleDiscover findProjects mkProject StackProjectType
 
 findProjects :: (Has ReadFS sig m, Has Diagnostics sig m, Has (Reader AllFilters) sig m) => Path Abs Dir -> m [StackProject]
 findProjects = walkWithFilters' discoverVisitor
+
+-- | Root detection: the exact @stack.yaml@ manifest.
+instance HasProjectRoots StackProject where
+  projectRoots _ dir files = pure (manifestRoots StackProjectType ["stack.yaml"] dir files)
 
 discoverVisitor :: (Has ReadFS sig m) => Path Abs Dir -> [Path Abs Dir] -> [Path Abs File] -> m ([StackProject], WalkStep)
 discoverVisitor dir _ files = do

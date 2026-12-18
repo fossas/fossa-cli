@@ -11,6 +11,7 @@ import App.Fossa.ListTargets qualified as ListTargets
 import App.Fossa.Project qualified as Project
 import App.Fossa.ReleaseGroup qualified as ReleaseGroup
 import App.Fossa.Report qualified as Report
+import App.Fossa.Roots qualified as Roots
 import App.Fossa.SBOM qualified as SBOM
 import App.Fossa.Subcommand (GetCommonOpts, GetSeverity, SubCommand (..), runSubCommand)
 import App.Fossa.Test qualified as Test
@@ -91,6 +92,7 @@ subcommands = public <|> private
           , experimentalLicenseScanCommand
           , decodeSubCommand Dump.dumpSubCommand
           , decodeSubCommand LicenseScan.licenseScanSubCommand
+          , decodeSubCommand Roots.rootsSubCommand
           ]
     public =
       subparser $

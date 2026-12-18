@@ -48,6 +48,7 @@ import Data.Text qualified as Text
 import Data.Text.Lazy qualified as TL
 import Data.Vector qualified as V
 import Discovery.Filters (AllFilters)
+import Discovery.Roots (HasProjectRoots (..), manifestRoots)
 import Discovery.Simple (simpleDiscover)
 import Discovery.Walk (
   WalkStep (WalkContinue),
@@ -122,6 +123,10 @@ discoverVisitor dir _ files = do
               }
 
       pure ([project], WalkContinue)
+
+-- | Root detection: the exact @project.clj@ manifest.
+instance HasProjectRoots LeiningenProject where
+  projectRoots _ dir files = pure (manifestRoots LeiningenProjectType ["project.clj"] dir files)
 
 mkProject :: LeiningenProject -> DiscoveredProject LeiningenProject
 mkProject project =

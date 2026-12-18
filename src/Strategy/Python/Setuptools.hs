@@ -17,6 +17,7 @@ import Data.List (isInfixOf, isSuffixOf)
 import Data.Maybe (maybeToList)
 import Data.Text (Text)
 import Discovery.Filters (AllFilters)
+import Discovery.Roots (HasProjectRoots (..), manifestRoots)
 import Discovery.Simple (simpleDiscover)
 import Discovery.Walk (
   WalkStep (WalkContinue),
@@ -45,6 +46,12 @@ discover = simpleDiscover findProjects mkProject SetuptoolsProjectType
 
 findProjects :: (Has ReadFS sig m, Has Diagnostics sig m, Has (Reader AllFilters) sig m) => Path Abs Dir -> m [SetuptoolsProject]
 findProjects = walkWithFilters' discoverVisitor
+
+-- | Root detection: the exact @setup.py@ manifest. @setup.cfg@ is a companion
+-- config, never a discovery trigger on its own; the @requirements*.txt@ signal
+-- is a suffix match left to a later wave.
+instance HasProjectRoots SetuptoolsProject where
+  projectRoots _ dir files = pure (manifestRoots SetuptoolsProjectType ["setup.py"] dir files)
 
 discoverVisitor :: (Has ReadFS sig m) => Path Abs Dir -> [Path Abs Dir] -> [Path Abs File] -> m ([SetuptoolsProject], WalkStep)
 discoverVisitor dir _ files = do

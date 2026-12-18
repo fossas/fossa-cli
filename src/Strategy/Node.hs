@@ -53,6 +53,7 @@ import Diag.Common (
   MissingEdges (MissingEdges),
  )
 import Discovery.Filters (AllFilters, nodeToolFamily, withMultiToolFilter)
+import Discovery.Roots (HasProjectRoots (..), manifestRoots)
 import Discovery.Walk (
   WalkStep (WalkSkipSome),
   findFileNamed,
@@ -145,6 +146,13 @@ discoverVisitor _ _ files =
   case findFileNamed "package.json" files of
     Nothing -> pure ([], skipJsFolders)
     Just jsonFile -> pure ([Manifest jsonFile], skipJsFolders)
+
+-- | Root detection: the exact @package.json@ manifest, tagged with the raw
+-- @NpmProjectType@. Detection reads no content: the @workspaces@ field and
+-- @pnpm-workspace.yaml@ do not gate the root — a pnpm workspace root always
+-- holds package.json, and the workspace graph is the dynamic run's business.
+instance HasProjectRoots NodeProject where
+  projectRoots _ dir files = pure (manifestRoots NpmProjectType ["package.json"] dir files)
 
 -- | Batch phase for the shared discovery walk: read the manifests the visitor
 -- collected and turn them into projects (the same graph build/split that
