@@ -5,6 +5,7 @@ module Discovery.Roots.WalkSpec (
   spec,
 ) where
 
+import App.Fossa.Roots (rootStrategies)
 import Control.Algebra (Has)
 import Control.Carrier.Reader (runReader)
 import Control.Effect.Diagnostics (Diagnostics)
@@ -14,23 +15,26 @@ import Data.Foldable (traverse_)
 import Data.List (sort)
 import Discovery.Filters (AllFilters)
 import Discovery.Roots (HasProjectRoots (..), ProjectRoot (..), manifestRoots)
-import Discovery.Roots.Walk (discoverRoots, rootVisitor)
+import Discovery.Roots.RootsUtil (mkFile)
+import Discovery.Roots.Walk (discoverRoots, discoverRootsAll, rootVisitor)
 import Discovery.Walk.Stream (DirListing (..))
 import Discovery.Walk.Visitor (runVisitor)
 import Effect.ReadFS (ReadFS)
 import Path (Abs, Dir, File, Path, Rel, mkRelDir, mkRelFile, parent, toFilePath, (</>))
 import Path.IO (createDirIfMissing)
+import Strategy.Buildroot (BuildrootProject)
 import Strategy.Gradle (GradleProject)
 import Streaming (Of, Stream)
 import Streaming.Prelude qualified as S
 import Test.Effect
 import Test.Fixtures (absDir)
 import Test.Hspec (Spec, describe)
-import Types (DiscoveredProjectType (CargoProjectType, GradleProjectType))
+import Types (DiscoveredProjectType (BuildrootProjectType, CargoProjectType, GradleProjectType, NpmProjectType, PdmProjectType, SetuptoolsProjectType))
 
 -- | Stand-in single-manifest strategy, mirroring "Discovery.RootsSpec":
 -- lifts the pure 'manifestRoots' helper into the effectful capability, and
--- exercises the top-most skip rule: a root suppresses the listings below it.
+-- exercises the top-most skip rule: a root suppresses the listings below
+-- it.
 data FakeCrate = FakeCrate deriving (Eq, Ord, Show)
 
 instance HasProjectRoots FakeCrate where
@@ -110,11 +114,12 @@ spec =
           [ listing synA [synASub] [synA </> $(mkRelFile "build.gradle")]
           , listing synASub [] [synASub </> $(mkRelFile "build.gradle")]
           ]
-      -- The root at /a suppresses the subtree below it (top-most only), so
-      -- the nested build below it is not reported.
+      -- Every returned root suppresses below it: /a/sub's build.gradle is
+      -- swallowed — the dynamic run inside /a enumerates it.
       map fst entries `shouldBe'` [synA]
       concatMap snd entries
-        `shouldBe'` [ProjectRoot synA GradleProjectType (synA </> $(mkRelFile "build.gradle"))]
+        `shouldBe'` [ ProjectRoot synA GradleProjectType (synA </> $(mkRelFile "build.gradle"))
+                    ]
 
     it' "a simple manifestRoots strategy suppresses below its root too" $ do
       entries <-
@@ -122,11 +127,12 @@ spec =
           [ listing synX [synXMember] [synX </> $(mkRelFile "fake.crate")]
           , listing synXMember [] [synXMember </> $(mkRelFile "fake.crate")]
           ]
-      -- The skip rule is strategy-agnostic: any root suppresses the
-      -- listings below it.
+      -- The skip rule is single-sourced in "Discovery.Roots": every root,
+      -- from any strategy shape, suppresses the listings below it.
       map fst entries `shouldBe'` [synX]
       concatMap snd entries
-        `shouldBe'` [ProjectRoot synX CargoProjectType (synX </> $(mkRelFile "fake.crate"))]
+        `shouldBe'` [ ProjectRoot synX CargoProjectType (synX </> $(mkRelFile "fake.crate"))
+                    ]
 
     it' "a swallow at a deeper directory leaves earlier and sibling listings alone" $ do
       entries <-
@@ -136,9 +142,10 @@ spec =
           , listing synADeep [] [synADeep </> $(mkRelFile "build.gradle")]
           , listing synB [] [synB </> $(mkRelFile "build.gradle")]
           ]
-      -- Decisions affect only listings at or below their scope: /a (no
-      -- manifest, before the swallow), /a/sub (the root itself) and /b
-      -- (sibling branch) are all emitted; only /a/sub/deep is swallowed.
+      -- Decisions affect only listings at or below their scope: /a holds no
+      -- manifest (its listing runs, yields no roots), /a/sub (the root
+      -- itself) and /b (sibling branch) are all emitted; only /a/sub/deep
+      -- is swallowed.
       map fst entries `shouldBe'` [synA, synASub, synB]
       concatMap snd entries
         `shouldBe'` [ ProjectRoot synASub GradleProjectType (synASub </> $(mkRelFile "settings.gradle"))
@@ -170,10 +177,10 @@ spec =
             , $(mkRelFile "other/build.gradle")
             ]
         roots <- runReader (mempty :: AllFilters) $ discoverRoots @GradleProject tmpDir
-        -- The build tree at app/ swallows its own subproject, but the
+        -- The Gradle root at app/ swallows its own subproject, but the
         -- sibling standalone build at other/ lies outside that scope and is
-        -- a second root. Readdir order makes the root order
-        -- non-deterministic, so compare sorted.
+        -- a second root. Readdir order makes the root order non-deterministic,
+        -- so compare sorted.
         sort roots
           `shouldBe'` sort
             [ ProjectRoot app GradleProjectType (app </> $(mkRelFile "settings.gradle"))
@@ -202,3 +209,78 @@ spec =
             ]
         roots <- runReader (mempty :: AllFilters) $ discoverRoots @GradleProject tmpDir
         roots `shouldBe'` [ProjectRoot tmpDir GradleProjectType (tmpDir </> $(mkRelFile "build.gradle"))]
+
+    -- The multi-strategy cases drive "App.Fossa.Roots"' rootStrategies over
+    -- real fixture trees, pinning the app-level wiring (every strategy with
+    -- an instance is in the list, in the dedup order the list documents).
+    describe "discoverRootsAll" $ do
+      it' "collects the roots of every strategy family in one tree" $
+        withTempDir "test-Discovery-RootsWalk-all-strategies" $ \tmpDir -> do
+          sendIO $ do
+            _ <- mkMarker tmpDir $(mkRelFile "gradle-app/settings.gradle")
+            _ <- mkMarker tmpDir $(mkRelFile "gradle-app/build.gradle")
+            _ <- mkFile tmpDir $(mkRelFile "web/package.json") "{}"
+            _ <- mkFile tmpDir $(mkRelFile "rust/Cargo.toml") ""
+            pure ()
+          roots <- runReader (mempty :: AllFilters) $ discoverRootsAll rootStrategies tmpDir
+          -- Every visitor sees every listing: the Gradle root's swallow stops
+          -- only Gradle's participation, and the sibling npm and Cargo roots
+          -- are collected too. Readdir order makes the root order
+          -- non-deterministic, so compare sorted.
+          let gradleApp = tmpDir </> $(mkRelDir "gradle-app")
+              web = tmpDir </> $(mkRelDir "web")
+              rust = tmpDir </> $(mkRelDir "rust")
+          sort roots
+            `shouldBe'` sort
+              [ ProjectRoot gradleApp GradleProjectType (gradleApp </> $(mkRelFile "build.gradle"))
+              , ProjectRoot web NpmProjectType (web </> $(mkRelFile "package.json"))
+              , ProjectRoot rust CargoProjectType (rust </> $(mkRelFile "Cargo.toml"))
+              ]
+
+      it' "one strategy's root swallow does not starve another's roots" $
+        withTempDir "test-Discovery-RootsWalk-skip-isolation" $ \tmpDir -> do
+          sendIO $ do
+            _ <- mkMarker tmpDir $(mkRelFile "gradle-root/settings.gradle")
+            _ <- mkMarker tmpDir $(mkRelFile "gradle-root/build.gradle")
+            _ <- mkFile tmpDir $(mkRelFile "gradle-root/sub/package.json") "{}"
+            pure ()
+          roots <- runReader (mempty :: AllFilters) $ discoverRootsAll rootStrategies tmpDir
+          -- The Gradle root's swallow stops the Gradle visitor at
+          -- gradle-root/ — but the per-visitor state means the Node visitor
+          -- still sees gradle-root/sub/, and its package.json root is
+          -- collected too (a single-strategy Gradle walk would miss it).
+          let gradleRoot = tmpDir </> $(mkRelDir "gradle-root")
+              sub = gradleRoot </> $(mkRelDir "sub")
+          sort roots
+            `shouldBe'` sort
+              [ ProjectRoot gradleRoot GradleProjectType (gradleRoot </> $(mkRelFile "build.gradle"))
+              , ProjectRoot sub NpmProjectType (sub </> $(mkRelFile "package.json"))
+              ]
+
+      it' "dedups roots sharing a directory and marker, first in list order wins" $
+        withTempDir "test-Discovery-RootsWalk-dedup" $ \tmpDir -> do
+          sendIO $ do
+            _ <- mkFile tmpDir $(mkRelFile "pyproject.toml") ""
+            _ <- mkFile tmpDir $(mkRelFile "setup.py") ""
+            pure ()
+          roots <- runReader (mempty :: AllFilters) $ discoverRootsAll rootStrategies tmpDir
+          -- Pdm and Poetry both claim the pyproject.toml marker: the one
+          -- first in rootStrategies (Pdm, following discoverFuncsFor's
+          -- order) wins. The setup.py root carries a different marker, so
+          -- it survives. Both yields happen in one listing, in list order,
+          -- so the result is deterministic.
+          roots
+            `shouldBe'` [ ProjectRoot tmpDir PdmProjectType (tmpDir </> $(mkRelFile "pyproject.toml"))
+                        , ProjectRoot tmpDir SetuptoolsProjectType (tmpDir </> $(mkRelFile "setup.py"))
+                        ]
+
+      it' "fails open at the walk level: a detection read failure still yields its root" $ do
+        entries <-
+          collectRoots @BuildrootProject
+            [ listing synA [] [synA </> $(mkRelFile ".config"), synA </> $(mkRelFile "Makefile")]
+            ]
+        -- The listing names a .config that is not on disk: Buildroot's
+        -- detection read fails, and the fail-open policy ("Discovery.Roots"
+        -- header) claims the root with a diagnostic instead of dropping it.
+        concatMap snd entries
+          `shouldBe'` [ProjectRoot synA BuildrootProjectType (synA </> $(mkRelFile ".config"))]

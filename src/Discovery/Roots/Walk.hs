@@ -9,9 +9,10 @@
 --
 -- "Discovery.Roots" is per-directory detection: the capability answers for
 -- one directory's listing. This module is its walk-facing counterpart:
--- 'rootVisitor' runs the detection over each listing the shared walk emits,
--- and 'discoverRoots' drives it over "Discovery.Walk.Stream"'s
--- 'walkStream', collecting the roots. The layout mirrors the
+-- 'rootVisitor' runs the detection over each listing the shared walk emits;
+-- 'discoverRoots' drives one of them over "Discovery.Walk.Stream"'s
+-- 'walkStream', and 'discoverRootsAll' drives a list of them over one shared
+-- stream, collecting and deduplicating the roots. The layout mirrors the
 -- "Discovery.Walk" + "Discovery.Walk.Stream" + "Discovery.Walk.Visitor"
 -- precedent.
 --
@@ -21,12 +22,15 @@
 -- 'Discovery.Walk.WalkSkipAll' at any directory that yields roots; the
 -- visitor driver ("Discovery.Walk.Visitor") then ignores every listing at
 -- or below it, so nested same-ecosystem roots below a root are not
--- reported. The walk itself is never pruned — only this visitor's
--- participation stops, exactly as the strategy visitors already driven over
--- the shared stream do.
+-- reported — per visitor under 'discoverRootsAll', so one strategy's
+-- swallow never starves another's roots.
+-- The walk itself is never pruned — only this visitor's participation
+-- stops, exactly as the strategy visitors already driven over the shared
+-- stream do.
 module Discovery.Roots.Walk (
   rootVisitor,
   discoverRoots,
+  discoverRootsAll,
 ) where
 
 import Control.Algebra (Has)
@@ -34,12 +38,13 @@ import Control.Effect.Diagnostics (Diagnostics)
 import Control.Effect.Reader (Reader, ask)
 import Data.Proxy (Proxy (..))
 import Discovery.Filters (AllFilters)
-import Discovery.Roots (HasProjectRoots (..), ProjectRoot (..))
+import Discovery.Roots (HasProjectRoots (..), ProjectRoot, dedupRoots)
 import Discovery.Walk (WalkStep (..))
 import Discovery.Walk.Stream (walkStream)
-import Discovery.Walk.Visitor (Visitor, runVisitor)
+import Discovery.Walk.Visitor (Visitor, runVisitor, runVisitors)
 import Effect.ReadFS (ReadFS)
 import Path (Abs, Dir, Path)
+import Streaming (Of, Stream)
 import Streaming.Prelude qualified as S
 
 -- | Per-directory roots collector for the shared walk. Effectful: runs the
@@ -51,9 +56,9 @@ import Streaming.Prelude qualified as S
 --
 -- The skip decision is per-directory ('null' over the directory's roots):
 -- exact while every projectRoots implementation returns at most one root
--- per directory, as the only current implementation does; a strategy
--- returning several roots per directory would need a finer-grained decision
--- than a single WalkStep per listing.
+-- per directory, as every instance does today; a strategy returning
+-- several roots per directory would need a finer-grained decision than a
+-- single WalkStep per listing.
 rootVisitor ::
   forall p sig m.
   (HasProjectRoots p, Has ReadFS sig m, Has Diagnostics sig m) =>
@@ -66,9 +71,9 @@ rootVisitor dir _subdirs files = do
 -- | Run root detection over the shared walk and collect the roots.
 -- Strategy via type application: discoverRoots @GradleProject dir.
 -- Non-production paths ARE pruned (root search must stay fast; a caller
--- that needs them gets an option when it exists). Currently the only
--- registered strategy is Gradle; multi-strategy discovery is a
--- runVisitors/mapM of rootVisitors when a second instance lands.
+-- that needs them gets an option when it exists). The multi-strategy
+-- counterpart is 'discoverRootsAll', which drives a list of rootVisitors
+-- over one shared stream; "App.Fossa.Roots" holds the app-level list.
 discoverRoots ::
   forall p sig m.
   (HasProjectRoots p, Has ReadFS sig m, Has Diagnostics sig m, Has (Reader AllFilters) sig m) =>
@@ -76,16 +81,39 @@ discoverRoots ::
   m [ProjectRoot]
 discoverRoots dir = do
   filters <- ask
-  pairs <- drain (runVisitor (rootVisitor @p) (walkStream filters Nothing True dir))
+  pairs <- drainYields (runVisitor (rootVisitor @p) (walkStream filters Nothing True dir))
   pure (concatMap snd pairs)
-  where
-    -- Drain the driver's @(dir, roots)@ yields into a list. It yields one
-    -- pair per listing the visitor ran at, even when the directory holds no
-    -- roots; 'concatMap' drops those empties. Mirrors the drain loops of
-    -- the test harness ("Discovery.Walk.StreamSpec",
-    -- "Discovery.Walk.VisitorSpec").
-    drain stream = do
-      mnext <- S.uncons stream
-      case mnext of
-        Nothing -> pure []
-        Just (pair, rest) -> (pair :) <$> drain rest
+
+-- | Run root detection for every strategy in the list over ONE shared walk:
+-- "Discovery.Walk.Visitor"'s 'runVisitors' keeps per-visitor state, so one
+-- strategy's swallow stops only that strategy's participation
+-- and never starves another's roots. Same filter/prune settings as
+-- 'discoverRoots'. The list order is the dedup priority: the collected roots
+-- go through 'Discovery.Roots.dedupRoots', so the first strategy to claim a
+-- (directory, marker) pair wins. "App.Fossa.Roots" defines the app-level
+-- list and its ordering rationale.
+discoverRootsAll ::
+  forall sig m.
+  (Has ReadFS sig m, Has Diagnostics sig m, Has (Reader AllFilters) sig m) =>
+  [Visitor [ProjectRoot] m] ->
+  Path Abs Dir ->
+  m [ProjectRoot]
+discoverRootsAll visitors dir = do
+  filters <- ask
+  -- Each yield holds one root list per visitor that ran at that directory,
+  -- in list order; flatten across visitors and directories, then dedup.
+  yielded <- drainYields (runVisitors visitors (walkStream filters Nothing True dir))
+  pure (dedupRoots (concat (concatMap snd yielded)))
+
+
+-- | Drain the driver's @(dir, outputs)@ yields into a list. It yields one
+-- pair per listing the visitor(s) ran at, even when the directory holds no
+-- roots; 'concatMap' drops those empties. Mirrors the drain loops of
+-- the test harness ("Discovery.Walk.StreamSpec",
+-- "Discovery.Walk.VisitorSpec").
+drainYields :: Monad m => Stream (Of (Path Abs Dir, o)) m () -> m [(Path Abs Dir, o)]
+drainYields stream = do
+  mnext <- S.uncons stream
+  case mnext of
+    Nothing -> pure []
+    Just (pair, rest) -> (pair :) <$> drainYields rest

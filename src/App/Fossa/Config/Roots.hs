@@ -44,7 +44,10 @@ loadConfig :: RootsCliOpts -> EffStack (Maybe ConfigFile)
 loadConfig = const (pure Nothing)
 
 rootsInfo :: InfoMod a
-rootsInfo = progDescDoc $ formatStringToDoc "Print the Gradle project roots discovered under a directory as a JSON array"
+rootsInfo =
+  progDescDoc $
+    formatStringToDoc
+      "Print the project roots discovered under a directory as a JSON array. Roots come only from the strategies that declare roots detection; every other strategy never emits roots."
 
 parser :: Parser RootsCliOpts
 parser =

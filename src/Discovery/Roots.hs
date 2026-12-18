@@ -12,7 +12,10 @@
 -- which roots (if any) that directory holds. No shared rule interprets
 -- strategy metadata; a simple exact-name strategy lifts the pure
 -- 'manifestRoots' helper into its instance with 'pure'. Instances are
--- declared with the strategies themselves (see 'Strategy.Gradle').
+-- declared with the strategies themselves (see 'Strategy.Gradle'). A
+-- strategy without an instance never emits roots — there is no default
+-- rule; the multi-strategy walk ("Discovery.Roots.Walk" 'discoverRootsAll')
+-- runs exactly the instances it is given.
 --
 -- 'projectRoots' is per-directory: it is given one directory and the files
 -- directly in it, and answers which roots (if any) that directory holds. The
