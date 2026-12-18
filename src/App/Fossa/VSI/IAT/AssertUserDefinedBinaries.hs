@@ -16,9 +16,11 @@ import App.Types (BaseDir (..))
 import Control.Algebra (Has)
 import Control.Carrier.Debug (ignoreDebug)
 import Control.Carrier.FossaApiClient (runFossaApiClient)
+import Control.Carrier.FossaApiClient.Session (FossaApiSession)
 import Control.Effect.Diagnostics (Diagnostics)
 import Control.Effect.FossaApiClient qualified as API
 import Control.Effect.Lift (Lift)
+import Control.Effect.Reader (Reader)
 import Control.Monad (void)
 import Effect.Logger (Logger, logInfo)
 import Effect.ReadFS (ReadFS)
@@ -31,6 +33,7 @@ assertUserDefinedBinaries ::
   , Has ReadFS sig m
   , Has (Lift IO) sig m
   , Has Logger sig m
+  , Has (Reader FossaApiSession) sig m
   ) =>
   LinkUserBinsConfig ->
   m ()

@@ -6,58 +6,31 @@ import Control.Algebra (Has)
 import Control.Carrier.FossaApiClient.Internal.Core qualified as Core
 import Control.Carrier.FossaApiClient.Internal.LicenseScanning qualified as LicenseScanning
 import Control.Carrier.FossaApiClient.Internal.VSI qualified as VSI
+import Control.Carrier.FossaApiClient.Session (FossaApiSession)
 import Control.Carrier.Reader (ReaderC, runReader)
 import Control.Carrier.Simple (SimpleC, interpret)
 import Control.Effect.Debug (Debug)
 import Control.Effect.Diagnostics (Diagnostics)
 import Control.Effect.FossaApiClient (FossaApiClientF (..))
-import Control.Effect.Lift (Lift, sendIO)
-import Data.Default.Class (def)
+import Control.Effect.Lift (Lift)
+import Control.Effect.Reader (Reader)
 import Fossa.API.Types (ApiOpts)
-import Network.Connection (TLSSettings (TLSSettingsSimple, settingClientSupported))
-import Network.HTTP.Client (Manager, ManagerSettings (managerResponseTimeout), newManager, responseTimeoutMicro)
-import Network.HTTP.Client.TLS (mkManagerSettings)
-import Network.TLS (EMSMode (AllowEMS), Supported (supportedExtendedMainSecret))
-
--- TODO: Remove the ReaderC Manager layer.
--- This was created so that we can use AllowEMS for a few older servers that still require it.
--- As of 2024-10-24 we are free to revert this change, but it must stay until then.
--- After fixing the related errors, you should also be able to remove these deps from spectrometer.cabal:
---  1. crypton-connection
---  2. http-client-tls
---  3. data-default-class
 
 -- | A carrier to run FOSSA API functions in the IO monad
-type FossaApiClientC m = SimpleC FossaApiClientF (ReaderC Manager (ReaderC ApiOpts m))
+type FossaApiClientC m = SimpleC FossaApiClientF (ReaderC ApiOpts m)
 
-emsTLSSettings :: TLSSettings
-emsTLSSettings =
-  case def of
-    simple@TLSSettingsSimple{} -> simple{settingClientSupported = def{supportedExtendedMainSecret = AllowEMS}}
-    otherSettings -> otherSettings
-
--- | Runs FossaAPI effects as IO operations
+-- | Runs FossaAPI effects as IO operations, using the run's shared 'FossaApiSession'.
 runFossaApiClient ::
   ( Has (Lift IO) sig m
   , Has Debug sig m
   , Has Diagnostics sig m
+  , Has (Reader FossaApiSession) sig m
   ) =>
   ApiOpts ->
   FossaApiClientC m a ->
   m a
-runFossaApiClient apiOpts action = do
-  mgr <- sendIO $ newManager allowEMSManager
-  runReader apiOpts
-    . runReader mgr
-    . interpreter
-    $ action
+runFossaApiClient apiOpts = runReader apiOpts . interpreter
   where
-    allowEMSManager :: ManagerSettings
-    allowEMSManager =
-      (mkManagerSettings emsTLSSettings Nothing)
-        { managerResponseTimeout = responseTimeoutMicro (60 * 1000000)
-        }
-
     interpreter =
       interpret
         ( \case

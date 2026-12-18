@@ -31,9 +31,11 @@ import App.Types (FileUpload (..))
 import Control.Carrier.Debug (Debug)
 import Control.Carrier.Diagnostics (Diagnostics, fatal, warn)
 import Control.Carrier.FossaApiClient (runFossaApiClient)
+import Control.Carrier.FossaApiClient.Session (FossaApiSession)
 import Control.Carrier.Telemetry.Types
 import Control.Effect.FossaApiClient (FossaApiClient, getOrganization)
 import Control.Effect.Lift (Has, Lift)
+import Control.Effect.Reader (Reader)
 import Control.Effect.Telemetry (Telemetry, trackUsage)
 import Control.Monad (join, unless)
 import Data.Aeson (decode)
@@ -70,6 +72,7 @@ analyzeWithLernie ::
   , Has Exec sig m
   , Has ReadFS sig m
   , Has Telemetry sig m
+  , Has (Reader FossaApiSession) sig m
   ) =>
   Path Abs Dir ->
   Maybe ApiOpts ->

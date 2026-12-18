@@ -20,9 +20,11 @@ import App.Fossa.PreflightChecks (PreflightCommandChecks (TestChecks), guardWith
 import App.Types (LocatorType (..), OverrideProject (OverrideProject, overrideBranch, overrideName, overrideRevision), ProjectRevision (..))
 import Control.Carrier.Debug (ignoreDebug)
 import Control.Carrier.FossaApiClient (runFossaApiClient)
+import Control.Carrier.FossaApiClient.Session (FossaApiSession)
 import Control.Carrier.StickyLogger (logSticky, runStickyLogger)
 import Control.Effect.Diagnostics (Diagnostics, fatalText)
 import Control.Effect.Lift (Has, Lift)
+import Control.Effect.Reader (Reader)
 import Control.Monad (void)
 import Control.Timeout (timeout')
 import Data.Aeson qualified as Aeson
@@ -56,6 +58,7 @@ test ::
   , Has Logger sig m
   , Has Exec sig m
   , Has ReadFS sig m
+  , Has (Reader FossaApiSession) sig m
   ) =>
   ContainerTestConfig ->
   m ()

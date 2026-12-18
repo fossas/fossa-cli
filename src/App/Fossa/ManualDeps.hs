@@ -42,10 +42,12 @@ import App.Fossa.VendoredDependency (
  )
 import Control.Applicative ((<|>))
 import Control.Carrier.FossaApiClient (runFossaApiClient)
+import Control.Carrier.FossaApiClient.Session (FossaApiSession)
 import Control.Effect.Debug (Debug)
 import Control.Effect.Diagnostics (Diagnostics, context, errCtx, errHelp, fatal, fatalText)
 import Control.Effect.FossaApiClient (FossaApiClient, getOrganization)
 import Control.Effect.Lift (Has, Lift)
+import Control.Effect.Reader (Reader)
 import Control.Effect.StickyLogger (StickyLogger)
 import Control.Monad (unless, when)
 import Data.Aeson (
@@ -101,6 +103,7 @@ analyzeFossaDepsFile ::
   , Has Logger sig m
   , Has Debug sig m
   , Has Exec sig m
+  , Has (Reader FossaApiSession) sig m
   ) =>
   Path Abs Dir ->
   Maybe FilePath ->
@@ -185,6 +188,7 @@ toSourceUnit ::
   , Has Exec sig m
   , Has Debug sig m
   , Has ReadFS sig m
+  , Has (Reader FossaApiSession) sig m
   ) =>
   Path Abs Dir ->
   FoundDepsFile ->

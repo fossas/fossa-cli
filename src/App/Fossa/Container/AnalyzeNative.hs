@@ -31,9 +31,11 @@ import Container.Types (ContainerScan (..))
 import Control.Carrier.Debug (Debug, ignoreDebug)
 import Control.Carrier.Diagnostics qualified as Diag
 import Control.Carrier.FossaApiClient (runFossaApiClient)
+import Control.Carrier.FossaApiClient.Session (FossaApiSession)
 import Control.Effect.Diagnostics (Diagnostics, context, fatal, fromMaybeText)
 import Control.Effect.FossaApiClient (FossaApiClient, getOrganization, uploadNativeContainerScan)
 import Control.Effect.Lift (Lift, sendIO)
+import Control.Effect.Reader (Reader)
 import Control.Effect.Telemetry (Telemetry)
 import Control.Monad (void, when)
 import Data.Aeson ((.=))
@@ -81,6 +83,7 @@ analyzeExperimental ::
   , Has ReadFS sig m
   , Has Exec sig m
   , Has Telemetry sig m
+  , Has (Reader FossaApiSession) sig m
   ) =>
   ContainerAnalyzeConfig ->
   m ContainerScan
@@ -106,6 +109,7 @@ analyze ::
   , Has Exec sig m
   , Has Telemetry sig m
   , Has Debug sig m
+  , Has (Reader FossaApiSession) sig m
   ) =>
   ContainerAnalyzeConfig ->
   m ContainerScan
@@ -193,6 +197,7 @@ fetchOrgSupportsGitBackedCargo ::
   ( Has Diagnostics sig m
   , Has (Lift IO) sig m
   , Has Debug sig m
+  , Has (Reader FossaApiSession) sig m
   ) =>
   ApiOpts ->
   m UseGitBackedCargoLocators

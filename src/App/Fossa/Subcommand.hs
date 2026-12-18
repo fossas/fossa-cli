@@ -14,7 +14,9 @@ import App.Fossa.Config.ConfigFile (ConfigFile)
 import App.Fossa.Config.EnvironmentVars (EnvVars (envConfigDebug), getEnvVars)
 import App.Fossa.DebugDir (DebugDirRef, newDebugDirRef, writeDebugDir)
 import Control.Carrier.Diagnostics (DiagnosticsC, context, logWithExit_)
+import Control.Carrier.FossaApiClient.Session (FossaApiSession, newFossaApiSession)
 import Control.Carrier.Git (GitC, runGit)
+import Control.Carrier.Reader (ReaderC, runReader)
 import Control.Carrier.Stack (StackC, runStack)
 import Control.Carrier.Telemetry (TelemetryC, withTelemetry)
 import Control.Effect.Telemetry (setSink, trackConfig)
@@ -61,7 +63,7 @@ data SubCommand cli cfg = SubCommand
   , perform :: cfg -> EffStack ()
   }
 
-type EffStack = GitC (ExecIOC (ReadFSIOC (DiagnosticsC (LoggerC (StackC (TelemetryC IO))))))
+type EffStack = ReaderC FossaApiSession (GitC (ExecIOC (ReadFSIOC (DiagnosticsC (LoggerC (StackC (TelemetryC IO)))))))
 
 class GetSeverity a where
   getSeverity :: a -> Severity
@@ -125,4 +127,6 @@ runSubCommand SubCommand{..} = runWithDebugDir <$> parser
         else perform cfg
 
 runEffs :: Severity -> EffStack () -> IO ()
-runEffs sev = withTelemetry . runStack . withDefaultLogger sev . logWithExit_ . runReadFSIO . runExecIO . runGit
+runEffs sev action = do
+  session <- newFossaApiSession
+  withTelemetry . runStack . withDefaultLogger sev . logWithExit_ . runReadFSIO . runExecIO . runGit . runReader session $ action

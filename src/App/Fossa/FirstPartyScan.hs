@@ -11,10 +11,12 @@ import App.Fossa.ManualDeps (ManualDependencies (vendoredDependencies), Vendored
 import App.Types (FirstPartyScansFlag (..))
 import Control.Carrier.Diagnostics qualified as Diag
 import Control.Carrier.FossaApiClient (runFossaApiClient)
+import Control.Carrier.FossaApiClient.Session (FossaApiSession)
 import Control.Effect.Debug (Debug)
 import Control.Effect.Diagnostics (Diagnostics, fatalText)
 import Control.Effect.FossaApiClient (FossaApiClient, getOrganization)
 import Control.Effect.Lift (Lift)
+import Control.Effect.Reader (Reader)
 import Control.Effect.StickyLogger (StickyLogger)
 import Control.Monad (foldM)
 import Data.Maybe (fromMaybe)
@@ -45,6 +47,7 @@ runFirstPartyScan ::
   , Has Exec sig m
   , Has Debug sig m
   , Has ReadFS sig m
+  , Has (Reader FossaApiSession) sig m
   ) =>
   Path Abs Dir ->
   Maybe ApiOpts ->

@@ -104,6 +104,7 @@ import Control.Carrier.Debug (Debug, debugMetadata, ignoreDebug)
 import Control.Carrier.Diagnostics qualified as Diag
 import Control.Carrier.Finally (Finally, Has, runFinally)
 import Control.Carrier.FossaApiClient (runFossaApiClient)
+import Control.Carrier.FossaApiClient.Session (FossaApiSession)
 import Control.Carrier.Output.IO (Output, output, runOutput)
 import Control.Carrier.Reader (Reader, runReader)
 import Control.Carrier.Stack.StickyLog (stickyLogStack)
@@ -197,6 +198,7 @@ dispatch ::
   , Has Logger sig m
   , Has ReadFS sig m
   , Has Telemetry sig m
+  , Has (Reader FossaApiSession) sig m
   ) =>
   AnalyzeConfig ->
   m ()
@@ -212,6 +214,7 @@ analyzeMain ::
   , Has Logger sig m
   , Has ReadFS sig m
   , Has Telemetry sig m
+  , Has (Reader FossaApiSession) sig m
   ) =>
   AnalyzeConfig ->
   m Aeson.Value
@@ -400,6 +403,7 @@ analyze ::
   , Has Logger sig m
   , Has ReadFS sig m
   , Has Telemetry sig m
+  , Has (Reader FossaApiSession) sig m
   ) =>
   AnalyzeConfig ->
   m Aeson.Value

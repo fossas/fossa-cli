@@ -12,10 +12,12 @@ import App.Types (ProjectMetadata, ProjectRevision)
 import Control.Carrier.Debug (ignoreDebug)
 import Control.Carrier.Diagnostics (Diagnostics, errCtx, errDoc, errHelp)
 import Control.Carrier.FossaApiClient (runFossaApiClient)
+import Control.Carrier.FossaApiClient.Session (FossaApiSession)
 import Control.Carrier.Stack (context)
 import Control.Effect.Diagnostics (ToDiagnostic, errSupport, fatal, fatalOnIOException)
 import Control.Effect.FossaApiClient (FossaApiClient, getCustomBuildPermissions, getOrganization, getTokenType)
 import Control.Effect.Lift (Has, Lift, sendIO)
+import Control.Effect.Reader (Reader)
 import Control.Monad (void, when)
 import Data.Text
 import Data.Text.IO qualified as TIO
@@ -45,6 +47,7 @@ data PreflightCommandChecks
 guardWithPreflightChecks ::
   ( Has Diagnostics sig m
   , Has (Lift IO) sig m
+  , Has (Reader FossaApiSession) sig m
   ) =>
   ApiOpts ->
   PreflightCommandChecks ->
