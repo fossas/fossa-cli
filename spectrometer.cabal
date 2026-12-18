@@ -693,10 +693,12 @@ test-suite unit-tests
     Discovery.Roots.ErlangElixirSpec
     Discovery.Roots.FpmSpec
     Discovery.Roots.GoSpec
+    Discovery.Roots.HaskellCabalSpec
     Discovery.Roots.HaskellStackSpec
     Discovery.Roots.JvmSpec
     Discovery.Roots.NimSpec
     Discovery.Roots.NodeSpec
+    Discovery.Roots.NuGetSpec
     Discovery.Roots.PerlSpec
     Discovery.Roots.PhpSpec
     Discovery.Roots.PythonSpec

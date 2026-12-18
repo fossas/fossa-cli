@@ -30,6 +30,19 @@ spec = describe "Discovery.Roots.Jvm" $ do
       roots <- projectRoots (Proxy :: Proxy MavenProject) tmpDir [f]
       roots `shouldBe'` []
 
+  it' "a *.pom file yields a Maven root marked by the .pom file" $
+    withTempDir "roots-jvm-maven-pom-suffix" $ \tmpDir -> do
+      f <- sendIO $ mkMarker tmpDir $(mkRelFile "library.pom")
+      roots <- projectRoots (Proxy :: Proxy MavenProject) tmpDir [f]
+      roots `shouldBe'` [ProjectRoot tmpDir MavenProjectType f]
+
+  it' "pom.xml is preferred over a *.pom file as the marker" $
+    withTempDir "roots-jvm-maven-preference" $ \tmpDir -> do
+      p <- sendIO $ mkMarker tmpDir $(mkRelFile "pom.xml")
+      l <- sendIO $ mkMarker tmpDir $(mkRelFile "library.pom")
+      roots <- projectRoots (Proxy :: Proxy MavenProject) tmpDir [p, l]
+      roots `shouldBe'` [ProjectRoot tmpDir MavenProjectType p]
+
   it' "build.sbt yields a Scala root" $
     withTempDir "roots-jvm-scala" $ \tmpDir -> do
       f <- sendIO $ mkMarker tmpDir $(mkRelFile "build.sbt")

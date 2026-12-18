@@ -27,3 +27,16 @@ spec = describe "Discovery.Roots.Node" $ do
       f <- sendIO $ mkMarker tmpDir $(mkRelFile "README.md")
       roots <- projectRoots (Proxy :: Proxy NodeProject) tmpDir [f]
       roots `shouldBe'` []
+
+  it' "pnpm-workspace.yaml alongside package.json does not change the root (the marker stays package.json)" $
+    withTempDir "roots-node-pnpm" $ \tmpDir -> do
+      f <- sendIO $ mkMarker tmpDir $(mkRelFile "package.json")
+      w <- sendIO $ mkMarker tmpDir $(mkRelFile "pnpm-workspace.yaml")
+      roots <- projectRoots (Proxy :: Proxy NodeProject) tmpDir [f, w]
+      roots `shouldBe'` [ProjectRoot tmpDir NpmProjectType f]
+
+  it' "pnpm-workspace.yaml alone yields no Node root (the marker stays package.json)" $
+    withTempDir "roots-node-pnpm-alone" $ \tmpDir -> do
+      w <- sendIO $ mkMarker tmpDir $(mkRelFile "pnpm-workspace.yaml")
+      roots <- projectRoots (Proxy :: Proxy NodeProject) tmpDir [w]
+      roots `shouldBe'` []

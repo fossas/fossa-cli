@@ -28,6 +28,7 @@ module Discovery.Roots (
   ProjectRoot (..),
   HasProjectRoots (..),
   manifestRoots,
+  suffixManifests,
 ) where
 
 import Control.Algebra (Has)
@@ -36,7 +37,7 @@ import Data.Foldable (find)
 import Data.Maybe (listToMaybe, mapMaybe)
 import Data.Proxy (Proxy (..))
 import Data.String.Conversion (toText)
-import Data.Text (Text)
+import Data.Text (Text, isSuffixOf)
 import Discovery.Walk (fileName)
 import Effect.ReadFS (ReadFS)
 import GHC.Generics (Generic)
@@ -85,4 +86,20 @@ manifestRoots strategy manifestNames dir files =
     Just marker -> [ProjectRoot dir strategy marker]
   where
     present name = find ((name ==) . fileNameText) files
+    fileNameText f = toText (fileName f)
+
+-- | Suffix-matched root helper: the directory is a root exactly when it
+-- directly holds a file whose name ends with one of @manifestSuffixes@. The
+-- marker is the first file (in listing order) whose name ends with the first
+-- suffix in @manifestSuffixes@ the directory holds, so callers express marker
+-- preference by suffix order. Every returned root suppresses the subtree
+-- below its directory (see the module header). A simple suffix strategy
+-- lifts it into its 'HasProjectRoots' instance with 'pure'.
+suffixManifests :: DiscoveredProjectType -> [Text] -> Path Abs Dir -> [Path Abs File] -> [ProjectRoot]
+suffixManifests strategy manifestSuffixes dir files =
+  case listToMaybe (mapMaybe present manifestSuffixes) of
+    Nothing -> []
+    Just marker -> [ProjectRoot dir strategy marker]
+  where
+    present suffix = find ((suffix `isSuffixOf`) . fileNameText) files
     fileNameText f = toText (fileName f)

@@ -6,6 +6,7 @@ module Strategy.Haskell.Cabal (
   discover,
 
   -- * Testing
+  CabalProject (..),
   BuildPlan (..),
   PlanId (..),
   InstallPlan (..),
@@ -37,7 +38,7 @@ import Data.Aeson.Types (
   (.:?),
  )
 import Data.Foldable (for_)
-import Data.List (isSuffixOf)
+import Data.List (find, isSuffixOf)
 import Data.Map.Strict (Map)
 import Data.Map.Strict qualified as Map
 import Data.Set (Set)
@@ -46,6 +47,7 @@ import Data.String.Conversion (toString)
 import Data.Text (Text)
 import Data.Text qualified as Text
 import Discovery.Filters (AllFilters)
+import Discovery.Roots (HasProjectRoots (..), ProjectRoot (..), suffixManifests)
 import Discovery.Simple (simpleDiscover)
 import Discovery.Walk (
   WalkStep (WalkContinue, WalkSkipAll),
@@ -168,6 +170,10 @@ isCabalFile file = isDotCabal || isCabalDotProject
     isDotCabal = ".cabal" `isSuffixOf` name
     isCabalDotProject = "cabal.project" == name
 
+-- | True for the @cabal.project@ aggregation declaration (exact name).
+isCabalProjectFile :: Path Abs File -> Bool
+isCabalProjectFile file = "cabal.project" == fileName file
+
 findProjects :: (Has ReadFS sig m, Has Diagnostics sig m, Has (Reader AllFilters) sig m) => Path Abs Dir -> m [CabalProject]
 findProjects = walkWithFilters' discoverVisitor
 
@@ -180,6 +186,15 @@ discoverVisitor dir _ files = do
   if not (null manifestFiles)
     then pure ([CabalProject dir manifestFiles], WalkSkipAll)
     else pure ([], WalkContinue)
+
+-- | Root detection: @*.cabal@ manifests plus the @cabal.project@ declaration.
+-- A directory holding either makes a root: the marker is the @*.cabal@ file
+-- when one is present, else @cabal.project@ marked by itself — the Gradle
+-- settings-alone precedent.
+instance HasProjectRoots CabalProject where
+  projectRoots _ dir files = pure $ case suffixManifests CabalProjectType [".cabal"] dir files of
+    (root : _) -> [root]
+    [] -> maybe [] (\decl -> [ProjectRoot dir CabalProjectType decl]) (find isCabalProjectFile files)
 
 mkProject :: CabalProject -> DiscoveredProject CabalProject
 mkProject project =

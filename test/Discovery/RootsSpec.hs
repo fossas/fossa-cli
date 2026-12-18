@@ -106,3 +106,29 @@ spec = describe "Discovery.Roots" $ do
     withTempDir "roots-empty" $ \tmpDir -> do
       roots <- projectRoots (Proxy :: Proxy GradleProject) tmpDir []
       roots `shouldBe'` []
+
+  it' "the lifted suffixManifests helper marks the first file matching a suffix" $
+    withTempDir "roots-suffix-helper" $ \tmpDir -> do
+      f <- sendIO $ mkMarker tmpDir $(mkRelFile "foo.crate")
+      g <- sendIO $ mkMarker tmpDir $(mkRelFile "readme.txt")
+      let roots = suffixManifests CargoProjectType [".crate"] tmpDir [f, g]
+      roots `shouldBe'` [ProjectRoot tmpDir CargoProjectType f]
+
+  it' "suffixManifests prefers the first suffix in the list over a later one" $
+    withTempDir "roots-suffix-preference" $ \tmpDir -> do
+      f <- sendIO $ mkMarker tmpDir $(mkRelFile "foo.crate")
+      g <- sendIO $ mkMarker tmpDir $(mkRelFile "bar.lock")
+      let roots = suffixManifests CargoProjectType [".crate", ".lock"] tmpDir [f, g]
+      roots `shouldBe'` [ProjectRoot tmpDir CargoProjectType f]
+      let roots' = suffixManifests CargoProjectType [".lock", ".crate"] tmpDir [f, g]
+      roots' `shouldBe'` [ProjectRoot tmpDir CargoProjectType g]
+
+  it' "suffixManifests yields no roots when no suffix matches" $
+    withTempDir "roots-suffix-none" $ \tmpDir -> do
+      f <- sendIO $ mkMarker tmpDir $(mkRelFile "readme.txt")
+      suffixManifests CargoProjectType [".crate"] tmpDir [f] `shouldBe'` []
+
+  it' "suffixManifests matches by name ending, so backup files do not match" $
+    withTempDir "roots-suffix-backup" $ \tmpDir -> do
+      f <- sendIO $ mkMarker tmpDir $(mkRelFile "foo.crate~")
+      suffixManifests CargoProjectType [".crate"] tmpDir [f] `shouldBe'` []

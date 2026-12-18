@@ -80,7 +80,8 @@ findProjects ::
 findProjects = walkWithFilters' discoverVisitor
 
 -- | Root detection: @renv.lock@ preferred over @DESCRIPTION@ (the strategy
--- treats either as a signal).
+-- treats either as a signal); the lock wins the marker when both are
+-- present.
 instance HasProjectRoots RProject where
   projectRoots _ dir files = pure (manifestRoots RProjectType ["renv.lock", "DESCRIPTION"] dir files)
 
