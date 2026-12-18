@@ -10,12 +10,14 @@ import Discovery.Roots
 import Discovery.Roots.RootsUtil (mkMarker)
 import Path (mkRelFile)
 import Strategy.Pixi (PixiProject)
+import Strategy.Python.PDM.Pdm (PdmProject)
 import Strategy.Python.Pipenv (PipenvProject)
+import Strategy.Python.Poetry (PoetryProject)
 import Strategy.Python.Setuptools (SetuptoolsProject)
 import Strategy.Python.Uv (UvProject)
 import Test.Effect
 import Test.Hspec (Spec, describe)
-import Types (DiscoveredProjectType (PipenvProjectType, PixiProjectType, SetuptoolsProjectType, UvProjectType))
+import Types (DiscoveredProjectType (PdmProjectType, PipenvProjectType, PixiProjectType, PoetryProjectType, SetuptoolsProjectType, UvProjectType))
 
 spec :: Spec
 spec = describe "Discovery.Roots.Python" $ do
@@ -73,3 +75,23 @@ spec = describe "Discovery.Roots.Python" $ do
       f <- sendIO $ mkMarker tmpDir $(mkRelFile "README.md")
       roots <- projectRoots (Proxy :: Proxy UvProject) tmpDir [f]
       roots `shouldBe'` []
+
+  it' "pyproject.toml yields a Poetry root" $
+    withTempDir "roots-python-poetry" $ \tmpDir -> do
+      f <- sendIO $ mkMarker tmpDir $(mkRelFile "pyproject.toml")
+      roots <- projectRoots (Proxy :: Proxy PoetryProject) tmpDir [f]
+      roots `shouldBe'` [ProjectRoot tmpDir PoetryProjectType f]
+
+  it' "pyproject.toml yields a Pdm root" $
+    withTempDir "roots-python-pdm" $ \tmpDir -> do
+      f <- sendIO $ mkMarker tmpDir $(mkRelFile "pyproject.toml")
+      roots <- projectRoots (Proxy :: Proxy PdmProject) tmpDir [f]
+      roots `shouldBe'` [ProjectRoot tmpDir PdmProjectType f]
+
+  it' "a directory with no pyproject.toml yields no Poetry or Pdm roots" $
+    withTempDir "roots-python-poetry-pdm-none" $ \tmpDir -> do
+      f <- sendIO $ mkMarker tmpDir $(mkRelFile "README.md")
+      poetryRoots <- projectRoots (Proxy :: Proxy PoetryProject) tmpDir [f]
+      poetryRoots `shouldBe'` []
+      pdmRoots <- projectRoots (Proxy :: Proxy PdmProject) tmpDir [f]
+      pdmRoots `shouldBe'` []

@@ -11,9 +11,11 @@ import Discovery.Roots
 import Path (Abs, Dir, File, Path, Rel, mkRelFile, parent, toFilePath, (</>))
 import Path.IO (createDirIfMissing)
 import Strategy.Gradle (GradleProject)
+import Strategy.Python.PDM.Pdm (PdmProject)
+import Strategy.Python.Poetry (PoetryProject)
 import Test.Effect
 import Test.Hspec (Spec, describe)
-import Types (DiscoveredProjectType (CargoProjectType, GradleProjectType))
+import Types (DiscoveredProjectType (CargoProjectType, GradleProjectType, PdmProjectType, PoetryProjectType))
 
 -- | Stand-in single-manifest strategy: lifts the pure 'manifestRoots'
 -- helper into the effectful capability, the way simple strategies do.
@@ -132,3 +134,35 @@ spec = describe "Discovery.Roots" $ do
     withTempDir "roots-suffix-backup" $ \tmpDir -> do
       f <- sendIO $ mkMarker tmpDir $(mkRelFile "foo.crate~")
       suffixManifests CargoProjectType [".crate"] tmpDir [f] `shouldBe'` []
+
+  it' "dedupRoots collapses two roots sharing (directory, marker), keeping the first" $
+    withTempDir "roots-dedup-same-marker" $ \tmpDir -> do
+      m <- sendIO $ mkMarker tmpDir $(mkRelFile "manifest.toml")
+      let first = ProjectRoot tmpDir CargoProjectType m
+          second = ProjectRoot tmpDir GradleProjectType m
+      dedupRoots [first, second] `shouldBe'` [first]
+      dedupRoots [second, first] `shouldBe'` [second]
+
+  it' "dedupRoots keeps roots in the same directory with different markers" $
+    withTempDir "roots-dedup-diff-marker" $ \tmpDir -> do
+      m1 <- sendIO $ mkMarker tmpDir $(mkRelFile "setup.py")
+      m2 <- sendIO $ mkMarker tmpDir $(mkRelFile "manifest.toml")
+      let a = ProjectRoot tmpDir CargoProjectType m1
+          b = ProjectRoot tmpDir GradleProjectType m2
+      dedupRoots [a, b] `shouldBe'` [a, b]
+      dedupRoots [b, a] `shouldBe'` [b, a]
+
+  it' "dedupRoots leaves roots in distinct directories alone" $
+    withTempDir "roots-dedup-distinct" $ \tmpDir -> do
+      m1 <- sendIO $ mkMarker tmpDir $(mkRelFile "one/manifest.toml")
+      m2 <- sendIO $ mkMarker tmpDir $(mkRelFile "two/manifest.toml")
+      let a = ProjectRoot (parent m1) CargoProjectType m1
+          b = ProjectRoot (parent m2) GradleProjectType m2
+      dedupRoots [a, b] `shouldBe'` [a, b]
+
+  it' "Poetry and Pdm both claiming pyproject.toml collapse to one root" $
+    withTempDir "roots-dedup-poetry-pdm" $ \tmpDir -> do
+      f <- sendIO $ mkMarker tmpDir $(mkRelFile "pyproject.toml")
+      poetry <- projectRoots (Proxy :: Proxy PoetryProject) tmpDir [f]
+      pdm <- projectRoots (Proxy :: Proxy PdmProject) tmpDir [f]
+      dedupRoots (poetry ++ pdm) `shouldBe'` poetry

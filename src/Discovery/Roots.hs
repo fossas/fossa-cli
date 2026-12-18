@@ -29,6 +29,7 @@ module Discovery.Roots (
   HasProjectRoots (..),
   manifestRoots,
   suffixManifests,
+  dedupRoots,
 ) where
 
 import Control.Algebra (Has)
@@ -36,6 +37,7 @@ import Control.Effect.Diagnostics (Diagnostics)
 import Data.Foldable (find)
 import Data.Maybe (listToMaybe, mapMaybe)
 import Data.Proxy (Proxy (..))
+import Data.Set qualified as Set
 import Data.String.Conversion (toText)
 import Data.Text (Text, isSuffixOf)
 import Discovery.Walk (fileName)
@@ -103,3 +105,21 @@ suffixManifests strategy manifestSuffixes dir files =
   where
     present suffix = find ((suffix `isSuffixOf`) . fileNameText) files
     fileNameText f = toText (fileName f)
+
+-- | Collapse roots sharing a (directory, marker) pair, keeping the first root
+-- in input order for each pair. Input order is strategy priority, decided at
+-- the future call site: the first strategy to claim a (directory, marker)
+-- wins. Roots in the same directory with DIFFERENT markers are all kept — two
+-- ecosystems' manifests in one directory must not hide each other (e.g. a
+-- Poetry and a Pdm @pyproject.toml@ root share the marker and collapse, but a
+-- @setup.py@ root beside them does not). This is the only cross-strategy
+-- behavior in root discovery.
+dedupRoots :: [ProjectRoot] -> [ProjectRoot]
+dedupRoots = go Set.empty
+  where
+    go _ [] = []
+    go seen (root : rest)
+      | key `Set.member` seen = go seen rest
+      | otherwise = root : go (Set.insert key seen) rest
+      where
+        key = (rootDir root, rootMarker root)
