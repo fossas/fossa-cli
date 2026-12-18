@@ -1,5 +1,9 @@
 # FOSSA CLI Changelog
 
+## Unreleased
+
+- Containers: `fossa container analyze` can now scan archives created by `crane pull`. For multi-platform OCI archives, it now prefers the image for the current platform. ([#1907](https://github.com/fossas/fossa-cli/pull/1907))
+
 ## 3.24.1
 
 - Python: `setup.py` files whose `name` is not a plain package name no longer fail analysis. ([#1889](https://github.com/fossas/fossa-cli/pull/1889))
