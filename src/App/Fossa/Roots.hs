@@ -33,6 +33,8 @@ import Path (toFilePath)
 import Strategy.Buildroot (BuildrootProject)
 import Strategy.Bundler (BundlerProject)
 import Strategy.Cargo (CargoProject)
+import Strategy.Carthage (CarthageProject)
+import Strategy.Cocoapods (CocoapodsProject)
 import Strategy.Composer (ComposerProject)
 import Strategy.Conan (ConanProject)
 import Strategy.Conda (CondaProject)
@@ -81,6 +83,16 @@ rootsMain RootsConfig{..} = do
 -- marker) pair and the first strategy in this list wins; the order mirrors
 -- discoverFuncsFor where strategies overlap (Pdm before Poetry: both claim
 -- @pyproject.toml@).
+--
+-- Registered types deliberately WITHOUT roots: the remaining walk-registered
+-- types are auxiliary package formats and legacy dependency tools, not build
+-- units — Nuspec, PackagesConfig, Paket, ProjectJson, RPM, Glide, Godep,
+-- GoBinary. (The non-walk-registered package-DB and scan-only types — apkdb,
+-- berkeleydb, dpkgdb, sqlitedb, ndb, binary-deps, vsi, projectassetsjson,
+-- packagereference — never had directory listings to inspect.) Adding an
+-- instance to a strategy requires adding its visitor here too: the two
+-- lists are hand-written in parallel, and an instance missing from this one
+-- silently emits no roots.
 rootStrategies ::
   forall sig m.
   (Has ReadFS sig m, Has Diagnostics sig m) =>
@@ -90,6 +102,8 @@ rootStrategies =
   , rootVisitor @BundlerProject
   , rootVisitor @CabalProject
   , rootVisitor @CargoProject
+  , rootVisitor @CarthageProject
+  , rootVisitor @CocoapodsProject
   , rootVisitor @ComposerProject
   , rootVisitor @ConanProject
   , rootVisitor @CondaProject

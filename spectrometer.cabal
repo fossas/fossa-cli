@@ -689,6 +689,8 @@ test-suite unit-tests
     Discovery.FiltersSpec
     Discovery.Roots.BuildrootSpec
     Discovery.Roots.CargoSpec
+    Discovery.Roots.CarthageSpec
+    Discovery.Roots.CocoapodsSpec
     Discovery.Roots.ConanSpec
     Discovery.Roots.CondaSpec
     Discovery.Roots.DartSpec
