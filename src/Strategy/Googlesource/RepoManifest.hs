@@ -9,6 +9,7 @@ module Strategy.Googlesource.RepoManifest (
   nestedValidatedProjects,
   ManifestGitConfigError,
   RepoManifest (..),
+  RepoManifestProject (..),
   ManifestRemote (..),
   ManifestDefault (..),
   ManifestProject (..),
@@ -44,6 +45,7 @@ import DepTypes (
   VerConstraint (CEq),
  )
 import Discovery.Filters (AllFilters)
+import Discovery.Roots (HasProjectRoots (..), ProjectRoot (..))
 import Discovery.Simple (simpleDiscover)
 import Discovery.Walk (
   WalkStep (WalkContinue, WalkSkipAll),
@@ -52,6 +54,7 @@ import Discovery.Walk (
  )
 import Effect.ReadFS (
   ReadFS,
+  doesDirExist,
   doesFileExist,
   readContentsText,
   readContentsXML,
@@ -104,6 +107,19 @@ newtype RepoManifestProject = RepoManifestProject
   deriving (Eq, Ord, Show, Generic)
 
 instance ToJSON RepoManifestProject
+
+-- | Root detection: the AOSP build-unit root is the directory that directly
+-- holds a @.repo@ directory. @.repo@ is a directory, so the walk's file
+-- listing never shows it: this instance peeks at it with its ReadFS effect.
+-- The decision itself is filename-level — the exact entry name — while the
+-- manifest XML below (@.repo/manifests/*.xml@) belongs to discovery. Every
+-- root suppresses the subtree below its directory (see "Discovery.Roots"):
+-- the AOSP tree is one build unit, and nested build units below it are not
+-- reported.
+instance HasProjectRoots RepoManifestProject where
+  projectRoots _ dir _files = do
+    hasRepo <- doesDirExist (dir </> $(mkRelDir ".repo"))
+    pure $ [ProjectRoot dir RepoManifestProjectType (dir </> $(mkRelFile ".repo")) | hasRepo]
 
 mkProject :: RepoManifestProject -> DiscoveredProject RepoManifestProject
 mkProject project =

@@ -1,5 +1,6 @@
 -- | Shared fixtures for the per-family root-detection specs.
 module Discovery.Roots.RootsUtil (
+  mkDir,
   mkFile,
   mkMarker,
 ) where
@@ -21,3 +22,11 @@ mkFile base rel contents = do
   createDirIfMissing True (parent f)
   BS.writeFile (toFilePath f) contents
   pure f
+
+-- | Create a directory, including parents as needed. Directory-entry roots
+-- (a @.repo@ peek, say) are tested with real directories.
+mkDir :: Path Abs Dir -> Path Rel Dir -> IO (Path Abs Dir)
+mkDir base rel = do
+  let d = base </> rel
+  createDirIfMissing True d
+  pure d

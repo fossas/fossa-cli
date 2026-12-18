@@ -22,8 +22,10 @@
 -- same-ecosystem manifests below a root are not reported. Enumeration below
 -- a root belongs to the dynamic run inside the root. Simple strategies
 -- answer from the listing alone; no strategy reads manifest CONTENT to
--- decide what a root is. Nothing here lists directories or stats the
--- filesystem: every answer comes from the files the walk supplies.
+-- decide what a root is. The only reads are detection reads that gate root
+-- EXISTENCE — Buildroot's @.config@ header check and RepoManifest's @.repo@
+-- stat — a read failure fails open (the root is claimed plus a diagnostic), a
+-- definite mismatch fails closed (the root is refused).
 module Discovery.Roots (
   ProjectRoot (..),
   HasProjectRoots (..),
@@ -68,9 +70,14 @@ data ProjectRoot = ProjectRoot
 class HasProjectRoots p where
   -- | The roots held by one directory, from the files directly in it. The
   -- strategy inspects the listing itself; a simple exact-name strategy lifts
-  -- 'manifestRoots' with 'pure'. Implementations must never list directories
-  -- or stat the filesystem here. A walk supplies the files and skips below
-  -- every returned root (see the module header).
+  -- 'manifestRoots' with 'pure'. A few strategies read through ReadFS to gate
+  -- root EXISTENCE — Buildroot's @.config@ header check and RepoManifest's
+  -- @.repo@ stat are the detection reads; a peek at a directory entry the
+  -- listing cannot show is fine too — but must not re-list the directory: the
+  -- walk already produced this listing. A read failure on a detection read
+  -- fails open: the root is claimed plus a diagnostic, never a skip on
+  -- uncertainty. A walk supplies the files and skips below every returned
+  -- root (see the module header).
   projectRoots ::
     (Has ReadFS sig m, Has Diagnostics sig m) =>
     Proxy p -> Path Abs Dir -> [Path Abs File] -> m [ProjectRoot]
