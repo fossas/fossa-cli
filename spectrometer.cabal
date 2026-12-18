@@ -231,6 +231,7 @@ library
     App.Fossa.Config.ReleaseGroup.Delete
     App.Fossa.Config.ReleaseGroup.DeleteRelease
     App.Fossa.Config.Report
+    App.Fossa.Config.Roots
     App.Fossa.Config.SBOM
     App.Fossa.Config.SBOM.Analyze
     App.Fossa.Config.SBOM.Common
@@ -284,6 +285,7 @@ library
     App.Fossa.ReleaseGroup.DeleteRelease
     App.Fossa.Report
     App.Fossa.Report.Attribution
+    App.Fossa.Roots
     App.Fossa.RunThemis
     App.Fossa.SBOM
     App.Fossa.SBOM.Analyze
@@ -629,6 +631,7 @@ test-suite unit-tests
     App.Fossa.ReleaseGroup.DeleteSpec
     App.Fossa.Report.AttributionSpec
     App.Fossa.ReportSpec
+    App.Fossa.RootsSpec
     App.Fossa.RunThemisSpec
     App.Fossa.SBOMAnalyzeSpec
     App.Fossa.VendoredDependencySpec
