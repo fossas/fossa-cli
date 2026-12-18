@@ -135,6 +135,21 @@ spec = describe "Discovery.Roots" $ do
       f <- sendIO $ mkMarker tmpDir $(mkRelFile "foo.crate~")
       suffixManifests CargoProjectType [".crate"] tmpDir [f] `shouldBe'` []
 
+  it' "suffixManifests rejects a file whose name is exactly the suffix (empty stem)" $
+    withTempDir "roots-suffix-bare-extension" $ \tmpDir -> do
+      -- The helper is strategy-agnostic: ".pom" stands in for any suffix.
+      f <- sendIO $ mkMarker tmpDir $(mkRelFile ".pom")
+      suffixManifests CargoProjectType [".pom"] tmpDir [f] `shouldBe'` []
+
+  it' "suffixManifests picks the sorted-first marker among several same-suffix files" $
+    withTempDir "roots-suffix-sorted-marker" $ \tmpDir -> do
+      b <- sendIO $ mkMarker tmpDir $(mkRelFile "bmod.crate")
+      a <- sendIO $ mkMarker tmpDir $(mkRelFile "amod.crate")
+      -- The listing puts bmod.crate first; listing order is raw readdir and
+      -- nondeterministic, so the marker choice sorts instead.
+      let roots = suffixManifests CargoProjectType [".crate"] tmpDir [b, a]
+      roots `shouldBe'` [ProjectRoot tmpDir CargoProjectType a]
+
   it' "dedupRoots collapses two roots sharing (directory, marker), keeping the first" $
     withTempDir "roots-dedup-same-marker" $ \tmpDir -> do
       m <- sendIO $ mkMarker tmpDir $(mkRelFile "manifest.toml")

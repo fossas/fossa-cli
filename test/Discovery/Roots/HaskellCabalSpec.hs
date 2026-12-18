@@ -22,6 +22,20 @@ spec = describe "Discovery.Roots.HaskellCabal" $ do
       roots <- projectRoots (Proxy :: Proxy CabalProject) tmpDir [f]
       roots `shouldBe'` [ProjectRoot tmpDir CabalProjectType f]
 
+  it' "a file named exactly .cabal is not a Cabal root (empty stem)" $
+    withTempDir "roots-haskell-cabal-bare" $ \tmpDir -> do
+      f <- sendIO $ mkMarker tmpDir $(mkRelFile ".cabal")
+      roots <- projectRoots (Proxy :: Proxy CabalProject) tmpDir [f]
+      roots `shouldBe'` []
+
+  it' "two *.cabal files yield one root marked by the sorted-first" $
+    withTempDir "roots-haskell-cabal-two" $ \tmpDir -> do
+      b <- sendIO $ mkMarker tmpDir $(mkRelFile "bmod.cabal")
+      a <- sendIO $ mkMarker tmpDir $(mkRelFile "amod.cabal")
+      -- Listing order (b first) must not decide: sorted-first wins.
+      roots <- projectRoots (Proxy :: Proxy CabalProject) tmpDir [b, a]
+      roots `shouldBe'` [ProjectRoot tmpDir CabalProjectType a]
+
   it' "cabal.project alongside a *.cabal file does not change the root (the marker stays the *.cabal file)" $
     withTempDir "roots-haskell-cabal-project" $ \tmpDir -> do
       f <- sendIO $ mkMarker tmpDir $(mkRelFile "foo.cabal")

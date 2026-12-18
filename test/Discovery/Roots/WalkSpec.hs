@@ -12,7 +12,6 @@ import Control.Effect.Diagnostics (Diagnostics)
 import Control.Effect.Lift (sendIO)
 import Data.ByteString qualified as BS
 import Data.Foldable (traverse_)
-import Data.List (sort)
 import Discovery.Filters (AllFilters)
 import Discovery.Roots (HasProjectRoots (..), ProjectRoot (..), manifestRoots)
 import Discovery.Roots.RootsUtil (mkFile)
@@ -177,15 +176,12 @@ spec =
             , $(mkRelFile "other/build.gradle")
             ]
         roots <- runReader (mempty :: AllFilters) $ discoverRoots @GradleProject tmpDir
-        -- The Gradle root at app/ swallows its own subproject, but the
-        -- sibling standalone build at other/ lies outside that scope and is
-        -- a second root. Readdir order makes the root order non-deterministic,
-        -- so compare sorted.
-        sort roots
-          `shouldBe'` sort
-            [ ProjectRoot app GradleProjectType (app </> $(mkRelFile "settings.gradle"))
-            , ProjectRoot other GradleProjectType (other </> $(mkRelFile "build.gradle"))
-            ]
+        -- Roots come back sorted by (dir, marker), so the exact order is
+        -- contractual (readdir order is raw and nondeterministic).
+        roots
+          `shouldBe'` [ ProjectRoot app GradleProjectType (app </> $(mkRelFile "settings.gradle"))
+                      , ProjectRoot other GradleProjectType (other </> $(mkRelFile "build.gradle"))
+                      ]
 
     it' "a build nested under a root is ignored" $
       withTempDir "test-Discovery-RootsWalk-nested" $ \tmpDir -> do
@@ -210,6 +206,23 @@ spec =
         roots <- runReader (mempty :: AllFilters) $ discoverRoots @GradleProject tmpDir
         roots `shouldBe'` [ProjectRoot tmpDir GradleProjectType (tmpDir </> $(mkRelFile "build.gradle"))]
 
+    it' "roots come back sorted by (dir, marker), not readdir order" $
+      withTempDir "test-Discovery-RootsWalk-sort" $ \tmpDir -> do
+        sendIO $ do
+          -- Created z-first: creation order is not sorted order, and the
+          -- walk's listing order is raw readdir — only sorted output is
+          -- contractual.
+          _ <- mkMarker tmpDir $(mkRelFile "zeta/build.gradle")
+          _ <- mkMarker tmpDir $(mkRelFile "alpha/build.gradle")
+          pure ()
+        roots <- runReader (mempty :: AllFilters) $ discoverRoots @GradleProject tmpDir
+        let alpha = tmpDir </> $(mkRelDir "alpha")
+            zeta = tmpDir </> $(mkRelDir "zeta")
+        roots
+          `shouldBe'` [ ProjectRoot alpha GradleProjectType (alpha </> $(mkRelFile "build.gradle"))
+                      , ProjectRoot zeta GradleProjectType (zeta </> $(mkRelFile "build.gradle"))
+                      ]
+
     -- The multi-strategy cases drive "App.Fossa.Roots"' rootStrategies over
     -- real fixture trees, pinning the app-level wiring (every strategy with
     -- an instance is in the list, in the dedup order the list documents).
@@ -223,19 +236,18 @@ spec =
             _ <- mkFile tmpDir $(mkRelFile "rust/Cargo.toml") ""
             pure ()
           roots <- runReader (mempty :: AllFilters) $ discoverRootsAll rootStrategies tmpDir
-          -- Every visitor sees every listing: the Gradle root's swallow stops
-          -- only Gradle's participation, and the sibling npm and Cargo roots
-          -- are collected too. Readdir order makes the root order
-          -- non-deterministic, so compare sorted.
+          -- Every visitor sees every listing: the Gradle root's
+          -- swallow stops only Gradle's participation, and the sibling npm
+          -- and Cargo roots are collected too. Roots come back sorted by
+          -- (dir, marker), so the exact order is contractual.
           let gradleApp = tmpDir </> $(mkRelDir "gradle-app")
               web = tmpDir </> $(mkRelDir "web")
               rust = tmpDir </> $(mkRelDir "rust")
-          sort roots
-            `shouldBe'` sort
-              [ ProjectRoot gradleApp GradleProjectType (gradleApp </> $(mkRelFile "build.gradle"))
-              , ProjectRoot web NpmProjectType (web </> $(mkRelFile "package.json"))
-              , ProjectRoot rust CargoProjectType (rust </> $(mkRelFile "Cargo.toml"))
-              ]
+          roots
+            `shouldBe'` [ ProjectRoot gradleApp GradleProjectType (gradleApp </> $(mkRelFile "build.gradle"))
+                        , ProjectRoot rust CargoProjectType (rust </> $(mkRelFile "Cargo.toml"))
+                        , ProjectRoot web NpmProjectType (web </> $(mkRelFile "package.json"))
+                        ]
 
       it' "one strategy's root swallow does not starve another's roots" $
         withTempDir "test-Discovery-RootsWalk-skip-isolation" $ \tmpDir -> do
@@ -249,13 +261,13 @@ spec =
           -- gradle-root/ — but the per-visitor state means the Node visitor
           -- still sees gradle-root/sub/, and its package.json root is
           -- collected too (a single-strategy Gradle walk would miss it).
+          -- Sorted by (dir, marker): gradle-root/ precedes its own sub.
           let gradleRoot = tmpDir </> $(mkRelDir "gradle-root")
               sub = gradleRoot </> $(mkRelDir "sub")
-          sort roots
-            `shouldBe'` sort
-              [ ProjectRoot gradleRoot GradleProjectType (gradleRoot </> $(mkRelFile "build.gradle"))
-              , ProjectRoot sub NpmProjectType (sub </> $(mkRelFile "package.json"))
-              ]
+          roots
+            `shouldBe'` [ ProjectRoot gradleRoot GradleProjectType (gradleRoot </> $(mkRelFile "build.gradle"))
+                        , ProjectRoot sub NpmProjectType (sub </> $(mkRelFile "package.json"))
+                        ]
 
       it' "dedups roots sharing a directory and marker, first in list order wins" $
         withTempDir "test-Discovery-RootsWalk-dedup" $ \tmpDir -> do
@@ -266,12 +278,32 @@ spec =
           roots <- runReader (mempty :: AllFilters) $ discoverRootsAll rootStrategies tmpDir
           -- Pdm and Poetry both claim the pyproject.toml marker: the one
           -- first in rootStrategies (Pdm, following discoverFuncsFor's
-          -- order) wins. The setup.py root carries a different marker, so
-          -- it survives. Both yields happen in one listing, in list order,
-          -- so the result is deterministic.
+          -- order) wins — dedup runs before the sort and keeps its
+          -- strategy-priority semantics. The setup.py root carries a
+          -- different marker, so it survives; sorted output puts the
+          -- pyproject.toml marker first (pyproject.toml < setup.py).
           roots
             `shouldBe'` [ ProjectRoot tmpDir PdmProjectType (tmpDir </> $(mkRelFile "pyproject.toml"))
                         , ProjectRoot tmpDir SetuptoolsProjectType (tmpDir </> $(mkRelFile "setup.py"))
+                        ]
+
+      it' "sorts by (dir, marker) after dedup: directory order, then marker order" $
+        withTempDir "test-Discovery-RootsWalk-sort-all" $ \tmpDir -> do
+          sendIO $ do
+            -- Created z-first; alpha/ holds two roots in one directory.
+            _ <- mkMarker tmpDir $(mkRelFile "zeta/build.gradle")
+            _ <- mkFile tmpDir $(mkRelFile "alpha/Cargo.toml") ""
+            _ <- mkFile tmpDir $(mkRelFile "alpha/package.json") "{}"
+            pure ()
+          roots <- runReader (mempty :: AllFilters) $ discoverRootsAll rootStrategies tmpDir
+          -- Directories sort first (alpha < zeta); within one directory the
+          -- markers sort (Cargo.toml < package.json).
+          let alpha = tmpDir </> $(mkRelDir "alpha")
+              zeta = tmpDir </> $(mkRelDir "zeta")
+          roots
+            `shouldBe'` [ ProjectRoot alpha CargoProjectType (alpha </> $(mkRelFile "Cargo.toml"))
+                        , ProjectRoot alpha NpmProjectType (alpha </> $(mkRelFile "package.json"))
+                        , ProjectRoot zeta GradleProjectType (zeta </> $(mkRelFile "build.gradle"))
                         ]
 
       it' "fails open at the walk level: a detection read failure still yields its root" $ do

@@ -1,6 +1,11 @@
 {-# LANGUAGE RecordWildCards #-}
 {-# LANGUAGE TemplateHaskell #-}
 
+-- | Google's repo tool: projects are described by a manifest XML
+-- (@.repo/manifests/manifest.xml@) below the build unit's directory.
+-- Discovery walks for that file ('discoverVisitor'); root detection
+-- ('HasProjectRoots') peeks for the @.repo@ directory and reports the tree
+-- root as one build unit, marked by the manifest XML.
 module Strategy.Googlesource.RepoManifest (
   discover,
   buildGraph,
@@ -27,6 +32,7 @@ import Control.Effect.Diagnostics (
   fatal,
   fatalText,
   tagError,
+  warn,
  )
 import Control.Effect.Reader (Reader)
 import Control.Monad (unless)
@@ -34,10 +40,12 @@ import Data.Aeson (ToJSON)
 import Data.Either.Combinators (maybeToRight)
 import Data.Foldable (find)
 import Data.HashMap.Strict qualified as HM
+import Data.List (sort)
 import Data.Map.Strict qualified as Map
+import Data.Maybe (listToMaybe)
 import Data.Set qualified as Set
 import Data.String.Conversion (toString, toText)
-import Data.Text (Text)
+import Data.Text (Text, isSuffixOf)
 import DepTypes (
   DepEnvironment (EnvProduction),
   DepType (GooglesourceType),
@@ -56,6 +64,7 @@ import Effect.ReadFS (
   ReadFS,
   doesDirExist,
   doesFileExist,
+  listDir',
   readContentsText,
   readContentsXML,
  )
@@ -109,17 +118,54 @@ newtype RepoManifestProject = RepoManifestProject
 instance ToJSON RepoManifestProject
 
 -- | Root detection: the AOSP build-unit root is the directory that directly
--- holds a @.repo@ directory. @.repo@ is a directory, so the walk's file
--- listing never shows it: this instance peeks at it with its ReadFS effect.
--- The decision itself is filename-level — the exact entry name — while the
--- manifest XML below (@.repo/manifests/*.xml@) belongs to discovery. Every
--- root suppresses the subtree below its directory (see "Discovery.Roots"):
--- the AOSP tree is one build unit, and nested build units below it are not
--- reported.
+-- holds a @.repo@ directory — the AOSP tree is one build unit. @.repo@ is a
+-- directory, so the walk's file listing never shows it: this instance peeks
+-- at it with its ReadFS effects and, when it is there, lists
+-- @.repo/manifests@ looking for manifest XML directly inside (e.g.
+-- @default.xml@):
+--
+-- * XML present ⇒ the directory is a root marked by the chosen XML —
+--   @default.xml@ when present, else the sorted-first XML; the choice never
+--   keys off listing order (the walk's listing is raw readdir and
+--   nondeterministic). The marker is a real file. The walk skips the subtree
+--   below the root: subprojects are discovered dynamically inside it.
+-- * no XML ⇒ definite absence: no root.
+-- * listing failure ⇒ fail open: a root marked by the @.repo@ directory
+--   path — the best available marker. It is a directory wearing 'Path' 'Abs'
+--   'File' (never read; display and dedup key only), plus a warning
+--   diagnostic.
+--
+-- The @.repo@ gate uses 'doesDirExist', whose fail-closed semantics (any stat
+-- failure reports absence) are established codebase behaviour. The narrow
+-- hole — @.repo@ present but its stat fails while its parent lists — reports
+-- no root. A future signature change passing the walk's sub-directories into
+-- 'projectRoots' would close the hole by construction (the listing already
+-- contains @.repo@); deferred, since it churns every instance and spec call
+-- site.
 instance HasProjectRoots RepoManifestProject where
   projectRoots _ dir _files = do
     hasRepo <- doesDirExist (dir </> $(mkRelDir ".repo"))
-    pure $ [ProjectRoot dir RepoManifestProjectType (dir </> $(mkRelFile ".repo")) | hasRepo]
+    if not hasRepo
+      then pure []
+      else do
+        listing <- listDir' (dir </> $(mkRelDir ".repo") </> $(mkRelDir "manifests"))
+        case listing of
+          Left err -> do
+            warn err
+            pure [ProjectRoot dir RepoManifestProjectType (dir </> $(mkRelFile ".repo"))]
+          Right (_, files) -> case pickManifestXml files of
+            Nothing -> pure []
+            Just marker -> pure [ProjectRoot dir RepoManifestProjectType marker]
+
+-- | Deterministic manifest-XML choice: @default.xml@ when present, else the
+-- sorted-first XML. Sorting, never listing order: the walk's file listing is
+-- raw readdir and proven nondeterministic.
+pickManifestXml :: [Path Abs File] -> Maybe (Path Abs File)
+pickManifestXml files = find isDefault xmls <|> listToMaybe (sort xmls)
+  where
+    xmls = filter isXml files
+    isXml = isSuffixOf ".xml" . toText . fileName
+    isDefault = ("default.xml" ==) . fileName
 
 mkProject :: RepoManifestProject -> DiscoveredProject RepoManifestProject
 mkProject project =

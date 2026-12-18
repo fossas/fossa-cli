@@ -40,11 +40,13 @@ module Discovery.Roots (
 import Control.Algebra (Has)
 import Control.Effect.Diagnostics (Diagnostics)
 import Data.Foldable (find)
+import Data.List (sortOn)
 import Data.Maybe (listToMaybe, mapMaybe)
 import Data.Proxy (Proxy (..))
 import Data.Set qualified as Set
 import Data.String.Conversion (toText)
-import Data.Text (Text, isSuffixOf)
+import Data.Text (Text, stripSuffix)
+import Data.Text qualified as Text
 import Discovery.Walk (fileName)
 import Effect.ReadFS (ReadFS)
 import GHC.Generics (Generic)
@@ -101,19 +103,24 @@ manifestRoots strategy manifestNames dir files =
     fileNameText f = toText (fileName f)
 
 -- | Suffix-matched root helper: the directory is a root exactly when it
--- directly holds a file whose name ends with one of @manifestSuffixes@. The
--- marker is the first file (in listing order) whose name ends with the first
--- suffix in @manifestSuffixes@ the directory holds, so callers express marker
--- preference by suffix order. Every returned root suppresses the subtree
--- below its directory (see the module header). A simple suffix strategy
--- lifts it into its 'HasProjectRoots' instance with 'pure'.
+-- directly holds a file whose name ends with one of @manifestSuffixes@ AND
+-- has a non-empty stem before the suffix — a file named exactly @.cabal@ is
+-- not a Cabal package. The marker is the sorted-first file (by name) whose
+-- name ends with the first suffix in @manifestSuffixes@ the directory holds,
+-- so callers express marker preference by suffix order. Sorting rather than
+-- listing order: the walk's listing is raw readdir and proven nondeterministic,
+-- so among several same-suffix files the marker choice must not key off it.
+-- Every returned root suppresses the subtree below its directory (see the
+-- module header). A simple suffix strategy lifts it into its
+-- 'HasProjectRoots' instance with 'pure'.
 suffixManifests :: DiscoveredProjectType -> [Text] -> Path Abs Dir -> [Path Abs File] -> [ProjectRoot]
 suffixManifests strategy manifestSuffixes dir files =
   case listToMaybe (mapMaybe present manifestSuffixes) of
     Nothing -> []
     Just marker -> [ProjectRoot dir strategy marker]
   where
-    present suffix = find ((suffix `isSuffixOf`) . fileNameText) files
+    present suffix = listToMaybe . sortOn fileNameText . filter (hasStem suffix) $ files
+    hasStem suffix = maybe False (not . Text.null) . stripSuffix suffix . fileNameText
     fileNameText f = toText (fileName f)
 
 -- | Collapse roots sharing a (directory, marker) pair, keeping the first root
