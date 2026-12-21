@@ -41,7 +41,7 @@ import Data.List (dropWhileEnd, foldl', intercalate, isPrefixOf, nub, nubBy, sor
 import Data.Map.Strict qualified as Map
 import Data.Maybe (catMaybes, fromMaybe, isJust, isNothing, mapMaybe, maybeToList)
 import Data.SemVer (fromText)
-import Data.SemVer.Internal (Version (..))
+import Data.SemVer.Internal (Identifier (..), Version (..))
 import Data.Set qualified as Set
 import Data.String.Conversion (toString, toText)
 import Data.Text (Text, breakOn, splitOn)
@@ -462,30 +462,71 @@ data CargoReqOp
 
 -- | Whether a resolved crate version satisfies a member's manifest version
 -- requirement, implementing Cargo's version-requirement rules (pinned by the
--- reqSatisfies spec).
+-- reqSatisfies spec). A prerelease resolution only matches when some
+-- comparator names the same major.minor.patch with a nonempty prerelease;
+-- bound comparisons use SemVer ordering, so a prerelease bound admits newer
+-- prereleases and the release itself, but not older prereleases.
 reqSatisfies :: Requirement -> Requirement -> Bool
 reqSatisfies reqText resolvedText =
   case fromText resolvedText of
     Left _ -> False
-    Right v ->
-      let ver = (_versionMajor v, _versionMinor v, _versionPatch v)
-          -- A requirement without a prerelease never matches a prerelease resolution.
-          isPreRelease = not (null (_versionRelease v))
-          matchesPart part =
-            case parseCargoReq (Text.strip part) of
-              Nothing -> False
-              Just (op, parts) -> satisfiesCargoOp op parts ver && (not isPreRelease || "-" `Text.isInfixOf` part)
-       in all matchesPart (splitOn "," reqText)
+    Right candidate ->
+      case traverse (parseCargoReq . Text.strip) (splitOn "," reqText) of
+        Nothing -> False
+        Just parsedReqs ->
+          let candidatePre = not (null (_versionRelease candidate))
+              candidateNums = [_versionMajor candidate, _versionMinor candidate, _versionPatch candidate]
+              preReleaseAllowed =
+                any
+                  (\(_, nums, pre) -> length nums == 3 && nums == candidateNums && not (null pre))
+                  parsedReqs
+           in (not candidatePre || preReleaseAllowed)
+                && all (\(op, nums, pre) -> satisfiesCargoOp op nums pre candidate) parsedReqs
 
-parseCargoReq :: Text -> Maybe (CargoReqOp, [Int])
+-- | Parse one comma-separated comparator: its operator, numeric parts
+-- (a trailing wildcard is stripped, keeping its presence flag), and its
+-- prerelease identifiers. Build metadata is discarded.
+parseCargoReq :: Text -> Maybe (CargoReqOp, [Int], [Identifier])
 parseCargoReq t =
   let (op, rest) = pickReqOp (Text.strip t)
-   in case parseVersionParts (Text.strip rest) of
+   in case parseVersionAndPre (Text.strip rest) of
         Nothing -> Nothing
-        Just (parts, False) -> Just (op, parts)
-        Just (parts, True)
-          | op == CaretReq -> Just (WildcardReq, parts)
+        Just (parts, False, pre) -> Just (op, parts, pre)
+        Just (parts, True, pre)
+          | op == CaretReq && null pre -> Just (WildcardReq, parts, pre)
           | otherwise -> Nothing
+
+-- | Split off build metadata (ignored), then the numeric part from the
+-- prerelease part at the first '-'.
+parseVersionAndPre :: Text -> Maybe ([Int], Bool, [Identifier])
+parseVersionAndPre t
+  | Text.null t = Nothing
+  | otherwise =
+      let (beforeBuild, _) = Text.breakOn "+" t
+          (numeric, prePart) =
+            case Text.breakOn "-" beforeBuild of
+              (n, "") -> (n, Nothing)
+              (n, rest) -> (n, Just (Text.drop 1 rest))
+       in do
+            (nums, wildcard) <- parseVersionParts numeric
+            pre <- case prePart of
+              Nothing -> pure []
+              Just preText
+                | Text.null preText -> Nothing
+                | otherwise -> parsePreRelease preText
+            pure (nums, wildcard, pre)
+
+-- | Parse dot-separated prerelease identifiers: all-digit identifiers are
+-- numeric, others are textual (letters, digits, hyphens only).
+parsePreRelease :: Text -> Maybe [Identifier]
+parsePreRelease = traverse parsePreIdentifier . splitOn "."
+  where
+    parsePreIdentifier :: Text -> Maybe Identifier
+    parsePreIdentifier p
+      | Text.null p = Nothing
+      | Text.all Char.isDigit p = Just (INum (read (toString p)))
+      | Text.all (\c -> Char.isDigit c || Char.isAlpha c || c == '-') p = Just (IText p)
+      | otherwise = Nothing
 
 pickReqOp :: Text -> (CargoReqOp, Text)
 pickReqOp t
@@ -522,43 +563,62 @@ parseVersionParts t
       | Text.null p || not (Text.all Char.isDigit p) = Nothing
       | otherwise = Just (read (toString p))
 
-satisfiesCargoOp :: CargoReqOp -> [Int] -> (Int, Int, Int) -> Bool
-satisfiesCargoOp op parts v =
+-- | Check one comparator against a resolved version. Partial comparators
+-- use Cargo/semver's part-count bounds (a range, not a zero-padded
+-- equality); a prerelease is attached to the lower bound only when all
+-- three numeric parts are declared. 'Version' ordering ignores build
+-- metadata and orders prereleases per SemVer.
+satisfiesCargoOp :: CargoReqOp -> [Int] -> [Identifier] -> Version -> Bool
+satisfiesCargoOp op parts pre candidate =
   case op of
-    CaretReq -> v >= lower && v < caretUpper
-    TildeReq -> v >= lower && v < upper
-    ReqEq -> v == lower
-    ReqGte -> v >= lower
-    ReqLte -> v <= lower
-    ReqGt -> v > lower
-    ReqLt -> v < lower
+    CaretReq -> candidate >= lower && candidate < caretUpperVersion
+    TildeReq -> candidate >= lower && candidate < tildeUpperVersion
+    ReqEq ->
+      case parts of
+        [_, _, _] -> candidate == lower
+        [_, _] -> candidate >= lower && candidate < nextMinorVersion
+        [_] -> candidate >= lower && candidate < nextMajorVersion
+        _ -> False
+    ReqGte -> candidate >= lower
+    ReqLte ->
+      case parts of
+        [_, _, _] -> candidate <= lower
+        [_, _] -> candidate < nextMinorVersion
+        [_] -> candidate < nextMajorVersion
+        _ -> False
+    ReqGt ->
+      case parts of
+        [_, _, _] -> candidate > lower
+        [_, _] -> candidate >= nextMinorVersion
+        [_] -> candidate >= nextMajorVersion
+        _ -> False
+    ReqLt -> candidate < lower
     WildcardReq -> wildcardMatch
   where
     (maj, mnr, pat) = padParts parts
-    lower = (maj, mnr, pat)
-
-    upper =
+    lower = Version maj mnr pat (if length parts == 3 then pre else []) []
+    nextMinorVersion = Version maj (mnr + 1) 0 [] []
+    nextMajorVersion = Version (maj + 1) 0 0 [] []
+    tildeUpperVersion =
       case parts of
-        (_ : _ : _) -> (maj, mnr + 1, 0)
-        _ -> (maj + 1, 0, 0)
-
-    -- Cargo's caret upper bound follows the declared part count, not the
-    -- zero-padded version.
-    caretUpper =
+        (_ : _ : _) -> nextMinorVersion
+        _ -> nextMajorVersion
+    caretUpperVersion =
       case parts of
-        [m] -> (m + 1, 0, 0)
-        [m, n] -> if m > 0 then (m + 1, 0, 0) else (0, n + 1, 0)
-        [m, n, p] -> if m > 0 then (m + 1, 0, 0) else if n > 0 then (0, n + 1, 0) else (0, 0, p + 1)
-        _ -> (0, 0, 0)
-
-    -- Wildcards: * matches any version; M.* is >=M.0.0, <M+1.0.0; M.N.* is
-    -- >=M.N.0, <M.(N+1).0.
+        [m] -> Version (m + 1) 0 0 [] []
+        [m, n] -> if m > 0 then Version (m + 1) 0 0 [] [] else Version 0 (n + 1) 0 [] []
+        [m, n, p] ->
+          if m > 0
+            then Version (m + 1) 0 0 [] []
+            else if n > 0 then Version 0 (n + 1) 0 [] [] else Version 0 0 (p + 1) [] []
+        _ -> Version 0 0 0 [] []
     wildcardMatch =
-      case parts of
-        [] -> True
-        [m] -> v >= (m, 0, 0) && v < (m + 1, 0, 0)
-        [m, n] -> v >= (m, n, 0) && v < (m, n + 1, 0)
-        _ -> False
+      let v = (_versionMajor candidate, _versionMinor candidate, _versionPatch candidate)
+       in case parts of
+            [] -> True
+            [m] -> v >= (m, 0, 0) && v < (m + 1, 0, 0)
+            [m, n] -> v >= (m, n, 0) && v < (m, n + 1, 0)
+            _ -> False
 
 padParts :: [Int] -> (Int, Int, Int)
 padParts =

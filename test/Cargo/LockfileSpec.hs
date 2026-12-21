@@ -307,14 +307,26 @@ reqSatisfiesSpecs =
       reqSatisfies "~1.2" "1.2.9" `shouldBe` True
       reqSatisfies "~1.2" "1.3.0" `shouldBe` False
 
-    it "= is an exact match with missing components zero-padded" $ do
+    it "= with missing components is a range over the declared parts" $ do
       reqSatisfies "=1.2" "1.2.0" `shouldBe` True
-      reqSatisfies "=1.2" "1.2.1" `shouldBe` False
+      reqSatisfies "=1.2" "1.2.1" `shouldBe` True
+      reqSatisfies "=1.2" "1.3.0" `shouldBe` False
+      reqSatisfies "=1" "1.0.0" `shouldBe` True
+      reqSatisfies "=1" "1.9.9" `shouldBe` True
+      reqSatisfies "=1" "2.0.0" `shouldBe` False
+      reqSatisfies "=1.2.3" "1.2.3" `shouldBe` True
+      reqSatisfies "=1.2.3" "1.2.4" `shouldBe` False
 
-    it ">= and < compare against the zero-padded requirement version" $ do
+    it ">= and < use the zero-padded lower bound for partial versions" $ do
       reqSatisfies ">=1.2" "1.9.9" `shouldBe` True
+      reqSatisfies ">=1.2" "1.2.0" `shouldBe` True
+      reqSatisfies ">=1.2" "1.1.9" `shouldBe` False
+      reqSatisfies ">=1" "1.0.0" `shouldBe` True
+      reqSatisfies ">=1" "0.9.9" `shouldBe` False
       reqSatisfies "<2" "1.9.9" `shouldBe` True
       reqSatisfies "<2" "2.0.0" `shouldBe` False
+      reqSatisfies "<1.2" "1.2.0" `shouldBe` False
+      reqSatisfies "<1.2" "1.1.9" `shouldBe` True
 
     it "a comma-joined requirement is an AND of its parts" $ do
       reqSatisfies "1.2, <1.2.5" "1.2.3" `shouldBe` True
@@ -325,11 +337,21 @@ reqSatisfiesSpecs =
       reqSatisfies "1.2, nonsense" "1.2.3" `shouldBe` False
       reqSatisfies "1.0" "not-a-version" `shouldBe` False
 
-    it "> and <= compare strictly/loosely against the zero-padded version" $ do
-      reqSatisfies ">1.2" "1.2.1" `shouldBe` True
+    it "> and <= with missing components bump the next declared part" $ do
+      reqSatisfies ">1.2" "1.2.1" `shouldBe` False
       reqSatisfies ">1.2" "1.2.0" `shouldBe` False
+      reqSatisfies ">1.2" "1.3.0" `shouldBe` True
+      reqSatisfies ">1" "1.9.9" `shouldBe` False
+      reqSatisfies ">1" "2.0.0" `shouldBe` True
+      reqSatisfies ">1.2.3" "1.2.4" `shouldBe` True
+      reqSatisfies ">1.2.3" "1.2.3" `shouldBe` False
       reqSatisfies "<=1.2" "1.2.0" `shouldBe` True
-      reqSatisfies "<=1.2" "1.2.1" `shouldBe` False
+      reqSatisfies "<=1.2" "1.2.1" `shouldBe` True
+      reqSatisfies "<=1.2" "1.3.0" `shouldBe` False
+      reqSatisfies "<=1" "1.9.9" `shouldBe` True
+      reqSatisfies "<=1" "2.0.0" `shouldBe` False
+      reqSatisfies "<=1.2.3" "1.2.3" `shouldBe` True
+      reqSatisfies "<=1.2.3" "1.2.4" `shouldBe` False
 
     it "an explicit caret matches with Cargo caret bounds" $ do
       reqSatisfies "^1.2" "1.9.9" `shouldBe` True
@@ -375,9 +397,34 @@ reqSatisfiesSpecs =
 
     it "a requirement without a prerelease never matches a prerelease resolution" $ do
       reqSatisfies "=1.2.3" "1.2.3-beta" `shouldBe` False
-      -- Requirement-side prereleases are not parsed, so the conservative
-      -- fallback (False) applies here as well.
-      reqSatisfies "1.2.3-beta" "1.2.3-beta" `shouldBe` False
+      reqSatisfies "1.2.3" "1.2.3-beta" `shouldBe` False
+      reqSatisfies "1.2.3-beta" "1.2.3-beta" `shouldBe` True
+      reqSatisfies "1.2.3-beta" "1.2.3-rc" `shouldBe` True
+      reqSatisfies "1.2.3-beta" "1.2.3" `shouldBe` True
+      reqSatisfies "1.2.3-beta" "1.2.4" `shouldBe` True
+      reqSatisfies "1.2.3-beta" "1.2.3-alpha" `shouldBe` False
+      reqSatisfies "1.2.3-beta" "1.2.4-alpha" `shouldBe` False
+      reqSatisfies "1.2.3-beta" "1.2.3-beta.1" `shouldBe` True
+      reqSatisfies "1.2.3-beta.1" "1.2.3-beta" `shouldBe` False
+
+    it "an exact prerelease requirement matches only that version" $ do
+      reqSatisfies "=1.2.3-beta" "1.2.3-beta" `shouldBe` True
+      reqSatisfies "=1.2.3-beta" "1.2.3-rc" `shouldBe` False
+      reqSatisfies "=1.2.3-beta" "1.2.3" `shouldBe` False
+      reqSatisfies "=1.2.3-alpha.3" "1.2.3-alpha.3" `shouldBe` True
+      reqSatisfies "=1.2.3-alpha.3" "1.2.3-alpha.2" `shouldBe` False
+      reqSatisfies "=1.2.3-alpha.3" "1.2.3-alpha.10" `shouldBe` False
+
+    it "prerelease bounds use SemVer ordering for numeric and textual identifiers" $ do
+      reqSatisfies ">=1.2.3-alpha.2" "1.2.3-alpha.10" `shouldBe` True
+      reqSatisfies ">=1.2.3-alpha.2" "1.2.3-alpha.1" `shouldBe` False
+      reqSatisfies ">=1.2.3-1" "1.2.3-alpha" `shouldBe` True
+      reqSatisfies "<1.2.3-beta" "1.2.3-alpha" `shouldBe` True
+      reqSatisfies "<1.2.3-beta" "1.2.3-rc" `shouldBe` False
+      reqSatisfies ">=1.2.3-beta, <1.2.5" "1.2.3-rc" `shouldBe` True
+      reqSatisfies ">=1.2.3-beta, <1.2.5" "1.2.3-alpha" `shouldBe` False
+      reqSatisfies "1.2.3-beta" "1.2.3-beta+build.1" `shouldBe` True
+      reqSatisfies "1.2.3-beta+build.1" "1.2.3-beta" `shouldBe` True
 
 -- ===========================================================================
 -- Unresolvable dependency references (phantom vertices)
@@ -643,6 +690,12 @@ versionlessLock =
     <> "\n[[package]]\nname = \"shared\"\nversion = \"0.1.0\"\n"
     <> "\n[[package]]\nname = \"shared\"\nversion = \"1.2.0\"\nsource = \"registry+https://github.com/rust-lang/crates.io-index\"\nchecksum = \"ee\"\n"
 
+prereleaseWsLock :: Text
+prereleaseWsLock =
+  "version = 3\n"
+    <> "\n[[package]]\nname = \"app\"\nversion = \"0.1.0\"\ndependencies = [\"foo 1.2.3-beta\"]\n"
+    <> "\n[[package]]\nname = \"foo\"\nversion = \"1.2.3-beta\"\nsource = \"registry+https://github.com/rust-lang/crates.io-index\"\nchecksum = \"ff\"\n"
+
 goldenConversionSpecs :: Spec
 goldenConversionSpecs =
   describe "lockfile -> CargoMetadata conversion" $ do
@@ -687,6 +740,29 @@ goldenConversionSpecs =
               serdeDep = mkDep "serde" "1.0.100" CargoType [EnvProduction]
           expectDeps' [dualDep, serdeDep] graph
           expectDirect' [dualDep, serdeDep] graph
+
+    it' "a prerelease normal dep is not unioned with a non-matching build dep" $ do
+      root <- sendIO $ makeAbsolute $(mkRelDir "test/Cargo/testdata/prerelease_ws")
+      members <- enumerateWorkspaceMembers root
+      analysis <- analyzeManifests root members
+      case parseCargoLock prereleaseWsLock of
+        Left err -> expectationFailure' ("parseCargoLock failed: " ++ show err)
+        Right lock -> do
+          members `shouldBe'` [WorkspaceMember "app" root]
+          let appPid = PackageId "app" "0.1.0" (sourceUrl "path+file://" root)
+              fooPid = mkPkgId "foo" "1.2.3-beta"
+              meta = lockfileToMetadata lock members analysis
+          meta
+            `shouldBe'` CargoMetadata
+              [ Package "app" "0.1.0" appPid Nothing Nothing [] Nothing
+              , Package "foo" "1.2.3-beta" fooPid Nothing Nothing [] (Just registrySource)
+              ]
+              [appPid]
+              (Resolve [ResolveNode appPid [NodeDependency fooPid [nullKind]], ResolveNode fooPid []])
+          let graph = buildGraph False meta
+              fooDep = mkDep "foo" "1.2.3-beta" CargoType [EnvProduction]
+          expectDeps' [fooDep] graph
+          expectDirect' [fooDep] graph
 
     it' "a non-virtual workspace's root package is a member with its own dep kinds" $ do
       root <- sendIO $ makeAbsolute $(mkRelDir "test/Cargo/testdata/rootpkg_ws")
