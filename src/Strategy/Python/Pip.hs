@@ -53,6 +53,13 @@ instance ToDiagnostic PipListCommandFailed where
     let header = "Failed to run pip command"
     Errata (Just header) [] Nothing
 
+-- | Runs pip through the interpreter, as pip's own documentation recommends.
+--
+-- @python -m@ puts the working directory first on @sys.path@, and these commands run in the directory being
+-- analyzed, so a @pip@ package committed to that directory would be imported, and run, in place of pip.
+-- @PYTHONSAFEPATH@ makes Python 3.11 and later leave the working directory off @sys.path@; older interpreters
+-- ignore it. The working directory itself stays the project's, since tools such as pyenv pick the interpreter
+-- from a version file found there.
 pythonPip :: [Text] -> Command
 pythonPip args =
   Command
@@ -64,7 +71,7 @@ pythonPip args =
         ]
           <> args
     , cmdAllowErr = Never
-    , cmdEnvVars = Map.empty
+    , cmdEnvVars = Map.singleton "PYTHONSAFEPATH" "1"
     }
 
 -- | Executes pip list which will return a json data with name and version.
