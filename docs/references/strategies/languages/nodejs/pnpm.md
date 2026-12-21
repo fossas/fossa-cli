@@ -112,7 +112,10 @@ FOSSA will use provided `repo` and `commit` attribute to analyze this dependency
 ```
 
 * If the dependency was resolved using tarball (`resolution` will have `tarball` attribute)
-FOSSA will use provided URL address to download and analyze this dependency.
+FOSSA will use provided URL address to download and analyze this dependency. The exception is a
+package from a named registry. Its key has the registry name before the version, such as
+`is-positive@gh:1.0.0`. pnpm writes a tarball URL for every `gh:` package. FOSSA reports such a
+package as an npm dependency of that name and version.
 
 ```yaml
     # FOSSA will analyze lodash from the tarball URL.
@@ -154,10 +157,57 @@ CLI will infer the package name and version using `/${dependencyName}/${dependen
         dev: false
 ```
 
+* A package resolved through a [named registry](https://github.com/pnpm/pnpm/releases/tag/v11.20.0) (pnpm 11.20 and later), such as
+`"is-positive": "npmjs:^1.0.0"`, is keyed `${dependencyName}@${registryName}:${dependencyVersion}` and referred to as
+`${registryName}:${dependencyVersion}`. CLI reports it as an npm dependency of that name and version, without the registry name.
+
+```yaml
+    # Resolves to npm dependency: is-positive with 1.0.0 version
+    is-positive@npmjs:1.0.0:
+        resolution: {integrity: sha512-xxzPGZ4P2uN6rROUa5N9Z7zTX6ERuE0hs6GUOc/cKBLF2NqKc16UwqHMt3tFg4CO6EBTE5UecUasg+3jZx3Ckg==}
+        engines: {node: '>=0.10.0'}
+```
+
+* If the dependency is a registry package published with platform variants (pnpm 12.18 to 12.22 record it with a
+`type: variations` resolution that lists one archive per platform), FOSSA will analyze it as the registry package
+named by the package's key, whichever platform's archive an install would use.
+
+```yaml
+    # Resolves to npm dependency: @fixture/variant-cli with 4.0.0 version
+    '@fixture/variant-cli@4.0.0':
+      resolution:
+        type: variations
+        variants:
+          - resolution: {integrity: sha512-8FU+...}
+            targets:
+              - any: true
+          - resolution: {integrity: sha512-cs8z...}
+            targets:
+              - cpu: x64
+                os: linux
+```
+
+* A platform variant whose dependencies differ from those of the package's own archive has a snapshot of its own,
+keyed `<name>@<version>/variants/<tag>`. FOSSA does not pick the variant a particular platform installs: it reports
+the package's dependencies as those of its own snapshot plus those of every variant's snapshot. This may report a
+dependency that only another platform installs.
+
+```yaml
+snapshots:
+  # @fixture/variant-deps is reported with both ms and is-negative as dependencies
+  '@fixture/variant-deps@1.0.0':
+    dependencies:
+      ms: 2.1.3
+  '@fixture/variant-deps@1.0.0/variants/linux-x64+linux-x64-musl':
+    dependencies:
+      is-negative: 2.1.0
+```
+
 * Peer dependencies will be included in the analysis (they are treated like any other dependency).
 * Pnpm workspaces are supported.
 * Development dependencies (`dev: true`) are ignored by default from analysis. To include them in the analysis, execute CLI with `--include-unused` flag e.g. `fossa analyze --include-unused`.
 * Optional dependencies are included in the analysis by default. They can be ignored in FOSSA UI.
+* A Rust tool that pnpm 12.29+ builds from crates.io (`"cargo-fixit": "crate:cargo-fixit@0.1.15"` in `devDependencies`, locked as `cargo-fixit@crate:0.1.15`) is reported as the Cargo crate it is built from, `cargo+cargo-fixit$0.1.15`, in the development environment. The crates its own `Cargo.lock` pins are not recorded in `pnpm-lock.yaml`, so they are not reported. Prebuilt tools (`aqua:`, `gh-release:`) and runtimes (`runtime:`) are not reported.
 * `fossa-cli` supports lockFileVersion: 4.x, 5.x, 6.x, 7.x, 8.x, and 9.x.
 
 ### Workspace Build Targets
