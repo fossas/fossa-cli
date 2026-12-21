@@ -39,7 +39,7 @@ import Strategy.Cargo.Lock (
 import System.Directory (createDirectoryIfMissing)
 import Test.Effect (EffectStack, expectationFailure', it', itWithTempDir', shouldBe', shouldContain', shouldNotContain', shouldSatisfy')
 import Test.Hspec (Spec, describe, expectationFailure, it, shouldBe)
-import Types (GraphBreadth (Complete, Partial))
+import Types (GraphBreadth (Partial))
 
 registrySource :: Text
 registrySource = "registry+https://github.com/rust-lang/crates.io-index"
@@ -1365,11 +1365,11 @@ lockfileEdgeCaseSpecs =
           expectEdge' graph pathdepDep nestedDep
 
     itWithTempDir' "an implicit in-workspace path dependency becomes a member" $ \dir -> do
-      writeTomlAt dir "[workspace]\nmembers = [\"app\"]\n"
-      writeTomlAt (dir </> $(mkRelDir "app")) "[package]\nname = \"app\"\nversion = \"0.1.0\"\n\n[dependencies]\nhelper = { path = \"../libs/helper\" }\n"
+      writeTomlAt dir "[workspace]\nmembers = [\"crates/app\"]\n"
+      writeTomlAt (dir </> $(mkRelDir "crates/app")) "[package]\nname = \"app\"\nversion = \"0.1.0\"\n\n[dependencies]\nhelper = { path = \"../../libs/helper\" }\n"
       writeTomlAt (dir </> $(mkRelDir "libs/helper")) "[package]\nname = \"helper\"\nversion = \"0.1.0\"\n"
       ms <- enumerateWorkspaceMembers dir
-      let appDir = dir </> $(mkRelDir "app")
+      let appDir = dir </> $(mkRelDir "crates/app")
           helperDir = dir </> $(mkRelDir "libs/helper")
       ms `shouldBe'` [WorkspaceMember "app" appDir, WorkspaceMember "helper" helperDir]
 
@@ -1379,6 +1379,23 @@ lockfileEdgeCaseSpecs =
       writeTomlAt (dir </> $(mkRelDir "libs/helper")) "[package]\nname = \"helper\"\nversion = \"0.1.0\"\n"
       ms <- enumerateWorkspaceMembers dir
       ms `shouldBe'` [WorkspaceMember "app" (dir </> $(mkRelDir "app"))]
+
+    itWithTempDir' "an exclude naming an ancestor directory also excludes the implicit path member" $ \dir -> do
+      writeTomlAt dir "[workspace]\nmembers = [\"app\"]\nexclude = [\"libs\"]\n"
+      writeTomlAt (dir </> $(mkRelDir "app")) "[package]\nname = \"app\"\nversion = \"0.1.0\"\n\n[dependencies]\nhelper = { path = \"../libs/helper\" }\n"
+      writeTomlAt (dir </> $(mkRelDir "libs/helper")) "[package]\nname = \"helper\"\nversion = \"0.1.0\"\n"
+      ms <- enumerateWorkspaceMembers dir
+      ms `shouldBe'` [WorkspaceMember "app" (dir </> $(mkRelDir "app"))]
+
+    itWithTempDir' "an explicit member entry beats an exclude naming its ancestor directory" $ \dir -> do
+      writeTomlAt dir "[workspace]\nmembers = [\"app\", \"libs/helper\"]\nexclude = [\"libs\"]\n"
+      writeTomlAt (dir </> $(mkRelDir "app")) "[package]\nname = \"app\"\nversion = \"0.1.0\"\n\n[dependencies]\nhelper = { path = \"../libs/helper\" }\n"
+      writeTomlAt (dir </> $(mkRelDir "libs/helper")) "[package]\nname = \"helper\"\nversion = \"0.1.0\"\n"
+      ms <- enumerateWorkspaceMembers dir
+      ms
+        `shouldBe'` [ WorkspaceMember "app" (dir </> $(mkRelDir "app"))
+                    , WorkspaceMember "helper" (dir </> $(mkRelDir "libs/helper"))
+                    ]
 
     itWithTempDir' "the manifest walk skips hidden directories and node_modules" $ \dir -> do
       writeTomlAt dir "[workspace]\nmembers = [\"**\"]\n"
@@ -1416,6 +1433,41 @@ lockfileEdgeCaseSpecs =
       ms <- enumerateWorkspaceMembers appDir
       analysis <- analyzeManifests appDir ms
       Map.lookup "libdep" (manifestPathDeps analysis) `shouldBe'` Just libDir
+
+    itWithTempDir' "a versionless path declaration and a same-source versioned build declaration keep both kinds" $ \dir -> do
+      writeTomlAt
+        dir
+        "[package]\nname = \"app\"\nversion = \"0.1.0\"\n\n[dependencies]\nfoo = { path = \"libs/foo\" }\n\n[build-dependencies]\nfoo = { path = \"libs/foo\", version = \"1.2.3\" }\n"
+      writeTomlAt (dir </> $(mkRelDir "libs/foo")) "[package]\nname = \"foo\"\nversion = \"1.2.3\"\n"
+      let lockText =
+            "version = 3\n"
+              <> "\n[[package]]\nname = \"app\"\nversion = \"0.1.0\"\ndependencies = [\"foo 1.2.3\"]\n"
+              <> "\n[[package]]\nname = \"foo\"\nversion = \"1.2.3\"\n"
+      members <- enumerateWorkspaceMembers dir
+      analysis <- analyzeManifests dir members
+      case parseCargoLock lockText of
+        Left err -> expectationFailure' ("parseCargoLock failed: " ++ show err)
+        Right lock -> do
+          let appPid = PackageId "app" "0.1.0" (sourceUrl "path+file://" dir)
+              fooDir = dir </> $(mkRelDir "libs/foo")
+              fooPid = PackageId "foo" "1.2.3" (sourceUrl "file://" fooDir)
+              meta = lockfileToMetadata lock members analysis
+              expected =
+                CargoMetadata
+                  [ Package "app" "0.1.0" appPid Nothing Nothing [] Nothing
+                  , Package "foo" "1.2.3" fooPid Nothing Nothing [] Nothing
+                  ]
+                  [appPid]
+                  ( Resolve
+                      [ ResolveNode appPid [NodeDependency fooPid [nullKind, devKind "build"]]
+                      , ResolveNode fooPid []
+                      ]
+                  )
+          meta `shouldBe'` expected
+          let graph = buildGraph False meta
+              fooDep = mkDep (fileUrlPath fooDir) "1.2.3" UnresolvedPathType [EnvProduction, EnvDevelopment]
+          expectDeps' [fooDep] graph
+          expectDirect' [fooDep] graph
 
     it' "a versionless git package converts concretely" $ do
       root <- sendIO $ makeAbsolute $(mkRelDir "test/Cargo/testdata/git_ws")

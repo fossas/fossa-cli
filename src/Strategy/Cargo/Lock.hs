@@ -46,6 +46,7 @@ import Data.Set qualified as Set
 import Data.String.Conversion (toString, toText)
 import Data.Text (Text, breakOn, splitOn)
 import Data.Text qualified as Text
+import Data.Void (Void)
 import Diag.Diagnostic (ToDiagnostic (..), renderDiagnostic)
 import Discovery.Walk (WalkStep (WalkSkipSome), walk')
 import Effect.ReadFS (ReadFS, ReadFSErr (..), doesFileExist, readContentsText', readContentsToml)
@@ -55,6 +56,8 @@ import Path (Abs, Dir, File, Path, dirname, filename, mkRelFile, parseAbsDir, st
 import Strategy.Cargo.MetadataCmd (buildGraph, reachable)
 import Strategy.Cargo.Types (CargoMetadata (..), NodeDepKind (..), NodeDependency (..), Package (..), PackageId (..), Resolve (..), ResolveNode (..))
 import System.FilePattern qualified as FilePattern
+import Text.Megaparsec (Parsec, eof, parseMaybe)
+import Text.Megaparsec.Char.Lexer qualified as Lexer
 import Toml (Result (Failure, Success), Table' (MkTable), Value, Value' (..), decode)
 import Toml.Schema qualified
 import Types (Dependency (..), GraphBreadth (Complete, Partial))
@@ -341,7 +344,7 @@ expandImplicitPathMembers rootDir wsDeps excludes initial = go initial (map memb
           case relPathStr rootDir dir of
             Nothing -> pure Nothing
             Just rel
-              | any (globMatches rel) excludes -> pure Nothing
+              | isExcludedRel excludes rel -> pure Nothing
               | otherwise -> do
                   let manifest = dir </> $(mkRelFile "Cargo.toml")
                   exists <- doesFileExist manifest
@@ -647,9 +650,18 @@ parsePreRelease = traverse parsePreIdentifier . splitOn "."
     parsePreIdentifier :: Text -> Maybe Identifier
     parsePreIdentifier p
       | Text.null p = Nothing
-      | Text.all Char.isDigit p = Just (INum (read (toString p)))
+      | Text.all Char.isDigit p = INum <$> parseDecimalInt p
       | Text.all (\c -> Char.isDigit c || Char.isAlpha c || c == '-') p = Just (IText p)
       | otherwise = Nothing
+
+-- | Parse a non-negative decimal integer, consuming the whole input. Total:
+-- anything that is not all decimal digits (or overflows the target type) is
+-- 'Nothing'.
+parseDecimalInt :: Integral a => Text -> Maybe a
+parseDecimalInt = parseMaybe decimalIntP
+
+decimalIntP :: Integral a => Parsec Void Text a
+decimalIntP = Lexer.decimal <* eof
 
 pickReqOp :: Text -> (CargoReqOp, Text)
 pickReqOp t
@@ -684,7 +696,7 @@ parseVersionParts t
     parseIntPart :: Text -> Maybe Int
     parseIntPart p
       | Text.null p || not (Text.all Char.isDigit p) = Nothing
-      | otherwise = Just (read (toString p))
+      | otherwise = parseDecimalInt p
 
 -- | Check one comparator against a resolved version. Partial comparators
 -- use Cargo/semver's part-count bounds (a range, not a zero-padded
@@ -852,6 +864,21 @@ splitSlash xs
 -- mirroring "Discovery.Filters".
 globMatches :: Text -> Text -> Bool
 globMatches relStr glob = toString glob FilePattern.?== toString relStr
+
+-- | Whether a slash-separated relative path is excluded by a workspace
+-- @exclude@ entry. Cargo excludes everything beneath an excluded directory,
+-- so an entry matching any ancestor prefix of the path excludes it too.
+isExcludedRel :: [Text] -> Text -> Bool
+isExcludedRel excludes rel =
+  any (globMatches rel) excludes
+    || any (\anc -> any (globMatches anc) excludes) (ancestorPaths rel)
+
+-- | Proper ancestor directories of a slash-separated relative path, shallowest
+-- first: @"libs/a/b"@ yields @["libs", "libs/a"]@.
+ancestorPaths :: Text -> [Text]
+ancestorPaths rel =
+  let parts = splitOn "/" rel
+   in [Text.intercalate "/" (take n parts) | n <- [1 .. length parts - 1]]
 
 -- | Whether a workspace entry is a glob (contains a wildcard). Brace
 -- alternation is expanded by 'expandBraces' before this is consulted.
@@ -1130,9 +1157,11 @@ unresolvableDeps lock =
 -- version requirement matches the lockfile entry's resolved version (so a
 -- crate declared as both a @\[dependencies\]@ and a @\[build-dependencies\]@
 -- dep at incompatible versions is labeled per version, not unioned across
--- them). When no requirement matches -- an undeclared or versionless
--- declaration, or a lockfile that drifted ahead of the manifest -- the union
--- of all declared kinds is used instead. Edges whose parent is not a member
+-- them), plus the kind of every requirement-less declaration (such as a bare
+-- path dependency), which can never be filtered by version. When no
+-- requirement matches and there is no requirement-less declaration -- an
+-- undeclared dependency, or a lockfile that drifted ahead of the manifest --
+-- the union of all declared kinds is used instead. Edges whose parent is not a member
 -- inherit the child's propagated kind set (Production when the child is
 -- unreachable from any member) -- the documented, accepted gap (see the
 -- module header of "Strategy.Cargo.Lock"). Edges whose dependency reference
@@ -1294,14 +1323,19 @@ lockfileToMetadata lock members analysis =
           unionKinds = case relevant of
             [] -> Set.singleton DepProd
             ds -> Set.fromList (map declKind ds)
+          -- Requirement-less declarations (e.g. a bare path dep) always
+          -- contribute their kind; they have no requirement to be matched
+          -- against a lockfile version.
+          versionlessKinds = Set.fromList [declKind d | d <- relevant, isNothing (declReq d)]
           perVersionKinds =
             Set.fromList $ do
               d <- relevant
               req <- maybeToList (declReq d)
               guard (reqSatisfies req resolvedVer)
               pure (declKind d)
+          matchedKinds = Set.union versionlessKinds perVersionKinds
        in if isMemberPath p
-            then if Set.null perVersionKinds then unionKinds else perVersionKinds
+            then if Set.null matchedKinds then unionKinds else matchedKinds
             else Set.empty
 
     depKindToNdk DepProd = prodNdk
