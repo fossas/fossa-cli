@@ -223,6 +223,10 @@ errorSpec = do
     it "should surface a non-table [metadata] as a parse error" $
       parseCargoLock metadataNotATable `shouldSatisfy` isTomlParseError
 
+    it "should reject TOML with neither [[package]] nor [root]" $ do
+      parseCargoLock "version = 3\n" `shouldSatisfy` isTomlParseError
+      parseCargoLock "" `shouldSatisfy` isTomlParseError
+
 newerVersionSpec :: Spec
 newerVersionSpec = do
   let v9 =
@@ -291,6 +295,14 @@ legacyRootLock =
     <> "version = \"0.1.0\"\n"
     <> "source = \"registry+https://github.com/rust-lang/crates.io-index\"\n"
 
+-- | A [root]-only lockfile: no [[package]] list at all.
+legacyRootOnlyLock :: Text
+legacyRootOnlyLock =
+  "[root]\n"
+    <> "name = \"my_project\"\n"
+    <> "version = \"0.1.0\"\n"
+    <> "dependencies = [\"bar 0.1.0 (registry+https://github.com/rust-lang/crates.io-index)\"]\n"
+
 legacySpec :: Spec
 legacySpec = do
   describe "parseCargoLock (legacy v1 lockfile)" $ do
@@ -335,6 +347,26 @@ legacySpec = do
         Nothing -> expectationFailure "bar not found"
 
     it "should surface no warnings for a legacy v2 lockfile" $
+      case result of
+        Right lock -> lockWarnings lock `shouldBe` []
+        Left err -> expectationFailure $ "unexpected error: " <> show err
+
+  describe "parseCargoLock ([root]-only layout)" $ do
+    let result = parseCargoLock legacyRootOnlyLock
+
+    it "should parse with the root package present and no [[package]] list" $
+      case result of
+        Right lock -> do
+          lockVersion lock `shouldBe` 2
+          map packageName (lockPackages lock) `shouldBe` ["my_project"]
+        Left err -> expectationFailure $ "unexpected error: " <> show err
+
+    it "should parse the root package's dependency string" $
+      case lookupPkg result "my_project" of
+        Just pkg -> packageDependencies pkg `shouldBe` [mkDep "bar" (Just "0.1.0") (Just registrySource)]
+        Nothing -> expectationFailure "my_project not found"
+
+    it "should surface no warnings for a [root]-only lockfile" $
       case result of
         Right lock -> lockWarnings lock `shouldBe` []
         Left err -> expectationFailure $ "unexpected error: " <> show err

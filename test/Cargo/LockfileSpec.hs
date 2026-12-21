@@ -39,7 +39,7 @@ import Strategy.Cargo.Lock (
 import System.Directory (createDirectoryIfMissing)
 import Test.Effect (EffectStack, expectationFailure', it', itWithTempDir', shouldBe', shouldContain', shouldNotContain', shouldSatisfy')
 import Test.Hspec (Spec, describe, expectationFailure, it, shouldBe)
-import Types (GraphBreadth (Complete))
+import Types (GraphBreadth (Complete, Partial))
 
 registrySource :: Text
 registrySource = "registry+https://github.com/rust-lang/crates.io-index"
@@ -238,13 +238,13 @@ wsPathDepLock =
 workspacePathSpecs :: Spec
 workspacePathSpecs =
   describe "workspace-inherited path dependencies" $ do
-    it' "an inherited path dep resolves relative to the workspace root" $ do
+    it' "an inherited path dep resolves relative to the workspace root and becomes an implicit member" $ do
       root <- sendIO $ makeAbsolute $(mkRelDir "test/Cargo/testdata/ws_path_dep_ws")
       members <- enumerateWorkspaceMembers root
       let appDir = root </> $(mkRelDir "crates/app")
-      members `shouldBe'` [WorkspaceMember "app" appDir]
+          wslibDir = root </> $(mkRelDir "libs/wslib")
+      members `shouldBe'` [WorkspaceMember "app" appDir, WorkspaceMember "wslib" wslibDir]
       analysis <- analyzeManifests root members
-      let wslibDir = root </> $(mkRelDir "libs/wslib")
       Map.lookup "wslib" (manifestPathDeps analysis) `shouldBe'` Just wslibDir
       Map.lookup ("app", "wslib") (depKindMap analysis) `shouldBe'` Just (Set.singleton DepProd)
 
@@ -264,7 +264,7 @@ workspacePathSpecs =
         `shouldContain'` [ "Cargo manifest dependency 'mystery' uses workspace inheritance but no matching [workspace.dependencies] entry was found; classified as Development."
                          ]
 
-    it' "an inherited path dep becomes a file:// absolute path package" $ do
+    it' "an inherited path dep becomes a path+file:// workspace member package" $ do
       root <- sendIO $ makeAbsolute $(mkRelDir "test/Cargo/testdata/ws_path_dep_ws")
       members <- enumerateWorkspaceMembers root
       analysis <- analyzeManifests root members
@@ -274,14 +274,14 @@ workspacePathSpecs =
           let appDir = root </> $(mkRelDir "crates/app")
               wslibDir = root </> $(mkRelDir "libs/wslib")
               appPid = PackageId "app" "0.1.0" (sourceUrl "path+file://" appDir)
-              wslibPid = PackageId "wslib" "0.1.0" (sourceUrl "file://" wslibDir)
+              wslibPid = PackageId "wslib" "0.1.0" (sourceUrl "path+file://" wslibDir)
               meta = lockfileToMetadata lock members analysis
               expected =
                 CargoMetadata
                   [ Package "app" "0.1.0" appPid Nothing Nothing [] Nothing
                   , Package "wslib" "0.1.0" wslibPid Nothing Nothing [] Nothing
                   ]
-                  [appPid]
+                  [appPid, wslibPid]
                   ( Resolve
                       [ ResolveNode appPid [NodeDependency wslibPid [nullKind]]
                       , ResolveNode wslibPid []
@@ -532,6 +532,18 @@ pinnedAbsentLock =
     <> registrySource
     <> "\"\nchecksum = \"bb\"\n"
 
+gitPinMismatchLock :: Text
+gitPinMismatchLock =
+  "version = 3\n"
+    <> "\n[[package]]\nname = \"app\"\nversion = \"0.1.0\"\ndependencies = [\"foo 1.0.0 (git+https://example.com/repo#aaa)\"]\n"
+    <> "\n[[package]]\nname = \"foo\"\nversion = \"1.0.0\"\nsource = \"git+https://example.com/repo#bbb\"\n"
+
+gitFragmentlessRefLock :: Text
+gitFragmentlessRefLock =
+  "version = 3\n"
+    <> "\n[[package]]\nname = \"app\"\nversion = \"0.1.0\"\ndependencies = [\"foo 1.0.0 (git+https://example.com/repo)\"]\n"
+    <> "\n[[package]]\nname = \"foo\"\nversion = \"1.0.0\"\nsource = \"git+https://example.com/repo#bbb\"\n"
+
 resolutionSpecs :: Spec
 resolutionSpecs =
   describe "name + version + source resolution" $ do
@@ -585,6 +597,54 @@ resolutionSpecs =
                       [ ResolveNode appPid []
                       , ResolveNode regPid []
                       , ResolveNode gitPid []
+                      ]
+                  )
+          meta `shouldBe'` expected
+
+    it' "an explicit git pin fragment mismatch is unresolvable and omitted" $ do
+      root <- sendIO $ makeAbsolute $(mkRelDir "test/Cargo/testdata/source_suffix")
+      members <- enumerateWorkspaceMembers root
+      analysis <- analyzeManifests root members
+      case parseCargoLock gitPinMismatchLock of
+        Left err -> expectationFailure' ("parseCargoLock failed: " ++ show err)
+        Right lock -> do
+          unresolvableDeps lock `shouldBe'` ["foo"]
+          let appPid = PackageId "app" "0.1.0" (sourceUrl "path+file://" root)
+              fooPid = PackageId "foo" "1.0.0" "git+https://example.com/repo"
+              meta = lockfileToMetadata lock members analysis
+              expected =
+                CargoMetadata
+                  [ Package "app" "0.1.0" appPid Nothing Nothing [] Nothing
+                  , Package "foo" "1.0.0" fooPid Nothing Nothing [] (Just "git+https://example.com/repo#bbb")
+                  ]
+                  [appPid]
+                  ( Resolve
+                      [ ResolveNode appPid []
+                      , ResolveNode fooPid []
+                      ]
+                  )
+          meta `shouldBe'` expected
+
+    it' "a fragmentless git ref still matches a fragment-carrying package source" $ do
+      root <- sendIO $ makeAbsolute $(mkRelDir "test/Cargo/testdata/source_suffix")
+      members <- enumerateWorkspaceMembers root
+      analysis <- analyzeManifests root members
+      case parseCargoLock gitFragmentlessRefLock of
+        Left err -> expectationFailure' ("parseCargoLock failed: " ++ show err)
+        Right lock -> do
+          unresolvableDeps lock `shouldBe'` []
+          let appPid = PackageId "app" "0.1.0" (sourceUrl "path+file://" root)
+              fooPid = PackageId "foo" "1.0.0" "git+https://example.com/repo"
+              meta = lockfileToMetadata lock members analysis
+              expected =
+                CargoMetadata
+                  [ Package "app" "0.1.0" appPid Nothing Nothing [] Nothing
+                  , Package "foo" "1.0.0" fooPid Nothing Nothing [] (Just "git+https://example.com/repo#bbb")
+                  ]
+                  [appPid]
+                  ( Resolve
+                      [ ResolveNode appPid [NodeDependency fooPid [nullKind]]
+                      , ResolveNode fooPid []
                       ]
                   )
           meta `shouldBe'` expected
@@ -972,7 +1032,7 @@ goldenConversionSpecs =
           expectDeps' [at13Dep] graph
           expectDirect' [at13Dep] graph
 
-    it' "a versionless (path) declaration alongside a versioned req gets the union fallback" $ do
+    it' "a versionless (path) declaration and a versioned registry req keep per-source kinds" $ do
       root <- sendIO $ makeAbsolute $(mkRelDir "test/Cargo/testdata/versionless")
       members <- enumerateWorkspaceMembers root
       analysis <- analyzeManifests root members
@@ -993,7 +1053,7 @@ goldenConversionSpecs =
                   ]
                   [vPid]
                   ( Resolve
-                      [ ResolveNode vPid [NodeDependency sharedPathPid [nullKind, devKind "build"], NodeDependency sharedRegPid [devKind "build"]]
+                      [ ResolveNode vPid [NodeDependency sharedPathPid [nullKind], NodeDependency sharedRegPid [devKind "build"]]
                       , ResolveNode sharedPathPid []
                       , ResolveNode sharedRegPid []
                       ]
@@ -1234,6 +1294,13 @@ propagationSpecs =
                   )
           meta `shouldBe'` expected
 
+          let graph = buildGraph False meta
+              orphanDep = mkDep "orphan" "1.0.0" CargoType [EnvProduction]
+              childDep = mkDep "orphan_child" "2.0.0" CargoType [EnvProduction]
+          expectDeps' [orphanDep, childDep] graph
+          expectEdge' graph orphanDep childDep
+          expectDirect' [] graph
+
 -- ===========================================================================
 -- Remaining lockfile edge cases
 
@@ -1259,21 +1326,22 @@ versionlessGitLock =
 lockfileEdgeCaseSpecs :: Spec
 lockfileEdgeCaseSpecs =
   describe "lockfile edge cases" $ do
-    it' "a transitive path dep falls back to file://<name> while its parent gets the real path" $ do
+    it' "a transitive nested path dep resolves to its real file:// directory" $ do
       root <- sendIO $ makeAbsolute $(mkRelDir "test/Cargo/testdata/nested_path_ws")
       members <- enumerateWorkspaceMembers root
       members `shouldBe'` [WorkspaceMember "app" root]
       analysis <- analyzeManifests root members
       let pathdepDir = root </> $(mkRelDir "libs/pathdep")
+          nestedDir = root </> $(mkRelDir "libs/nested")
       Map.lookup "pathdep" (manifestPathDeps analysis) `shouldBe'` Just pathdepDir
-      Map.lookup "nested" (manifestPathDeps analysis) `shouldBe'` Nothing
+      Map.lookup "nested" (manifestPathDeps analysis) `shouldBe'` Just nestedDir
       case parseCargoLock nestedPathLock of
         Left err -> expectationFailure' ("parseCargoLock failed: " ++ show err)
         Right lock -> do
           unresolvableDeps lock `shouldBe'` []
           let appPid = PackageId "app" "0.1.0" (sourceUrl "path+file://" root)
               pathdepPid = PackageId "pathdep" "0.1.0" (sourceUrl "file://" pathdepDir)
-              nestedPid = PackageId "nested" "0.1.0" "file://nested"
+              nestedPid = PackageId "nested" "0.1.0" (sourceUrl "file://" nestedDir)
               meta = lockfileToMetadata lock members analysis
               expected =
                 CargoMetadata
@@ -1291,10 +1359,26 @@ lockfileEdgeCaseSpecs =
           meta `shouldBe'` expected
           let graph = buildGraph False meta
               pathdepDep = mkDep (fileUrlPath pathdepDir) "0.1.0" UnresolvedPathType [EnvProduction]
-              nestedDep = mkDep "nested" "0.1.0" UnresolvedPathType [EnvProduction]
+              nestedDep = mkDep (fileUrlPath nestedDir) "0.1.0" UnresolvedPathType [EnvProduction]
           expectDeps' [pathdepDep, nestedDep] graph
           expectDirect' [pathdepDep] graph
           expectEdge' graph pathdepDep nestedDep
+
+    itWithTempDir' "an implicit in-workspace path dependency becomes a member" $ \dir -> do
+      writeTomlAt dir "[workspace]\nmembers = [\"app\"]\n"
+      writeTomlAt (dir </> $(mkRelDir "app")) "[package]\nname = \"app\"\nversion = \"0.1.0\"\n\n[dependencies]\nhelper = { path = \"../libs/helper\" }\n"
+      writeTomlAt (dir </> $(mkRelDir "libs/helper")) "[package]\nname = \"helper\"\nversion = \"0.1.0\"\n"
+      ms <- enumerateWorkspaceMembers dir
+      let appDir = dir </> $(mkRelDir "app")
+          helperDir = dir </> $(mkRelDir "libs/helper")
+      ms `shouldBe'` [WorkspaceMember "app" appDir, WorkspaceMember "helper" helperDir]
+
+    itWithTempDir' "a workspace exclude keeps an implicit path dependency out of the members" $ \dir -> do
+      writeTomlAt dir "[workspace]\nmembers = [\"app\"]\nexclude = [\"libs/helper\"]\n"
+      writeTomlAt (dir </> $(mkRelDir "app")) "[package]\nname = \"app\"\nversion = \"0.1.0\"\n\n[dependencies]\nhelper = { path = \"../libs/helper\" }\n"
+      writeTomlAt (dir </> $(mkRelDir "libs/helper")) "[package]\nname = \"helper\"\nversion = \"0.1.0\"\n"
+      ms <- enumerateWorkspaceMembers dir
+      ms `shouldBe'` [WorkspaceMember "app" (dir </> $(mkRelDir "app"))]
 
     itWithTempDir' "the manifest walk skips hidden directories and node_modules" $ \dir -> do
       writeTomlAt dir "[workspace]\nmembers = [\"**\"]\n"
@@ -1374,6 +1458,12 @@ lockfileEdgeCaseSpecs =
               <> "\n[[package]]\nname = \"foo\"\nversion = \"1.0.0\"\nsource = \""
               <> registrySource
               <> "\"\nchecksum = \"aa\"\ndependencies = [\"missing_dep 1.0.0\"]\n"
+              -- A registry-sourced crate sharing the member's name does not
+              -- satisfy the missing-member check: membership identity is the
+              -- source-less entry, not the crate name alone.
+              <> "\n[[package]]\nname = \"app\"\nversion = \"0.1.0\"\nsource = \""
+              <> registrySource
+              <> "\"\nchecksum = \"bb\"\n"
       case parseCargoLock lockText of
         Left err -> expectationFailure' ("parseCargoLock failed: " ++ show err)
         Right lock -> do
@@ -1381,7 +1471,7 @@ lockfileEdgeCaseSpecs =
           case res of
             Failure _ _ -> expectationFailure' "expected lockfileToDeps to succeed with warnings"
             Success ws (_, breadth) -> do
-              breadth `shouldBe'` Complete
+              breadth `shouldBe'` Partial
               case renderSuccess ws mempty of
                 Nothing -> expectationFailure' "expected warnings"
                 Just rendered -> do

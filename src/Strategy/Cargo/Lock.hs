@@ -57,7 +57,7 @@ import Strategy.Cargo.Types (CargoMetadata (..), NodeDepKind (..), NodeDependenc
 import System.FilePattern qualified as FilePattern
 import Toml (Result (Failure, Success), Table' (MkTable), Value, Value' (..), decode)
 import Toml.Schema qualified
-import Types (Dependency (..), GraphBreadth (Complete))
+import Types (Dependency (..), GraphBreadth (Complete, Partial))
 
 type CrateName = Text
 
@@ -117,7 +117,10 @@ parseCargoLock :: Text -> Either CargoLockError CargoLock
 parseCargoLock contents =
   case decode contents of
     Failure errs -> Left $ TomlParseError $ Text.unlines (map toText errs)
-    Success _ rawLock -> Right (lockFromRaw rawLock)
+    Success _ rawLock
+      | isNothing (rawRoot rawLock) && null (rawPackages rawLock) ->
+          Left $ TomlParseError "Cargo.lock contains neither a [[package]] list nor a [root] table."
+      | otherwise -> Right (lockFromRaw rawLock)
 
 -- | The @\[root\]@ table of the oldest layout becomes an extra package appended
 -- after the @\[\[package\]\]@ entries, unless one of the same name exists (not
@@ -215,10 +218,27 @@ data DepKind
   | DepBuild
   deriving (Eq, Ord, Show)
 
+-- | Which source a manifest dependency declaration points at. Used to keep
+-- same-named declarations from different sources (for example a local path
+-- package and a registry crate) apart when selecting kinds.
+data DepSource
+  = DepPath
+  | DepGitUrl Text
+  | DepRegistry
+  deriving (Eq, Ord, Show)
+
+data DepDecl = DepDecl
+  { declReq :: Maybe Requirement
+  , declKind :: DepKind
+  , declSource :: DepSource
+  }
+  deriving (Eq, Show)
+
 -- | The result of analyzing every member manifest of a workspace.
 data ManifestAnalysis = ManifestAnalysis
   { depKindMap :: Map.Map (CrateName, CrateName) (Set.Set DepKind)
   , depKindReqs :: Map.Map (CrateName, CrateName) [(Requirement, DepKind)]
+  , depDecls :: Map.Map (CrateName, CrateName) [DepDecl]
   , manifestPathDeps :: Map.Map Text (Path Abs Dir)
   , manifestWarnings :: [Text]
   }
@@ -239,6 +259,7 @@ enumerateWorkspaceMembers rootDir = do
     Just ws -> do
       let globs = concatMap expandBraces (wsGlobs ws)
           excludes = concatMap expandBraces (wsExcludes ws)
+          wsDeps = topTable rootM "workspace" >>= (\w -> w .!? "dependencies" >>= vMap)
       allDirs <- findManifestDirs rootDir excludes
       walkedMembers <- concat <$> traverse (memberFor globs) allDirs
       explicitMembers <- concat <$> traverse (explicitMember rootDir) (filter (not . hasGlobChars) globs)
@@ -247,8 +268,9 @@ enumerateWorkspaceMembers rootDir = do
             case rootPackage rootM of
               Just name -> [WorkspaceMember name rootDir]
               Nothing -> []
-      -- Sort for reproducibility (manifest analysis is order-independent).
-      pure (sortBy (compare `on` memberDir) (nubBy ((==) `on` memberDir) (rootMember ++ members)))
+          -- Sort for reproducibility (manifest analysis is order-independent).
+          initial = sortBy (compare `on` memberDir) (nubBy ((==) `on` memberDir) (rootMember ++ members))
+      expandImplicitPathMembers rootDir wsDeps excludes initial
   where
     memberFor globs d =
       case relPathStr rootDir d of
@@ -289,6 +311,46 @@ enumerateWorkspaceMembers rootDir = do
               warn (unresolvableMemberMsg entry)
               pure []
 
+-- | Cargo treats path dependencies inside the workspace directory as implicit
+-- members unless excluded. Follow path dependencies transitively from known
+-- members (including the root package and explicit out-of-tree entries); an
+-- explicit entry still wins over an @exclude@ pattern because it is already in
+-- 'initial'.
+expandImplicitPathMembers ::
+  (Has ReadFS sig m, Has Diagnostics sig m) =>
+  Path Abs Dir ->
+  Maybe (Map.Map Text Value) ->
+  [Text] ->
+  [WorkspaceMember] ->
+  m [WorkspaceMember]
+expandImplicitPathMembers rootDir wsDeps excludes initial = go initial (map memberDir initial) initial
+  where
+    go acc seen queue =
+      case queue of
+        [] -> pure (sortBy (compare `on` memberDir) acc)
+        (mem : rest) -> do
+          manifest <- readContentsToml @(Map.Map Text Value) (memberDir mem </> $(mkRelFile "Cargo.toml"))
+          let (_, paths, _) = collectMemberDeps rootDir (memberName mem) (memberDir mem) manifest wsDeps
+          added <- catMaybes <$> traverse (implicitMember seen) (nubBy ((==) `on` snd) paths)
+          let seen' = seen ++ map memberDir added
+          go (acc ++ added) seen' (rest ++ added)
+
+    implicitMember seen (_, dir)
+      | dir `elem` seen = pure Nothing
+      | otherwise =
+          case relPathStr rootDir dir of
+            Nothing -> pure Nothing
+            Just rel
+              | any (globMatches rel) excludes -> pure Nothing
+              | otherwise -> do
+                  let manifest = dir </> $(mkRelFile "Cargo.toml")
+                  exists <- doesFileExist manifest
+                  if exists
+                    then do
+                      m <- readContentsToml @(Map.Map Text Value) manifest
+                      pure $ WorkspaceMember <$> rootPackage m <*> pure dir
+                    else pure Nothing
+
 -- | Warning text for a workspace member entry that failed to resolve to a
 -- manifest with a @\[package\]@ table.
 unresolvableMemberMsg :: Text -> Text
@@ -310,7 +372,40 @@ analyzeManifests rootDir members = do
           pure (memberName mem, memberDir mem, m)
       )
       members
-  pure (combineMembers rootDir wsDeps perMember)
+  let base = combineMembers rootDir wsDeps perMember
+  pathDeps <- collectLocalPathDeps rootDir wsDeps (manifestPathDeps base)
+  pure base{manifestPathDeps = pathDeps}
+
+-- | Follow local path declarations through non-member manifests so nested local
+-- packages resolve to their real directories (for example
+-- @app -> libs/pathdep -> libs/nested@). Dependency-kind collection remains
+-- restricted to workspace members.
+collectLocalPathDeps ::
+  (Has ReadFS sig m, Has Diagnostics sig m) =>
+  Path Abs Dir ->
+  Maybe (Map.Map Text Value) ->
+  Map.Map Text (Path Abs Dir) ->
+  m (Map.Map Text (Path Abs Dir))
+collectLocalPathDeps rootDir wsDeps = go []
+  where
+    go visited known =
+      case [(name, dir) | (name, dir) <- Map.toList known, dir `notElem` visited] of
+        [] -> pure known
+        pending -> do
+          (visited', known') <- addAll visited known pending
+          go visited' known'
+
+    addAll visited known [] = pure (visited, known)
+    addAll visited known ((_, dir) : rest) = do
+      let manifestPath = dir </> $(mkRelFile "Cargo.toml")
+      exists <- doesFileExist manifestPath
+      if not exists
+        then addAll (dir : visited) known rest
+        else do
+          m <- readContentsToml @(Map.Map Text Value) manifestPath
+          let (_, paths, _) = collectMemberDeps rootDir (fromMaybe "" (rootPackage m)) dir m wsDeps
+              known' = Map.union known (Map.fromList paths)
+          addAll (dir : visited) known' rest
 
 combineMembers :: Path Abs Dir -> Maybe (Map.Map Text Value) -> [(Text, Path Abs Dir, Map.Map Text Value)] -> ManifestAnalysis
 combineMembers rootDir wsDeps perMember =
@@ -321,7 +416,7 @@ combineMembers rootDir wsDeps perMember =
           map
             ( \klist ->
                 Map.fromListWith Set.union $ do
-                  (k, _, knd) <- klist
+                  (k, _, knd, _) <- klist
                   pure (k, Set.singleton knd)
             )
             ks
@@ -333,7 +428,7 @@ combineMembers rootDir wsDeps perMember =
                 ( map
                     ( \klist ->
                         Map.fromListWith (Map.unionWith Set.union) $ do
-                          (k, Just r, knd) <- klist
+                          (k, Just r, knd, _) <- klist
                           pure (k, Map.singleton r (Set.singleton knd))
                     )
                     ks
@@ -345,9 +440,18 @@ combineMembers rootDir wsDeps perMember =
                   pure (r, kd)
               )
               byReq
+      declsMap =
+        Map.unionsWith (flip (++)) $
+          map
+            ( \klist ->
+                Map.fromListWith (++) $ do
+                  (k, req, knd, src) <- klist
+                  pure (k, [DepDecl req knd src])
+            )
+            ks
       pathDeps = Map.unions (map Map.fromList paths)
       warnings = nub (concat warns)
-   in ManifestAnalysis kindMap reqKinds pathDeps warnings
+   in ManifestAnalysis kindMap reqKinds declsMap pathDeps warnings
 
 collectMemberDeps ::
   Path Abs Dir ->
@@ -355,7 +459,7 @@ collectMemberDeps ::
   Path Abs Dir ->
   Map.Map Text Value ->
   Maybe (Map.Map Text Value) ->
-  ([((Text, Text), Maybe Text, DepKind)], [(Text, Path Abs Dir)], [Text])
+  ([((Text, Text), Maybe Text, DepKind, DepSource)], [(Text, Path Abs Dir)], [Text])
 collectMemberDeps rootDir memberName memberDir m wsDeps =
   let perTable (knd, mTbl) =
         case mTbl of
@@ -389,11 +493,12 @@ depEntry ::
   DepKind ->
   Maybe (Map.Map Text Value) ->
   (Text, Value) ->
-  ([((Text, Text), Maybe Text, DepKind)], [(Text, Path Abs Dir)], [Text])
+  ([((Text, Text), Maybe Text, DepKind, DepSource)], [(Text, Path Abs Dir)], [Text])
 depEntry rootDir memberName memberDir knd wsDeps (key, v) =
   let (crateName, warns) = resolveCrateName knd wsDeps key v
       req = depVersionReq wsDeps key v
       wsInherited = (vMap v >>= (.!? "workspace") >>= vBool) == Just True
+      effective = if wsInherited then wsDeps >>= (.!? key) else Just v
       -- A workspace-inherited path is relative to the workspace root; a
       -- directly declared one is relative to the member's directory.
       (baseDir, pathStr)
@@ -401,12 +506,30 @@ depEntry rootDir memberName memberDir knd wsDeps (key, v) =
             (rootDir, wsDeps >>= (.!? key) >>= vMap >>= (.!? "path") >>= vText)
         | otherwise = (memberDir, vMap v >>= (.!? "path") >>= vText)
       pathAbs = pathStr >>= resolveManifestPath baseDir
-   in ( [((memberName, crateName), req, knd)]
+      source = declSourceOf effective
+   in ( [((memberName, crateName), req, knd, source)]
       , case pathAbs of
           Just d -> [(crateName, d)]
           Nothing -> []
       , warns
       )
+
+declSourceOf :: Maybe Value -> DepSource
+declSourceOf maybeVal =
+  case maybeVal >>= vMap of
+    Nothing -> DepRegistry
+    Just tbl -> case tbl .!? "path" >>= vText of
+      Just _ -> DepPath
+      Nothing -> case tbl .!? "git" >>= vText of
+        Just url -> DepGitUrl (normalizeGitUrl url)
+        Nothing -> DepRegistry
+
+normalizeGitUrl :: Text -> Text
+normalizeGitUrl url =
+  let noPrefix = fromMaybe url (Text.stripPrefix "git+" url)
+      noQuery = fst (breakOn "?" (fst (breakOn "#" noPrefix)))
+      noSlash = fromMaybe noQuery (Text.stripSuffix "/" noQuery)
+   in fromMaybe noSlash (Text.stripSuffix ".git" noSlash)
 
 resolveCrateName :: DepKind -> Maybe (Map.Map Text Value) -> Text -> Value -> (Text, [Text])
 resolveCrateName knd wsDeps key v =
@@ -850,7 +973,7 @@ instance Toml.Schema.FromValue RawLock where
     Toml.Schema.parseTableFromValue $
       RawLock
         <$> Toml.Schema.optKey "version"
-        <*> Toml.Schema.reqKey "package"
+        <*> (fromMaybe [] <$> Toml.Schema.optKey "package")
         <*> Toml.Schema.optKey "metadata"
         <*> Toml.Schema.optKey "root"
 
@@ -914,8 +1037,8 @@ lockfileToDeps emitGitBackedLocators manifestDir lock =
   context "Building dependency graph" $ do
     members <- enumerateWorkspaceMembers manifestDir
     analysis <- analyzeManifests manifestDir members
-    let lockNames = Set.fromList (map packageName (lockPackages lock))
-        missingMembers = filter (`Set.notMember` lockNames) (nub (map memberName members))
+    let lockMemberNames = Set.fromList [packageName p | p <- lockPackages lock, isNothing (packageSource p)]
+        missingMembers = filter (`Set.notMember` lockMemberNames) (nub (map memberName members))
     for_ (lockWarnings lock) warn
     for_ (manifestWarnings analysis) warn
     unless (null missingMembers) $ warn (missingMemberWarning manifestDir missingMembers)
@@ -924,7 +1047,8 @@ lockfileToDeps emitGitBackedLocators manifestDir lock =
     -- visible rather than silently producing fewer edges.
     unless (null unresolvable) $ warn warning
     let graph = buildGraph emitGitBackedLocators (lockfileToMetadata lock members analysis)
-    pure (graph, Complete)
+        breadth = if null unresolvable && null missingMembers then Complete else Partial
+    pure (graph, breadth)
   where
     unresolvable = unresolvableDeps lock
     warning :: Text
@@ -967,8 +1091,8 @@ resolveDepPackage packages dep =
     candidates = case depSource dep of
       Just s ->
         let exact = filter ((== Just s) . packageSource) base
-         in if null exact
-              then filter ((== Just (stripFragment s)) . fmap stripFragment . packageSource) base
+         in if null exact && not (Text.isInfixOf "#" s)
+              then filter ((== Just s) . fmap stripFragment . packageSource) base
               else exact
       Nothing -> base
     stripFragment = fst . breakOn "#"
@@ -1063,6 +1187,22 @@ lockfileToMetadata lock members analysis =
     -- package so 'resolveDepPackage' picks the same entry.
     pkgKey p = (packageName p, fromMaybe "*" (packageVersion p), packageSource p)
     pidByKey = Map.fromList (map (\(p, (pid, _)) -> (pkgKey p, pid)) labeled)
+    pkgById = Map.fromList (map (\(p, (pid, _)) -> (pid, p)) labeled)
+
+    packageSourceKind :: CargoPackage -> DepSource
+    packageSourceKind pkg = case packageSource pkg of
+      Nothing -> DepPath
+      Just src
+        | "git+" `Text.isPrefixOf` src -> DepGitUrl (normalizeGitUrl src)
+        | otherwise -> DepRegistry
+
+    sourceMatches :: DepSource -> DepSource -> Bool
+    sourceMatches declSrc targetSrc = case declSrc of
+      DepPath -> targetSrc == DepPath
+      DepRegistry -> targetSrc == DepRegistry
+      DepGitUrl u -> case targetSrc of
+        DepGitUrl v -> u == v
+        _ -> False
 
     packages =
       map
@@ -1087,7 +1227,7 @@ lockfileToMetadata lock members analysis =
       guard (isMemberPath p)
       dep <- packageDependencies p
       child <- maybeToList (resolveTarget dep)
-      pure (child, nodeDepKindsSet p dep)
+      pure (child, nodeDepKindsSet p child dep)
 
     -- Per-package propagation of dependency kinds over the lockfile graph:
     -- every package reachable from a member edge acquires that edge's kind
@@ -1098,9 +1238,15 @@ lockfileToMetadata lock members analysis =
     -- cycles). A package left with no set is unreachable from any member
     -- (stale lockfile residue) and is relabelled Production by
     -- 'nodeDepFor'.
+    seedTargetsByKind =
+      Map.fromListWith Set.union $ do
+        (child, kinds) <- seedEdges
+        knd <- Set.toList kinds
+        pure (knd, Set.singleton child)
     propagated =
-      Map.unionsWith Set.union $
-        map (\(child, kinds) -> Map.fromSet (const kinds) (reachable childMap (Set.singleton child))) seedEdges
+      Map.unionsWith Set.union $ do
+        (knd, targets) <- Map.toList seedTargetsByKind
+        pure $ Map.fromSet (const (Set.singleton knd)) (reachable childMap targets)
 
     resolveNodes =
       map
@@ -1114,10 +1260,13 @@ lockfileToMetadata lock members analysis =
     -- Edge kinds: a member edge keeps its declared kinds; a non-member edge
     -- inherits the child's propagated kind set (Production when the child is
     -- unreachable from any member).
-    nodeDepFor p dep = fmap (\target -> NodeDependency target (kindsFor p target dep)) (resolveTarget dep)
+    nodeDepFor p dep =
+      fmap
+        (\target -> NodeDependency target (kindsFor p target dep))
+        (resolveTarget dep)
 
     kindsFor p target dep
-      | isMemberPath p = map depKindToNdk (Set.toList (nodeDepKindsSet p dep))
+      | isMemberPath p = map depKindToNdk (Set.toList (nodeDepKindsSet p target dep))
       | otherwise =
           case Map.lookup target propagated of
             Just set | not (Set.null set) -> map depKindToNdk (Set.toList set)
@@ -1129,32 +1278,30 @@ lockfileToMetadata lock members analysis =
       Map.lookup (pkgKey p) pidByKey
 
     -- Declared dependency kinds for a member edge, as a set of 'DepKind's.
-    -- Empty for a non-member parent (its edges inherit the child's propagated
-    -- set instead). The member path is unchanged from the historical logic: a
-    -- per-version match with a union fallback.
-    nodeDepKindsSet p dep =
+    -- Declarations are filtered to the resolved package's source before
+    -- per-version matching or union fallback, so same-named packages from
+    -- different sources (a local path vs a registry crate) keep their own
+    -- kinds.
+    nodeDepKindsSet p target dep =
       let parentName = packageName p
-          -- The version the lockfile entry was resolved to; "*" for entries
-          -- without a version (path / git deps), which matches no requirement.
+          targetPkg = Map.lookup target pkgById
+          targetName = maybe (depName dep) packageName targetPkg
+          targetSource = maybe DepRegistry packageSourceKind targetPkg
+          allDecls = Map.findWithDefault [] (parentName, targetName) (depDecls analysis)
+          sourceDecls = filter (\d -> sourceMatches (declSource d) targetSource) allDecls
+          relevant = if null sourceDecls then allDecls else sourceDecls
           resolvedVer = fromMaybe "*" (depVersion dep)
-          -- Fallback: the union of every kind this member declares for the
-          -- crate, regardless of version. Used when the declaration has no
-          -- version at all or none of the declared requirements match the
-          -- resolved version (e.g. the lockfile drifted ahead of the manifest).
-          unionKinds =
-            case Map.lookup (parentName, depName dep) (depKindMap analysis) of
-              Just kinds -> kinds
-              Nothing -> Set.singleton DepProd
+          unionKinds = case relevant of
+            [] -> Set.singleton DepProd
+            ds -> Set.fromList (map declKind ds)
+          perVersionKinds =
+            Set.fromList $ do
+              d <- relevant
+              req <- maybeToList (declReq d)
+              guard (reqSatisfies req resolvedVer)
+              pure (declKind d)
        in if isMemberPath p
-            then
-              let perVersionKinds =
-                    Set.fromList $ do
-                      (req, knd) <- fromMaybe [] (Map.lookup (parentName, depName dep) (depKindReqs analysis))
-                      guard (reqSatisfies req resolvedVer)
-                      pure knd
-               in if Set.null perVersionKinds
-                    then unionKinds
-                    else perVersionKinds
+            then if Set.null perVersionKinds then unionKinds else perVersionKinds
             else Set.empty
 
     depKindToNdk DepProd = prodNdk

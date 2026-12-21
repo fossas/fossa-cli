@@ -181,6 +181,13 @@ buildGraph emitGitBackedLocators meta = shrinkRoots $
       label pkg (CargoDepKind EnvProduction)
     for_ (Set.toList devReachable) $ \pkg ->
       label pkg (CargoDepKind EnvDevelopment)
+    -- Lockfile residue (packages no workspace member reaches) still appears
+    -- in the metadata graph; label it Production as documented rather than
+    -- leaving the environment tag empty.
+    let resolvedIds = Set.fromList (map resolveNodeId nodes)
+        unreachable = resolvedIds `Set.difference` (prodReachable `Set.union` devReachable)
+    for_ (Set.toList unreachable) $ \pkg ->
+      label pkg (CargoDepKind EnvProduction)
   where
     sourceMap = buildPackageSourceMap $ metadataPackages meta
     nodes = resolvedNodes (metadataResolve meta)
