@@ -1,5 +1,9 @@
 # FOSSA CLI Changelog
 
+## Unreleased
+
+- Python: the directory being analyzed is kept off Python's module search path when the CLI runs pip. ([#1915](https://github.com/fossas/fossa-cli/pull/1915))
+
 ## 3.24.1
 
 - Python: `setup.py` files whose `name` is not a plain package name no longer fail analysis. ([#1889](https://github.com/fossas/fossa-cli/pull/1889))
