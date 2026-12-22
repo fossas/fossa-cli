@@ -2,7 +2,7 @@
 
 ## 3.24.1
 
-- Rust: `fossa analyze` now prefers parsing `Cargo.lock` directly instead of invoking `cargo metadata`, falling back to `cargo metadata` when the lockfile is missing or unparseable. ([#1855](https://github.com/fossas/fossa-cli/pull/1855))
+- Rust: `fossa analyze` keeps `cargo metadata` as the default dynamic analysis and falls back to static `Cargo.lock` analysis when metadata fails; static-only analysis reads `Cargo.lock` directly and requires an existing lockfile. ([#1855](https://github.com/fossas/fossa-cli/pull/1855))
 - Python: `setup.py` files whose `name` is not a plain package name no longer fail analysis. ([#1889](https://github.com/fossas/fossa-cli/pull/1889))
 - Analysis: manifests saved as UTF-16 with a byte order mark no longer fail to parse. ([#1865](https://github.com/fossas/fossa-cli/pull/1865))
 - Bundler: Supports [Bundler 4.1 dependency overrides](https://github.com/ruby/rubygems/releases/tag/v4.1.0) in `Gemfile.lock`, and reports only the gems Bundler locks. ([#1891](https://github.com/fossas/fossa-cli/pull/1891))

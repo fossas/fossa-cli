@@ -17,6 +17,7 @@ import Control.Carrier.Stack (StackC, runStack)
 import Control.Carrier.Telemetry (IgnoreTelemetryC, withoutTelemetry)
 import Control.Effect.Lift (sendIO)
 import Control.Exception (finally)
+import Data.ByteString.Lazy.Char8 qualified as BL8
 import Data.Function ((&))
 import Data.Set qualified as Set
 import Data.String.Conversion (toString)
@@ -24,21 +25,22 @@ import Data.Text (Text)
 import DepTypes
 import Diag.Result (EmittedWarn, ErrGroup, Result (Failure, Success), renderFailure)
 import Discovery.Filters (AllFilters, MavenScopeFilters (MavenScopeIncludeFilters))
-import Effect.Exec (ExecIOC, runExecIO)
+import Effect.Exec (CmdFailure (..), CmdSuccess (..), Command, ExecF (..), ExecIOC, runExecIO)
 import Effect.Logger (LoggerC, Severity (SevWarn), renderIt, withDefaultLogger)
 import Effect.ReadFS (ReadFSErr (FileReadError), ReadFSF (..), ReadFSIOC, runReadFSIO)
-import GraphUtil (expectDeps', expectDirect')
+import GraphUtil (expectDeps, expectDirect)
 import Graphing qualified
-import Path (Abs, Dir, Path, mkRelFile, parseAbsDir, toFilePath, (</>))
+import Path (Abs, Dir, Path, SomeBase, fromSomeDir, mkRelFile, parseAbsDir, toFilePath, (</>))
 import Strategy.Cargo (
   CargoProject (..),
   analyze,
  )
 import Strategy.Cargo.Lock qualified as Lock
 import System.Directory (createDirectoryIfMissing, getTemporaryDirectory, removeDirectoryRecursive)
+import System.Exit (ExitCode (ExitFailure))
 import System.Random (randomIO)
 import Test.Effect (EffectStack, expectationFailure', itWithTempDir', shouldBe', shouldSatisfy')
-import Test.Hspec (Spec, describe, expectationFailure, it, shouldBe, shouldContain)
+import Test.Hspec (Spec, describe, expectationFailure, it, shouldBe, shouldContain, shouldSatisfy)
 import Type.Operator (type ($))
 import Types (
   DependencyResults (dependencyGraph, dependencyManifestFiles),
@@ -53,6 +55,18 @@ type StaticTestC m =
     $ ReaderC MavenScopeFilters
     $ ReaderC StrategyConfig
     $ ExecIOC
+    $ ReadFSIOC
+    $ IgnoreDebugC
+    $ DiagnosticsC
+    $ LoggerC
+    $ StackC
+    $ IgnoreTelemetryC
+        m
+
+-- | Stack used to run 'analyze' with a mocked 'Exec' (and real 'ReadFS') so
+-- unit tests never invoke the real @cargo@ binary.
+type AnalyzeTestC m =
+  SimpleC ExecF
     $ ReadFSIOC
     $ IgnoreDebugC
     $ DiagnosticsC
@@ -117,6 +131,44 @@ demoDependency =
     , dependencyTags = mempty
     }
 
+metadataDependency :: Dependency
+metadataDependency = demoDependency{dependencyVersion = Just $ CEq "2.0.0"}
+
+-- | Minimal valid @cargo metadata@ JSON: workspace member @demo@ depends on
+-- @serde@ 2.0.0, distinct from the @demoLock@ fixture's 1.0.100.
+metadataJson :: String
+metadataJson =
+  unlines
+    [ "{"
+    , "  \"packages\": [],"
+    , "  \"workspace_members\": [\"path+file:///tmp/demo#demo@0.1.0\"],"
+    , "  \"resolve\": {"
+    , "    \"nodes\": ["
+    , "      {"
+    , "        \"id\": \"path+file:///tmp/demo#demo@0.1.0\","
+    , "        \"deps\": ["
+    , "          {"
+    , "            \"pkg\": \"registry+https://github.com/rust-lang/crates.io-index#serde@2.0.0\","
+    , "            \"dep_kinds\": [{\"kind\": null, \"target\": null}]"
+    , "          }"
+    , "        ]"
+    , "      },"
+    , "      {"
+    , "        \"id\": \"registry+https://github.com/rust-lang/crates.io-index#serde@2.0.0\","
+    , "        \"deps\": []"
+    , "      }"
+    , "    ]"
+    , "  }"
+    , "}"
+    ]
+
+metadataSucceeds :: Command -> SomeBase Dir -> Either CmdFailure CmdSuccess
+metadataSucceeds _ _ = Right (CmdSuccess (BL8.pack metadataJson) "")
+
+cargoFails :: Command -> SomeBase Dir -> Either CmdFailure CmdSuccess
+cargoFails cmd dir =
+  Left (CmdFailure cmd (fromSomeDir dir) (ExitFailure 1) "" "mocked cargo failure")
+
 -- ===========================================================================
 -- Pure source-selection decisions
 
@@ -137,24 +189,58 @@ sourceDecisionSpecs =
 
 fullAnalysisSpecs :: Spec
 fullAnalysisSpecs =
-  describe "analyze (lockfile-first)" $ do
-    itWithTempDir' "builds the graph from Cargo.lock without running cargo" $ \dir -> do
-      let tomlFile = dir </> $(mkRelFile "Cargo.toml")
-          lockFile = dir </> $(mkRelFile "Cargo.lock")
-      sendIO $ writeFile (toFilePath tomlFile) demoManifest
-      sendIO $ writeFile (toFilePath lockFile) demoLock
-      let project = CargoProject dir tomlFile
-      (graph, breadth) <- analyze False project
-      breadth `shouldBe'` Complete
-      expectDeps' [demoDependency] graph
-      expectDirect' [demoDependency] graph
+  describe "analyze (cargo metadata first, Cargo.lock fallback)" $ do
+    it "uses cargo metadata when it succeeds" $
+      withTempDirIO $ \dir -> do
+        let tomlFile = dir </> $(mkRelFile "Cargo.toml")
+            lockFile = dir </> $(mkRelFile "Cargo.lock")
+        writeFile (toFilePath tomlFile) demoManifest
+        -- The corrupt lockfile is never read: metadata succeeds first.
+        writeFile (toFilePath lockFile) corruptLock
+        res <- runAnalyze metadataSucceeds False (CargoProject dir tomlFile)
+        case res of
+          Failure ws eg ->
+            expectationFailure $
+              "expected metadata analysis to succeed, got: " <> toString (renderFailureText ws eg)
+          Success _ (graph, breadth) -> do
+            breadth `shouldBe` Complete
+            expectDeps [metadataDependency] graph
+            expectDirect [metadataDependency] graph
+    it "falls back to Cargo.lock when cargo metadata fails" $
+      withTempDirIO $ \dir -> do
+        let tomlFile = dir </> $(mkRelFile "Cargo.toml")
+            lockFile = dir </> $(mkRelFile "Cargo.lock")
+        writeFile (toFilePath tomlFile) demoManifest
+        writeFile (toFilePath lockFile) demoLock
+        res <- runAnalyze cargoFails False (CargoProject dir tomlFile)
+        case res of
+          Failure ws eg ->
+            expectationFailure $
+              "expected lockfile fallback to succeed, got: " <> toString (renderFailureText ws eg)
+          Success warnings (graph, breadth) -> do
+            breadth `shouldBe` Complete
+            expectDeps [demoDependency] graph
+            expectDirect [demoDependency] graph
+            length warnings `shouldSatisfy` (> 0)
+    it "fails with both errors when metadata fails and no Cargo.lock exists" $
+      withTempDirIO $ \dir -> do
+        let tomlFile = dir </> $(mkRelFile "Cargo.toml")
+        writeFile (toFilePath tomlFile) demoManifest
+        res <- runAnalyze cargoFails False (CargoProject dir tomlFile)
+        case res of
+          Success _ _ -> expectationFailure "expected analysis to fail when metadata and lockfile are both unavailable"
+          Failure ws eg ->
+            let rendered = toString (renderFailureText ws eg)
+             in do
+                  rendered `shouldContain` "Could not generate lock file for cargo manifest"
+                  rendered `shouldContain` "Cannot analyze Cargo project statically: no Cargo.lock was found"
 
 -- ===========================================================================
 -- Dynamic-mode lockfile reading (read-error tolerance)
 
 lockfileReadSpecs :: Spec
 lockfileReadSpecs =
-  describe "readLockfile (dynamic analysis)" $ do
+  describe "readLockfile (static fallback)" $ do
     itWithTempDir' "returns Right Nothing when no Cargo.lock is present" $ \dir -> do
       res <- Lock.readLockfile dir
       res `shouldBe'` Right Nothing
@@ -170,9 +256,9 @@ lockfileReadSpecs =
     itWithTempDir' "surfaces Left with the read error when Cargo.lock cannot be read" $ \dir -> do
       let lockFile = dir </> $(mkRelFile "Cargo.lock")
 
-      -- The warn + cargo-metadata fallback in 'analyze' itself is not unit
-      -- tested: taking it would run cargo. This pins the read-error branch
-      -- that feeds it.
+      -- The dynamic fallback's warn + metadata failure reporting is not unit
+      -- tested here: taking it would run cargo. This pins the read-error
+      -- branch that feeds it.
       res <- withMockReadFS (Lock.readLockfile dir)
       case res of
         Left (FileReadError path reason) -> do
@@ -182,6 +268,23 @@ lockfileReadSpecs =
 
 -- ===========================================================================
 -- Static analysis wiring
+
+-- | Run 'analyze' with a mocked 'Exec' responder. The action never reaches
+-- the real @cargo@ binary.
+runAnalyze ::
+  (Command -> SomeBase Dir -> Either CmdFailure CmdSuccess) ->
+  Bool ->
+  CargoProject ->
+  IO (Result (Graphing.Graphing Dependency, GraphBreadth))
+runAnalyze respond emitGitBackedLocators project =
+  (analyze emitGitBackedLocators project :: AnalyzeTestC IO (Graphing.Graphing Dependency, GraphBreadth))
+    & interpret (\(Exec dir cmd _) -> pure (respond cmd dir))
+    & runReadFSIO
+    & ignoreDebug
+    & runDiagnostics
+    & withDefaultLogger SevWarn
+    & runStack
+    & withoutTelemetry
 
 -- | Run a static analysis with a minimal carrier stack. The lockfile
 -- branches never use 'Exec'; the real 'Exec' carrier is present but idle.

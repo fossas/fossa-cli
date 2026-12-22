@@ -22,7 +22,6 @@ import Control.Algebra (Has)
 import Control.Effect.Lift (Lift, sendIO)
 import Data.Maybe (isJust)
 import Data.String.Conversion (toString)
-import Data.Text.IO qualified as TIO
 import Path (Abs, Dir, File, Path, mkRelFile, reldir, toFilePath, (</>))
 import Path.IO qualified as PIO
 import Strategy.Cargo qualified as Cargo
@@ -60,17 +59,12 @@ fd =
       [reldir|rust/fd/|]
       [reldir|fd-8.3.0/|]
 
-batMetadataFallback :: AnalysisTestFixture (Cargo.CargoProject)
-batMetadataFallback =
+-- | Metadata is the default analysis; this removes @Cargo.lock@ so
+-- @cargo generate-lockfile@ and @cargo metadata@ must run.
+batMetadataMissingLock :: AnalysisTestFixture (Cargo.CargoProject)
+batMetadataMissingLock =
   bat
-    { testName = "bat (metadata fallback)"
-    , environment = rustEnv
-    }
-
-batUnparseableLock :: AnalysisTestFixture (Cargo.CargoProject)
-batUnparseableLock =
-  bat
-    { testName = "bat (unparseable lock fallback)"
+    { testName = "bat (metadata default, missing Cargo.lock)"
     , environment = rustEnv
     }
 
@@ -86,55 +80,45 @@ fixtureExpectations = do
   it "should have some dependency results" $ \(result, projectDir) ->
     isJust (getDepResultsOf result (CargoProjectType, projectDir)) `shouldBe` True
 
--- | The lockfile path runs no @cargo@, so these fixtures run in
--- 'LocalEnvironment'.
-lockfileFixtureSuite :: AnalysisTestFixture (Cargo.CargoProject) -> Spec
-lockfileFixtureSuite fixture =
+-- | These fixtures run in 'LocalEnvironment': where @cargo@ is on PATH the
+-- metadata default analyzes them, otherwise the Cargo.lock fallback does.
+dynamicFixtureSuite :: AnalysisTestFixture (Cargo.CargoProject) -> Spec
+dynamicFixtureSuite fixture =
   aroundAll (withAnalysisOf NonStrict fixture) $
     describe (toString $ testName fixture) fixtureExpectations
 
 removeLockfile :: Path Abs File -> IO ()
 removeLockfile = PIO.removeFile
 
-corruptLockfile :: Path Abs File -> IO ()
-corruptLockfile lockPath = TIO.writeFile (toFilePath lockPath) "not toml at all"
-
--- | Run an analysis after mutating the project's @Cargo.lock@ (removing or
--- corrupting it), which forces the @cargo metadata@ fallback path and
--- requires the rust toolchain environment.
-withAnalysisOfAfterLockfileMutation ::
+-- | Run an analysis after removing the project's @Cargo.lock@, which exercises
+-- the default @cargo generate-lockfile@ + @cargo metadata@ path and requires
+-- the rust toolchain environment.
+withAnalysisOfAfterLockfileRemoval ::
   (Has (Lift IO) sig m, AnalyzeProject a, MonadFail m) =>
-  (Path Abs File -> IO ()) ->
   AnalysisTestFixture a ->
   (([(DiscoveredProject a, DependencyResults)], Path Abs Dir) -> m b) ->
   m ()
-withAnalysisOfAfterLockfileMutation mutate testFixture runTest = do
+withAnalysisOfAfterLockfileRemoval testFixture runTest = do
   extractedDir <- getArtifact (artifact testFixture)
   let projectDir = extractedDir </> scopedDir (artifact testFixture)
   lockExists <- sendIO $ PIO.doesFileExist (lockfilePath projectDir)
   if lockExists
-    then sendIO $ mutate (lockfilePath projectDir)
+    then sendIO $ removeLockfile (lockfilePath projectDir)
     else fail $ "expected Cargo.lock in " <> toFilePath projectDir <> ", but it was not found"
   res <- performDiscoveryAndAnalyses extractedDir testFixture NonStrict
   _ <- runTest (res, projectDir)
   sendIO $ PIO.removeDirRecur extractedDir
 
-metadataFallbackSuite :: AnalysisTestFixture (Cargo.CargoProject) -> Spec
-metadataFallbackSuite fixture =
-  aroundAll (withAnalysisOfAfterLockfileMutation removeLockfile fixture) $
-    describe (toString $ testName fixture) fixtureExpectations
-
-unparseableLockFallbackSuite :: AnalysisTestFixture (Cargo.CargoProject) -> Spec
-unparseableLockFallbackSuite fixture =
-  aroundAll (withAnalysisOfAfterLockfileMutation corruptLockfile fixture) $
+metadataFixtureSuite :: AnalysisTestFixture (Cargo.CargoProject) -> Spec
+metadataFixtureSuite fixture =
+  aroundAll (withAnalysisOfAfterLockfileRemoval fixture) $
     describe (toString $ testName fixture) fixtureExpectations
 
 spec :: Spec
 spec = do
-  lockfileFixtureSuite bat
-  lockfileFixtureSuite fd
-  metadataFallbackSuite batMetadataFallback
-  unparseableLockFallbackSuite batUnparseableLock
+  dynamicFixtureSuite bat
+  dynamicFixtureSuite fd
+  metadataFixtureSuite batMetadataMissingLock
 
 -- The dependency number can change as the dependency tree for following changes,
 -- This is ramification of how `rust` builds are analyzed.

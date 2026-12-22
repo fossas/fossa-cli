@@ -47,11 +47,22 @@ root
 
 ## Analysis
 
-First, we invoke `cargo generate-lockfile` to trigger the lockfile build.  This
-downloads the dependency graph info and almost nothing else.  Then, we read the
-output of the `cargo metadata --format-version 1` command (format version 1 is JSON,
-and is currently the only allowed formatting scheme).  This will arrange the data
-into a slightly simpler scheme.
+Dynamic analysis is the default. If a `Cargo.lock` is missing, we invoke
+`cargo generate-lockfile` to trigger the lockfile build.  This downloads the
+dependency graph info and almost nothing else.  Then, we read the output of the
+`cargo metadata --format-version 1` command (format version 1 is JSON, and is
+currently the only allowed formatting scheme).  This will arrange the data into
+a slightly simpler scheme.
+
+If `cargo metadata` fails, analysis falls back to reading `Cargo.lock` directly:
+the lockfile and workspace member manifests are parsed to reconstruct the
+dependency graph without invoking cargo. The static fallback requires an
+existing, parsable `Cargo.lock`; dependency kinds (and feature-gated edges) are
+derived from the manifests and lockfile rather than cargo's resolver.
+
+Static-only analysis (`fossa analyze --static-only-analysis`) always reads
+`Cargo.lock` directly and requires a usable lockfile; it never invokes cargo, so
+a missing or unparseable lockfile is an error.
 
 **NOTE**: If we do not attempt to regenerate the lockfile, we may try to download
 every dependency in the tree.  This can take upwards of 10 minutes even for small
@@ -64,7 +75,7 @@ We can interrogate the JSON output for direct and transitive dependency info, bu
 non-trivial to do so.  For more info, see the metadata schema found
 [here](https://doc.rust-lang.org/cargo/commands/cargo-metadata.html)
 
-The analysis of the JSON is slightly complex, but is roughly as follows:
+The analysis of the `cargo metadata` JSON is slightly complex, but is roughly as follows:
 
 * Check `.workspace_members` for a list of packages which represent the current
 package and any sub packages.  For now we'll call these *local crates*.

@@ -28,8 +28,6 @@ module Strategy.Cargo.Lock (
   unresolvableDeps,
   MissingCargoLockFile (..),
   UnparseableCargoLockFile (..),
-  FailedToReadCargoLockFile (..),
-  FailedToParseCargoLockFile (..),
 ) where
 
 import Control.Applicative ((<|>))
@@ -1071,17 +1069,14 @@ toPackage raw =
 -- Lockfile reading + static-analysis diagnostics
 --
 -- These moved from "Strategy.Cargo". 'readLockfile', 'lockfileToDeps' and
--- 'lockfileToMetadata' form the lockfile-first analysis path; the four
--- diagnostic newtypes surface the lockfile errors that the static and dynamic
--- paths turn into warnings or fatals.
+-- 'lockfileToMetadata' form the static lockfile analysis path; the diagnostic
+-- newtypes surface the lockfile errors that static analysis turns into fatals.
 
 -- | Read and parse the @Cargo.lock@ in @manifestDir@, if one exists.
 -- 'Nothing' means no lockfile is present; @Just (Left err)@ means a lockfile
 -- is present but did not parse; @Just (Right lock)@ is the parsed lockfile.
 -- A lockfile that cannot be read (an IO error) surfaces as @Left err@ instead
--- of aborting, so callers that cannot recover (the static path) can turn it
--- into a fatal while callers with a fallback (the 'analyze' path) can warn
--- and use @cargo metadata@ instead.
+-- of aborting, so the static path can turn it into a fatal.
 readLockfile :: Has ReadFS sig m => Path Abs Dir -> m (Either ReadFSErr (Maybe (Either CargoLockError CargoLock)))
 readLockfile manifestDir = do
   let lockPath = manifestDir </> $(mkRelFile "Cargo.lock")
@@ -1423,28 +1418,6 @@ instance ToDiagnostic UnparseableCargoLockFile where
             <> ": "
             <> renderErrataReason reason
             <> "."
-    Errata (Just header) [] Nothing
-
-newtype FailedToReadCargoLockFile = FailedToReadCargoLockFile (Path Abs File, Errata)
-instance ToDiagnostic FailedToReadCargoLockFile where
-  renderDiagnostic (FailedToReadCargoLockFile (path, reason)) = do
-    let header =
-          "Could not read Cargo.lock for cargo manifest: "
-            <> toText path
-            <> ": "
-            <> renderErrataReason reason
-            <> ". Falling back to `cargo metadata`."
-    Errata (Just header) [] Nothing
-
-newtype FailedToParseCargoLockFile = FailedToParseCargoLockFile (Path Abs File, Errata)
-instance ToDiagnostic FailedToParseCargoLockFile where
-  renderDiagnostic (FailedToParseCargoLockFile (path, reason)) = do
-    let header =
-          "Could not parse Cargo.lock for cargo manifest: "
-            <> toText path
-            <> ": "
-            <> renderErrataReason reason
-            <> ". Falling back to `cargo metadata`."
     Errata (Just header) [] Nothing
 
 -- | Render the human-readable text of an 'Errata' (its body, falling back to

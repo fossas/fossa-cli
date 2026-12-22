@@ -7,7 +7,6 @@ module Strategy.Cargo.MetadataCmd (
   reachable,
   FailedToGenLockFile (..),
   FailedToRetrieveCargoMetadata (..),
-  RegeneratedUnparseableLockFile (..),
 ) where
 
 import Control.Effect.Diagnostics (run)
@@ -58,20 +57,6 @@ newtype FailedToRetrieveCargoMetadata = FailedToRetrieveCargoMetadata (Path Abs 
 instance ToDiagnostic FailedToRetrieveCargoMetadata where
   renderDiagnostic (FailedToRetrieveCargoMetadata path) = do
     let header = "Could not retrieve machine readable cargo metadata for: " <> toText path
-    Errata (Just header) [] Nothing
-
--- | Warning emitted when @cargo generate-lockfile@ replaced an unparseable
--- Cargo.lock so the metadata path could proceed. The second field carries
--- the rendered @cargo metadata@ failure that triggered the regeneration.
-newtype RegeneratedUnparseableLockFile = RegeneratedUnparseableLockFile (Path Abs File, Text)
-
-instance ToDiagnostic RegeneratedUnparseableLockFile where
-  renderDiagnostic (RegeneratedUnparseableLockFile (path, reason)) = do
-    let header =
-          "Cargo.lock at "
-            <> toText path
-            <> " could not be parsed and `cargo metadata` failed. Regenerating the lockfile from the manifest and retrying. The `cargo metadata` failure was:\n"
-            <> reason
     Errata (Just header) [] Nothing
 
 -- | Extract the git repository host+path from a cargo source URL.
