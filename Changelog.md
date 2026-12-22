@@ -2,7 +2,7 @@
 
 ## Unreleased
 
-- Cocoapods: A `Podfile.lock` written for a Podfile with no pods no longer fails to parse.
+- Cocoapods: A `Podfile.lock` written for a Podfile with no pods no longer fails to parse. ([#1916](https://github.com/fossas/fossa-cli/pull/1916))
 
 ## 3.24.1
 
