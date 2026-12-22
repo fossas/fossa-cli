@@ -255,6 +255,7 @@ data ManifestAnalysis = ManifestAnalysis
   , depKindReqs :: Map.Map (CrateName, CrateName) [(Requirement, DepKind)]
   , depDecls :: Map.Map (CrateName, CrateName) [DepDecl]
   , manifestLocalPackages :: [LocalPackage]
+  , manifestMemberVersions :: Map.Map Text (Maybe Text)
   , manifestWarnings :: [Text]
   }
   deriving (Eq, Show)
@@ -387,10 +388,11 @@ analyzeManifests rootDir members = do
           pure (memberName mem, memberDir mem, m)
       )
       members
-  let base = combineMembers rootDir wsDeps perMember
-      wsVersion = topTable rootM "workspace" >>= (\ws -> ws .!? "package" >>= vMap >>= (.!? "version") >>= vText)
+  let wsVersion = topTable rootM "workspace" >>= (\ws -> ws .!? "package" >>= vMap >>= (.!? "version") >>= vText)
+      base = combineMembers rootDir wsDeps perMember
+      memberVersions = Map.fromList [(name, resolvePackageVersion wsVersion m) | (name, _, m) <- perMember]
   localPackages <- collectLocalPathDeps wsVersion rootDir wsDeps (manifestLocalPackages base)
-  pure base{manifestLocalPackages = localPackages}
+  pure base{manifestLocalPackages = localPackages, manifestMemberVersions = memberVersions}
 
 -- | Follow local path declarations through non-member manifests so nested local
 -- packages resolve to their real directories (for example
@@ -495,7 +497,7 @@ combineMembers rootDir wsDeps perMember =
       localPackages =
         nubBy ((==) `on` localPackageDir) [LocalPackage name Nothing dir | (name, dir) <- concat paths]
       warnings = nub (concat warns)
-   in ManifestAnalysis kindMap reqKinds declsMap localPackages warnings
+   in ManifestAnalysis kindMap reqKinds declsMap localPackages Map.empty warnings
 
 collectMemberDeps ::
   Path Abs Dir ->
@@ -1218,7 +1220,14 @@ lockfileToMetadata lock members analysis =
   where
     memberDirs = Map.fromList (map (\m -> (memberName m, memberDir m)) members)
 
-    isMemberPath p = isNothing (packageSource p) && isJust (Map.lookup (packageName p) memberDirs)
+    isMemberPath p =
+      isNothing (packageSource p)
+        && case Map.lookup (packageName p) memberDirs of
+          Nothing -> False
+          Just _ ->
+            case Map.lookup (packageName p) (manifestMemberVersions analysis) of
+              Just (Just v) -> packageVersion p == Just v
+              _ -> True
 
     -- Cargo emits path sources with three slashes ("file:///C:/..." on a
     -- Windows drive path); 'normalizedDirPath' yields "C:/..." without the
@@ -1243,9 +1252,9 @@ lockfileToMetadata lock members analysis =
           version = fromMaybe "*" (packageVersion p)
        in case packageSource p of
             Nothing ->
-              case Map.lookup name memberDirs of
-                Just dir -> (PackageId name version (fileUrl "path+file://" (normalizedDirPath dir)), Nothing)
-                Nothing ->
+              case (isMemberPath p, Map.lookup name memberDirs) of
+                (True, Just dir) -> (PackageId name version (fileUrl "path+file://" (normalizedDirPath dir)), Nothing)
+                _ ->
                   case localDirFor p of
                     Just dir -> (PackageId name version (fileUrl "file://" (normalizedDirPath dir)), Nothing)
                     -- No member declared this path; fall back to a bare file

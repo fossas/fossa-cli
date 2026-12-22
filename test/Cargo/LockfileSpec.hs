@@ -1546,6 +1546,52 @@ lockfileEdgeCaseSpecs =
           expectEdge' graph foo2Dep barDep
           Graphing.edgesList graph `shouldNotContain'` [(foo1Dep, barDep)]
 
+    itWithTempDir' "same-named member and excluded path package stay distinct by version" $ \dir -> do
+      writeTomlAt dir "[workspace]\nmembers = [\"app\", \"libs/foo-v1\"]\nexclude = [\"libs/foo-v2\"]\n"
+      writeTomlAt (dir </> $(mkRelDir "app")) "[package]\nname = \"app\"\nversion = \"0.1.0\"\n\n[dependencies]\nfoo = { path = \"../libs/foo-v2\" }\n"
+      writeTomlAt (dir </> $(mkRelDir "libs/foo-v1")) "[package]\nname = \"foo\"\nversion = \"1.0.0\"\n"
+      writeTomlAt (dir </> $(mkRelDir "libs/foo-v2")) "[package]\nname = \"foo\"\nversion = \"2.0.0\"\n"
+      let lockText =
+            "version = 3\n"
+              <> "\n[[package]]\nname = \"app\"\nversion = \"0.1.0\"\ndependencies = [\"foo 2.0.0\"]\n"
+              <> "\n[[package]]\nname = \"foo\"\nversion = \"1.0.0\"\n"
+              <> "\n[[package]]\nname = \"foo\"\nversion = \"2.0.0\"\n"
+          appDir = dir </> $(mkRelDir "app")
+          fooV1Dir = dir </> $(mkRelDir "libs/foo-v1")
+          fooV2Dir = dir </> $(mkRelDir "libs/foo-v2")
+      members <- enumerateWorkspaceMembers dir
+      members `shouldBe'` [WorkspaceMember "app" appDir, WorkspaceMember "foo" fooV1Dir]
+      analysis <- analyzeManifests dir members
+      Map.lookup "app" (manifestMemberVersions analysis) `shouldBe'` Just (Just "0.1.0")
+      Map.lookup "foo" (manifestMemberVersions analysis) `shouldBe'` Just (Just "1.0.0")
+      case parseCargoLock lockText of
+        Left err -> expectationFailure' ("parseCargoLock failed: " ++ show err)
+        Right lock -> do
+          let appPid = PackageId "app" "0.1.0" (sourceUrl "path+file://" appDir)
+              foo1Pid = PackageId "foo" "1.0.0" (sourceUrl "path+file://" fooV1Dir)
+              foo2Pid = PackageId "foo" "2.0.0" (sourceUrl "file://" fooV2Dir)
+              meta = lockfileToMetadata lock members analysis
+              expected =
+                CargoMetadata
+                  [ Package "app" "0.1.0" appPid Nothing Nothing [] Nothing
+                  , Package "foo" "1.0.0" foo1Pid Nothing Nothing [] Nothing
+                  , Package "foo" "2.0.0" foo2Pid Nothing Nothing [] Nothing
+                  ]
+                  [appPid, foo1Pid]
+                  ( Resolve
+                      [ ResolveNode appPid [NodeDependency foo2Pid [nullKind]]
+                      , ResolveNode foo1Pid []
+                      , ResolveNode foo2Pid []
+                      ]
+                  )
+          meta `shouldBe'` expected
+          metadataWorkspaceMembers meta `shouldBe'` [appPid, foo1Pid]
+          let graph = buildGraph False meta
+              foo2Dep = mkDep (fileUrlPath fooV2Dir) "2.0.0" UnresolvedPathType [EnvProduction]
+          expectDeps' [foo2Dep] graph
+          expectDirect' [foo2Dep] graph
+          map dependencyName (Graphing.directList graph) `shouldNotContain'` [fileUrlPath fooV1Dir]
+
     it' "a versionless git package converts concretely" $ do
       root <- sendIO $ makeAbsolute $(mkRelDir "test/Cargo/testdata/git_ws")
       members <- enumerateWorkspaceMembers root
