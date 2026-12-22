@@ -25,6 +25,7 @@ import Strategy.Cargo.Lock (
   CargoDependency (..),
   CargoLock (..),
   DepKind (..),
+  LocalPackage (..),
   ManifestAnalysis (..),
   WorkspaceMember (..),
   analyzeManifests,
@@ -37,7 +38,7 @@ import Strategy.Cargo.Lock (
   unresolvableDeps,
  )
 import System.Directory (createDirectoryIfMissing)
-import Test.Effect (EffectStack, expectationFailure', it', itWithTempDir', shouldBe', shouldContain', shouldNotContain', shouldSatisfy')
+import Test.Effect (EffectStack, expectationFailure', it', itWithTempDir', shouldBe', shouldContain', shouldMatchList', shouldNotContain', shouldSatisfy')
 import Test.Hspec (Spec, describe, expectationFailure, it, shouldBe)
 import Types (GraphBreadth (Partial))
 
@@ -73,6 +74,13 @@ fileUrlPath dir =
 
 sourceUrl :: Text -> Path Abs Dir -> Text
 sourceUrl prefix dir = prefix <> fileUrlPath dir
+
+-- | Directory of a unique-named local path package in the manifest analysis.
+localPathDir :: ManifestAnalysis -> Text -> Maybe (Path Abs Dir)
+localPathDir analysis name =
+  case filter ((== name) . localPackageName) (manifestLocalPackages analysis) of
+    [p] -> Just (localPackageDir p)
+    _ -> Nothing
 
 -- | Escape a string for embedding in a TOML basic string. Backslashes are
 -- escaped first so the quote-escape backslash is not doubled again.
@@ -193,7 +201,6 @@ kindAnalysisSpecs =
       ms <- enumerateWorkspaceMembers root
       analysis <- analyzeManifests root ms
       let km = depKindMap analysis
-          pd = manifestPathDeps analysis
           myLocalExpected = root </> $(mkRelDir "crates/libs/my_local")
           kinds k = Map.lookup k km
       kinds ("app", "serde") `shouldBe'` Just (Set.singleton DepProd)
@@ -207,7 +214,7 @@ kindAnalysisSpecs =
       kinds ("app", "foo") `shouldBe'` Just (Set.singleton DepProd)
       -- a non-member path dep is recorded with a resolved absolute directory.
       kinds ("app", "my_local") `shouldBe'` Just (Set.singleton DepProd)
-      Map.lookup "my_local" pd `shouldBe'` Just myLocalExpected
+      localPathDir analysis "my_local" `shouldBe'` Just myLocalExpected
       manifestWarnings analysis `shouldContain'` ["Cargo manifest dependency 'mystery' uses workspace inheritance but no matching [workspace.dependencies] entry was found; classified as Production."]
 
 -- | A lockfile for the 'target_skip_ws' workspace: the member's only
@@ -245,7 +252,7 @@ workspacePathSpecs =
           wslibDir = root </> $(mkRelDir "libs/wslib")
       members `shouldBe'` [WorkspaceMember "app" appDir, WorkspaceMember "wslib" wslibDir]
       analysis <- analyzeManifests root members
-      Map.lookup "wslib" (manifestPathDeps analysis) `shouldBe'` Just wslibDir
+      localPathDir analysis "wslib" `shouldBe'` Just wslibDir
       Map.lookup ("app", "wslib") (depKindMap analysis) `shouldBe'` Just (Set.singleton DepProd)
 
     it' "a renamed workspace dep maps to the declared package and its version req" $ do
@@ -352,6 +359,13 @@ reqSatisfiesSpecs =
       reqSatisfies "<=1" "2.0.0" `shouldBe` False
       reqSatisfies "<=1.2.3" "1.2.3" `shouldBe` True
       reqSatisfies "<=1.2.3" "1.2.4" `shouldBe` False
+
+    it "partial > compares only its declared fields and admits prereleases via another comparator" $ do
+      reqSatisfies ">1.2, >=1.3.0-alpha" "1.3.0-beta" `shouldBe` True
+      reqSatisfies ">1, >=2.0.0-alpha" "2.0.0-alpha" `shouldBe` True
+      reqSatisfies ">1.2" "1.3.0-beta" `shouldBe` False
+      reqSatisfies ">1.2" "1.3.0" `shouldBe` True
+      reqSatisfies ">1.2" "1.2.5" `shouldBe` False
 
     it "an explicit caret matches with Cargo caret bounds" $ do
       reqSatisfies "^1.2" "1.9.9" `shouldBe` True
@@ -1333,8 +1347,8 @@ lockfileEdgeCaseSpecs =
       analysis <- analyzeManifests root members
       let pathdepDir = root </> $(mkRelDir "libs/pathdep")
           nestedDir = root </> $(mkRelDir "libs/nested")
-      Map.lookup "pathdep" (manifestPathDeps analysis) `shouldBe'` Just pathdepDir
-      Map.lookup "nested" (manifestPathDeps analysis) `shouldBe'` Just nestedDir
+      localPathDir analysis "pathdep" `shouldBe'` Just pathdepDir
+      localPathDir analysis "nested" `shouldBe'` Just nestedDir
       case parseCargoLock nestedPathLock of
         Left err -> expectationFailure' ("parseCargoLock failed: " ++ show err)
         Right lock -> do
@@ -1432,7 +1446,7 @@ lockfileEdgeCaseSpecs =
       writeTomlAt libDir "[package]\nname = \"libdep\"\nversion = \"0.1.0\"\n"
       ms <- enumerateWorkspaceMembers appDir
       analysis <- analyzeManifests appDir ms
-      Map.lookup "libdep" (manifestPathDeps analysis) `shouldBe'` Just libDir
+      localPathDir analysis "libdep" `shouldBe'` Just libDir
 
     itWithTempDir' "a versionless path declaration and a same-source versioned build declaration keep both kinds" $ \dir -> do
       writeTomlAt
@@ -1468,6 +1482,69 @@ lockfileEdgeCaseSpecs =
               fooDep = mkDep (fileUrlPath fooDir) "1.2.3" UnresolvedPathType [EnvProduction, EnvDevelopment]
           expectDeps' [fooDep] graph
           expectDirect' [fooDep] graph
+
+    itWithTempDir' "same-named local path packages keep distinct directories and traverse both" $ \dir -> do
+      writeTomlAt dir "[workspace]\nmembers = [\"app\", \"helper\"]\nexclude = [\"libs\"]\n"
+      writeTomlAt (dir </> $(mkRelDir "app")) "[package]\nname = \"app\"\nversion = \"0.1.0\"\n\n[build-dependencies]\nfoo = { path = \"../libs/foo-v1\" }\n"
+      writeTomlAt (dir </> $(mkRelDir "helper")) "[package]\nname = \"helper\"\nversion = \"0.1.0\"\n\n[dependencies]\nfoo = { path = \"../libs/foo-v2\" }\n"
+      writeTomlAt (dir </> $(mkRelDir "libs/foo-v1")) "[package]\nname = \"foo\"\nversion = \"1.0.0\"\n"
+      writeTomlAt (dir </> $(mkRelDir "libs/foo-v2")) "[package]\nname = \"foo\"\nversion = \"2.0.0\"\n\n[dependencies]\nbar = { path = \"../bar\" }\n"
+      writeTomlAt (dir </> $(mkRelDir "libs/bar")) "[package]\nname = \"bar\"\nversion = \"0.1.0\"\n"
+      let lockText =
+            "version = 3\n"
+              <> "\n[[package]]\nname = \"app\"\nversion = \"0.1.0\"\ndependencies = [\"foo 1.0.0\"]\n"
+              <> "\n[[package]]\nname = \"helper\"\nversion = \"0.1.0\"\ndependencies = [\"foo 2.0.0\"]\n"
+              <> "\n[[package]]\nname = \"foo\"\nversion = \"1.0.0\"\n"
+              <> "\n[[package]]\nname = \"foo\"\nversion = \"2.0.0\"\ndependencies = [\"bar 0.1.0\"]\n"
+              <> "\n[[package]]\nname = \"bar\"\nversion = \"0.1.0\"\n"
+      members <- enumerateWorkspaceMembers dir
+      let appDir = dir </> $(mkRelDir "app")
+          helperDir = dir </> $(mkRelDir "helper")
+          fooV1Dir = dir </> $(mkRelDir "libs/foo-v1")
+          fooV2Dir = dir </> $(mkRelDir "libs/foo-v2")
+          barDir = dir </> $(mkRelDir "libs/bar")
+      members `shouldBe'` [WorkspaceMember "app" appDir, WorkspaceMember "helper" helperDir]
+      analysis <- analyzeManifests dir members
+      manifestLocalPackages analysis
+        `shouldMatchList'` [ LocalPackage "foo" (Just "1.0.0") fooV1Dir
+                           , LocalPackage "foo" (Just "2.0.0") fooV2Dir
+                           , LocalPackage "bar" (Just "0.1.0") barDir
+                           ]
+      case parseCargoLock lockText of
+        Left err -> expectationFailure' ("parseCargoLock failed: " ++ show err)
+        Right lock -> do
+          let appPid = PackageId "app" "0.1.0" (sourceUrl "path+file://" appDir)
+              helperPid = PackageId "helper" "0.1.0" (sourceUrl "path+file://" helperDir)
+              foo1Pid = PackageId "foo" "1.0.0" (sourceUrl "file://" fooV1Dir)
+              foo2Pid = PackageId "foo" "2.0.0" (sourceUrl "file://" fooV2Dir)
+              barPid = PackageId "bar" "0.1.0" (sourceUrl "file://" barDir)
+              meta = lockfileToMetadata lock members analysis
+              expected =
+                CargoMetadata
+                  [ Package "app" "0.1.0" appPid Nothing Nothing [] Nothing
+                  , Package "helper" "0.1.0" helperPid Nothing Nothing [] Nothing
+                  , Package "foo" "1.0.0" foo1Pid Nothing Nothing [] Nothing
+                  , Package "foo" "2.0.0" foo2Pid Nothing Nothing [] Nothing
+                  , Package "bar" "0.1.0" barPid Nothing Nothing [] Nothing
+                  ]
+                  [appPid, helperPid]
+                  ( Resolve
+                      [ ResolveNode appPid [NodeDependency foo1Pid [devKind "build"]]
+                      , ResolveNode helperPid [NodeDependency foo2Pid [nullKind]]
+                      , ResolveNode foo1Pid []
+                      , ResolveNode foo2Pid [NodeDependency barPid [nullKind]]
+                      , ResolveNode barPid []
+                      ]
+                  )
+          meta `shouldBe'` expected
+          let graph = buildGraph False meta
+              foo1Dep = mkDep (fileUrlPath fooV1Dir) "1.0.0" UnresolvedPathType [EnvDevelopment]
+              foo2Dep = mkDep (fileUrlPath fooV2Dir) "2.0.0" UnresolvedPathType [EnvProduction]
+              barDep = mkDep (fileUrlPath barDir) "0.1.0" UnresolvedPathType [EnvProduction]
+          expectDeps' [foo1Dep, foo2Dep, barDep] graph
+          expectDirect' [foo1Dep, foo2Dep] graph
+          expectEdge' graph foo2Dep barDep
+          Graphing.edgesList graph `shouldNotContain'` [(foo1Dep, barDep)]
 
     it' "a versionless git package converts concretely" $ do
       root <- sendIO $ makeAbsolute $(mkRelDir "test/Cargo/testdata/git_ws")

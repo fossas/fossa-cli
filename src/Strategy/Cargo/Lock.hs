@@ -11,6 +11,7 @@ module Strategy.Cargo.Lock (
   -- * Workspace manifest analysis
   WorkspaceMember (..),
   DepKind (..),
+  LocalPackage (..),
   ManifestAnalysis (..),
   enumerateWorkspaceMembers,
   analyzeManifests,
@@ -37,7 +38,7 @@ import Control.Monad (guard, unless)
 import Data.Char qualified as Char
 import Data.Foldable (for_)
 import Data.Function (on)
-import Data.List (dropWhileEnd, foldl', intercalate, isPrefixOf, nub, nubBy, sortBy, unsnoc)
+import Data.List (dropWhileEnd, find, foldl', intercalate, isPrefixOf, nub, nubBy, sortBy, unsnoc)
 import Data.Map.Strict qualified as Map
 import Data.Maybe (catMaybes, fromMaybe, isJust, isNothing, mapMaybe, maybeToList)
 import Data.SemVer (fromText)
@@ -238,11 +239,22 @@ data DepDecl = DepDecl
   deriving (Eq, Show)
 
 -- | The result of analyzing every member manifest of a workspace.
+-- | A non-member local path package: its manifest directory plus the
+-- name/version read from that manifest. Keyed by directory so two local
+-- packages sharing a name (different versions/directories) stay distinct.
+data LocalPackage = LocalPackage
+  { localPackageName :: Text
+  , localPackageVersion :: Maybe Text
+  , localPackageDir :: Path Abs Dir
+  }
+  deriving (Eq, Ord, Show)
+
+-- | The result of analyzing every member manifest of a workspace.
 data ManifestAnalysis = ManifestAnalysis
   { depKindMap :: Map.Map (CrateName, CrateName) (Set.Set DepKind)
   , depKindReqs :: Map.Map (CrateName, CrateName) [(Requirement, DepKind)]
   , depDecls :: Map.Map (CrateName, CrateName) [DepDecl]
-  , manifestPathDeps :: Map.Map Text (Path Abs Dir)
+  , manifestLocalPackages :: [LocalPackage]
   , manifestWarnings :: [Text]
   }
   deriving (Eq, Show)
@@ -376,39 +388,67 @@ analyzeManifests rootDir members = do
       )
       members
   let base = combineMembers rootDir wsDeps perMember
-  pathDeps <- collectLocalPathDeps rootDir wsDeps (manifestPathDeps base)
-  pure base{manifestPathDeps = pathDeps}
+      wsVersion = topTable rootM "workspace" >>= (\ws -> ws .!? "package" >>= vMap >>= (.!? "version") >>= vText)
+  localPackages <- collectLocalPathDeps wsVersion rootDir wsDeps (manifestLocalPackages base)
+  pure base{manifestLocalPackages = localPackages}
 
 -- | Follow local path declarations through non-member manifests so nested local
 -- packages resolve to their real directories (for example
--- @app -> libs/pathdep -> libs/nested@). Dependency-kind collection remains
--- restricted to workspace members.
+-- @app -> libs/pathdep -> libs/nested@). Keyed by directory, so same-named
+-- packages at different paths/versions are preserved. Dependency-kind
+-- collection remains restricted to workspace members.
 collectLocalPathDeps ::
   (Has ReadFS sig m, Has Diagnostics sig m) =>
+  Maybe Text ->
   Path Abs Dir ->
   Maybe (Map.Map Text Value) ->
-  Map.Map Text (Path Abs Dir) ->
-  m (Map.Map Text (Path Abs Dir))
-collectLocalPathDeps rootDir wsDeps = go []
+  [LocalPackage] ->
+  m [LocalPackage]
+collectLocalPathDeps wsVersion rootDir wsDeps seeds = go Set.empty initialKnown initialQueue
   where
-    go visited known =
-      case [(name, dir) | (name, dir) <- Map.toList known, dir `notElem` visited] of
-        [] -> pure known
-        pending -> do
-          (visited', known') <- addAll visited known pending
-          go visited' known'
+    initialQueue = nub (map localPackageDir seeds)
+    initialKnown = Map.fromList [(localPackageDir p, p) | p <- seeds]
 
-    addAll visited known [] = pure (visited, known)
-    addAll visited known ((_, dir) : rest) = do
-      let manifestPath = dir </> $(mkRelFile "Cargo.toml")
-      exists <- doesFileExist manifestPath
-      if not exists
-        then addAll (dir : visited) known rest
-        else do
-          m <- readContentsToml @(Map.Map Text Value) manifestPath
-          let (_, paths, _) = collectMemberDeps rootDir (fromMaybe "" (rootPackage m)) dir m wsDeps
-              known' = Map.union known (Map.fromList paths)
-          addAll (dir : visited) known' rest
+    go _seen known [] = pure (sortBy (compare `on` localPackageDir) (Map.elems known))
+    go seen known (dir : rest)
+      | dir `Set.member` seen = go seen known rest
+      | otherwise = do
+          let manifestPath = dir </> $(mkRelFile "Cargo.toml")
+              declared = Map.lookup dir known
+          exists <- doesFileExist manifestPath
+          if not exists
+            then go (Set.insert dir seen) known rest
+            else do
+              m <- readContentsToml @(Map.Map Text Value) manifestPath
+              let pkgName = rootPackage m <|> (localPackageName <$> declared)
+                  resolved =
+                    LocalPackage
+                      <$> pkgName
+                      <*> pure (resolvePackageVersion wsVersion m)
+                      <*> pure dir
+                  knownWithPkg = maybe known (\lp -> Map.insert dir lp known) resolved
+                  (_, paths, _) = collectMemberDeps rootDir (fromMaybe "" (rootPackage m)) dir m wsDeps
+                  newSeeds =
+                    [ LocalPackage name Nothing childDir
+                    | (name, childDir) <- paths
+                    , not (Map.member childDir knownWithPkg)
+                    , childDir /= dir
+                    ]
+                  known' = foldl' (\acc lp -> Map.insertWith (\_ old -> old) (localPackageDir lp) lp acc) knownWithPkg newSeeds
+                  queue' = rest ++ [localPackageDir lp | lp <- newSeeds, not (Set.member (localPackageDir lp) seen)]
+              go (Set.insert dir seen) known' queue'
+
+-- | Read @[package].version@, falling back to the workspace package version
+-- when the manifest declares @version.workspace = true@.
+resolvePackageVersion :: Maybe Text -> Map.Map Text Value -> Maybe Text
+resolvePackageVersion wsVersion m =
+  case topTable m "package" >>= (.!? "version") of
+    Just v ->
+      vText v
+        <|> if (vMap v >>= (.!? "workspace") >>= vBool) == Just True
+          then wsVersion
+          else Nothing
+    Nothing -> Nothing
 
 combineMembers :: Path Abs Dir -> Maybe (Map.Map Text Value) -> [(Text, Path Abs Dir, Map.Map Text Value)] -> ManifestAnalysis
 combineMembers rootDir wsDeps perMember =
@@ -452,9 +492,10 @@ combineMembers rootDir wsDeps perMember =
                   pure (k, [DepDecl req knd src])
             )
             ks
-      pathDeps = Map.unions (map Map.fromList paths)
+      localPackages =
+        nubBy ((==) `on` localPackageDir) [LocalPackage name Nothing dir | (name, dir) <- concat paths]
       warnings = nub (concat warns)
-   in ManifestAnalysis kindMap reqKinds declsMap pathDeps warnings
+   in ManifestAnalysis kindMap reqKinds declsMap localPackages warnings
 
 collectMemberDeps ::
   Path Abs Dir ->
@@ -724,8 +765,8 @@ satisfiesCargoOp op parts pre candidate =
     ReqGt ->
       case parts of
         [_, _, _] -> candidate > lower
-        [_, _] -> candidate >= nextMinorVersion
-        [_] -> candidate >= nextMajorVersion
+        [_, _] -> (_versionMajor candidate, _versionMinor candidate) > (maj, mnr)
+        [_] -> _versionMajor candidate > maj
         _ -> False
     ReqLt -> candidate < lower
     WildcardReq -> wildcardMatch
@@ -1186,6 +1227,17 @@ lockfileToMetadata lock members analysis =
     fileUrl prefix dirPath =
       prefix <> (if "/" `Text.isPrefixOf` dirPath then dirPath else "/" <> dirPath)
 
+    -- Resolve a source-less lock package to a local path directory. Multiple
+    -- same-named local packages are disambiguated by version; a unique name
+    -- keeps the name-only match.
+    localDirFor :: CargoPackage -> Maybe (Path Abs Dir)
+    localDirFor p =
+      let candidates = filter ((== packageName p) . localPackageName) (manifestLocalPackages analysis)
+       in case candidates of
+            [] -> Nothing
+            [lp] -> Just (localPackageDir lp)
+            _ -> localPackageDir <$> find (\lp -> localPackageVersion lp == packageVersion p) candidates
+
     pkgIdentity p =
       let name = packageName p
           version = fromMaybe "*" (packageVersion p)
@@ -1194,7 +1246,7 @@ lockfileToMetadata lock members analysis =
               case Map.lookup name memberDirs of
                 Just dir -> (PackageId name version (fileUrl "path+file://" (normalizedDirPath dir)), Nothing)
                 Nothing ->
-                  case Map.lookup name (manifestPathDeps analysis) of
+                  case localDirFor p of
                     Just dir -> (PackageId name version (fileUrl "file://" (normalizedDirPath dir)), Nothing)
                     -- No member declared this path; fall back to a bare file
                     -- source so the dependency still resolves to
