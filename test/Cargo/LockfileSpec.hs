@@ -1549,12 +1549,13 @@ lockfileEdgeCaseSpecs =
     itWithTempDir' "same-named member and excluded path package stay distinct by version" $ \dir -> do
       writeTomlAt dir "[workspace]\nmembers = [\"app\", \"libs/foo-v1\"]\nexclude = [\"libs/foo-v2\"]\n"
       writeTomlAt (dir </> $(mkRelDir "app")) "[package]\nname = \"app\"\nversion = \"0.1.0\"\n\n[dependencies]\nfoo = { path = \"../libs/foo-v2\" }\n"
-      writeTomlAt (dir </> $(mkRelDir "libs/foo-v1")) "[package]\nname = \"foo\"\nversion = \"1.0.0\"\n"
+      -- foo-v1 omits [package].version: Cargo 1.75+ defaults it to 0.0.0.
+      writeTomlAt (dir </> $(mkRelDir "libs/foo-v1")) "[package]\nname = \"foo\"\n"
       writeTomlAt (dir </> $(mkRelDir "libs/foo-v2")) "[package]\nname = \"foo\"\nversion = \"2.0.0\"\n"
       let lockText =
             "version = 3\n"
               <> "\n[[package]]\nname = \"app\"\nversion = \"0.1.0\"\ndependencies = [\"foo 2.0.0\"]\n"
-              <> "\n[[package]]\nname = \"foo\"\nversion = \"1.0.0\"\n"
+              <> "\n[[package]]\nname = \"foo\"\nversion = \"0.0.0\"\n"
               <> "\n[[package]]\nname = \"foo\"\nversion = \"2.0.0\"\n"
           appDir = dir </> $(mkRelDir "app")
           fooV1Dir = dir </> $(mkRelDir "libs/foo-v1")
@@ -1563,18 +1564,18 @@ lockfileEdgeCaseSpecs =
       members `shouldBe'` [WorkspaceMember "app" appDir, WorkspaceMember "foo" fooV1Dir]
       analysis <- analyzeManifests dir members
       Map.lookup "app" (manifestMemberVersions analysis) `shouldBe'` Just (Just "0.1.0")
-      Map.lookup "foo" (manifestMemberVersions analysis) `shouldBe'` Just (Just "1.0.0")
+      Map.lookup "foo" (manifestMemberVersions analysis) `shouldBe'` Just (Just "0.0.0")
       case parseCargoLock lockText of
         Left err -> expectationFailure' ("parseCargoLock failed: " ++ show err)
         Right lock -> do
           let appPid = PackageId "app" "0.1.0" (sourceUrl "path+file://" appDir)
-              foo1Pid = PackageId "foo" "1.0.0" (sourceUrl "path+file://" fooV1Dir)
+              foo1Pid = PackageId "foo" "0.0.0" (sourceUrl "path+file://" fooV1Dir)
               foo2Pid = PackageId "foo" "2.0.0" (sourceUrl "file://" fooV2Dir)
               meta = lockfileToMetadata lock members analysis
               expected =
                 CargoMetadata
                   [ Package "app" "0.1.0" appPid Nothing Nothing [] Nothing
-                  , Package "foo" "1.0.0" foo1Pid Nothing Nothing [] Nothing
+                  , Package "foo" "0.0.0" foo1Pid Nothing Nothing [] Nothing
                   , Package "foo" "2.0.0" foo2Pid Nothing Nothing [] Nothing
                   ]
                   [appPid, foo1Pid]
@@ -1591,6 +1592,37 @@ lockfileEdgeCaseSpecs =
           expectDeps' [foo2Dep] graph
           expectDirect' [foo2Dep] graph
           map dependencyName (Graphing.directList graph) `shouldNotContain'` [fileUrlPath fooV1Dir]
+
+    itWithTempDir' "omitted [package].version defaults to 0.0.0 while failed workspace inheritance stays Nothing" $ \dir -> do
+      writeTomlAt dir "[workspace]\nmembers = [\"a\", \"b\"]\n"
+      writeTomlAt (dir </> $(mkRelDir "a")) "[package]\nname = \"a\"\n"
+      writeTomlAt (dir </> $(mkRelDir "b")) "[package]\nname = \"b\"\nversion.workspace = true\n"
+      members <- enumerateWorkspaceMembers dir
+      analysis <- analyzeManifests dir members
+      Map.lookup "a" (manifestMemberVersions analysis) `shouldBe'` Just (Just "0.0.0")
+      Map.lookup "b" (manifestMemberVersions analysis) `shouldBe'` Just Nothing
+
+    itWithTempDir' "lockfileToDeps reports Partial when only the excluded same-named package is locked" $ \dir -> do
+      writeTomlAt dir "[workspace]\nmembers = [\"app\", \"libs/foo-v1\"]\nexclude = [\"libs/foo-v2\"]\n"
+      writeTomlAt (dir </> $(mkRelDir "app")) "[package]\nname = \"app\"\nversion = \"0.1.0\"\n\n[dependencies]\nfoo = { path = \"../libs/foo-v2\" }\n"
+      writeTomlAt (dir </> $(mkRelDir "libs/foo-v1")) "[package]\nname = \"foo\"\nversion = \"1.0.0\"\n"
+      writeTomlAt (dir </> $(mkRelDir "libs/foo-v2")) "[package]\nname = \"foo\"\nversion = \"2.0.0\"\n"
+      let lockText =
+            "version = 3\n"
+              <> "\n[[package]]\nname = \"app\"\nversion = \"0.1.0\"\ndependencies = [\"foo 2.0.0\"]\n"
+              <> "\n[[package]]\nname = \"foo\"\nversion = \"2.0.0\"\n"
+      case parseCargoLock lockText of
+        Left err -> expectationFailure' ("parseCargoLock failed: " ++ show err)
+        Right lock -> do
+          res <- errorBoundary $ lockfileToDeps False dir lock
+          case res of
+            Failure _ _ -> expectationFailure' "expected lockfileToDeps to succeed with warnings"
+            Success ws (_, breadth) -> do
+              breadth `shouldBe'` Partial
+              case renderSuccess ws mempty of
+                Nothing -> expectationFailure' "expected a missing-member warning"
+                Just rendered ->
+                  renderIt rendered `shouldSatisfy'` Text.isInfixOf "does not contain workspace member(s): foo"
 
     it' "a versionless git package converts concretely" $ do
       root <- sendIO $ makeAbsolute $(mkRelDir "test/Cargo/testdata/git_ws")

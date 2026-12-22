@@ -388,7 +388,7 @@ analyzeManifests rootDir members = do
       members
   let wsVersion = topTable rootM "workspace" >>= (\ws -> ws .!? "package" >>= vMap >>= (.!? "version") >>= vText)
       base = combineMembers rootDir wsDeps perMember
-      memberVersions = Map.fromList [(name, resolvePackageVersion wsVersion m) | (name, _, m) <- perMember]
+      memberVersions = Map.fromList (map (\(name, _, m) -> (name, resolvePackageVersion wsVersion m)) perMember)
   localPackages <- collectLocalPathDeps wsVersion rootDir wsDeps (manifestLocalPackages base)
   pure base{manifestLocalPackages = localPackages, manifestMemberVersions = memberVersions}
 
@@ -407,7 +407,7 @@ collectLocalPathDeps ::
 collectLocalPathDeps wsVersion rootDir wsDeps seeds = go Set.empty initialKnown initialQueue
   where
     initialQueue = nub (map localPackageDir seeds)
-    initialKnown = Map.fromList [(localPackageDir p, p) | p <- seeds]
+    initialKnown = Map.fromList (map (\p -> (localPackageDir p, p)) seeds)
 
     go _seen known [] = pure (sortBy (compare `on` localPackageDir) (Map.elems known))
     go seen known (dir : rest)
@@ -429,13 +429,11 @@ collectLocalPathDeps wsVersion rootDir wsDeps seeds = go Set.empty initialKnown 
                   knownWithPkg = maybe known (\lp -> Map.insert dir lp known) resolved
                   (_, paths, _) = collectMemberDeps rootDir (fromMaybe "" (rootPackage m)) dir m wsDeps
                   newSeeds =
-                    [ LocalPackage name Nothing childDir
-                    | (name, childDir) <- paths
-                    , not (Map.member childDir knownWithPkg)
-                    , childDir /= dir
-                    ]
+                    map
+                      (\(name, childDir) -> LocalPackage name Nothing childDir)
+                      (filter (\(_, childDir) -> not (Map.member childDir knownWithPkg) && childDir /= dir) paths)
                   known' = foldl' (\acc lp -> Map.insertWith (\_ old -> old) (localPackageDir lp) lp acc) knownWithPkg newSeeds
-                  queue' = rest ++ [localPackageDir lp | lp <- newSeeds, not (Set.member (localPackageDir lp) seen)]
+                  queue' = rest ++ map localPackageDir (filter (\lp -> not (Set.member (localPackageDir lp) seen)) newSeeds)
               go (Set.insert dir seen) known' queue'
 
 -- | Read @[package].version@, falling back to the workspace package version
@@ -448,7 +446,10 @@ resolvePackageVersion wsVersion m =
         <|> if (vMap v >>= (.!? "workspace") >>= vBool) == Just True
           then wsVersion
           else Nothing
-    Nothing -> Nothing
+    -- No [package].version at all: Cargo 1.75+ defaults it to 0.0.0.
+    -- A present-but-unresolved version (e.g. failed workspace inheritance)
+    -- stays Nothing above, keeping the two cases distinct.
+    Nothing -> Just "0.0.0"
 
 combineMembers :: Path Abs Dir -> Maybe (Map.Map Text Value) -> [(Text, Path Abs Dir, Map.Map Text Value)] -> ManifestAnalysis
 combineMembers rootDir wsDeps perMember =
@@ -493,7 +494,7 @@ combineMembers rootDir wsDeps perMember =
             )
             ks
       localPackages =
-        nubBy ((==) `on` localPackageDir) [LocalPackage name Nothing dir | (name, dir) <- concat paths]
+        nubBy ((==) `on` localPackageDir) (map (\(name, dir) -> LocalPackage name Nothing dir) (concat paths))
       warnings = nub (concat warns)
    in ManifestAnalysis kindMap reqKinds declsMap localPackages Map.empty warnings
 
@@ -1102,7 +1103,21 @@ lockfileToDeps emitGitBackedLocators manifestDir lock =
   context "Building dependency graph" $ do
     members <- enumerateWorkspaceMembers manifestDir
     analysis <- analyzeManifests manifestDir members
-    let lockMemberNames = Set.fromList [packageName p | p <- lockPackages lock, isNothing (packageSource p)]
+    let memberDirs = Map.fromList (map (\m -> (memberName m, memberDir m)) members)
+        -- Same name+version identity as 'isMemberPath' in 'lockfileToMetadata':
+        -- a source-less package counts only when its version matches the
+        -- member's recorded version (name-only fallback when the member
+        -- version is unknown), so a same-named excluded package cannot
+        -- mask a missing member.
+        isLockedMember p =
+          isNothing (packageSource p)
+            && case Map.lookup (packageName p) memberDirs of
+              Nothing -> False
+              Just _ ->
+                case Map.lookup (packageName p) (manifestMemberVersions analysis) of
+                  Just (Just v) -> packageVersion p == Just v
+                  _ -> True
+        lockMemberNames = Set.fromList (map packageName (filter isLockedMember (lockPackages lock)))
         missingMembers = filter (`Set.notMember` lockMemberNames) (nub (map memberName members))
     for_ (lockWarnings lock) warn
     for_ (manifestWarnings analysis) warn
