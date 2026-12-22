@@ -1,5 +1,9 @@
 # FOSSA CLI Changelog
 
+## Unreleased
+
+- Cocoapods: A `Podfile.lock` written for a Podfile with no pods no longer fails to parse.
+
 ## 3.24.1
 
 - Python: `setup.py` files whose `name` is not a plain package name no longer fail analysis. ([#1889](https://github.com/fossas/fossa-cli/pull/1889))

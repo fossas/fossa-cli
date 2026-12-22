@@ -151,11 +151,17 @@ spec = do
         graph
 
   podLockFile <- T.runIO (BS.readFile "test/Cocoapods/testdata/Podfile.lock")
+  noPodsLockFile <- T.runIO (BS.readFile "test/Cocoapods/testdata/no-pods/Podfile.lock")
   T.describe "Podfile.lock parser" $ do
     T.it "should parse content" $
       case decodeEither' podLockFile of
         Left err -> T.expectationFailure $ "failed to parse: " <> show err
         Right result -> result `T.shouldBe` PodLock pods dependencies externalSources
+
+    T.it "should parse a lockfile written for a Podfile with no pods" $
+      case decodeEither' noPodsLockFile of
+        Left err -> T.expectationFailure $ "failed to parse: " <> show err
+        Right result -> result `T.shouldBe` PodLock [] [] Map.empty
 
   T.describe "Podfile.lock utilities" $ do
     T.describe "allSubspecs" $

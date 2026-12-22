@@ -353,11 +353,14 @@ parseVersion = between (char '(') (char ')') $ lexeme (takeWhileP (Just "version
 parseNameAndVersion :: Parser (Text, Text)
 parseNameAndVersion = (,) <$> parseName <*> parseVersion
 
+-- | CocoaPods leaves every empty section out of the lockfile it writes
+-- (@Lockfile#to_hash@ in cocoapods-core), so a Podfile with no pods produces a
+-- @Podfile.lock@ holding only @PODFILE CHECKSUM@ and @COCOAPODS@.
 instance FromJSON PodLock where
   parseJSON = Yaml.withObject "Podfile.lock content" $ \obj ->
     PodLock
-      <$> obj .: "PODS"
-      <*> obj .: "DEPENDENCIES"
+      <$> obj .:? "PODS" .!= []
+      <*> obj .:? "DEPENDENCIES" .!= []
       <*> obj .:? "EXTERNAL SOURCES" .!= Map.empty
 
 instance FromJSON Pod where
