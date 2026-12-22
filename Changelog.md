@@ -1,5 +1,15 @@
 # FOSSA CLI Changelog
 
+## 3.24.1
+
+- Python: `setup.py` files whose `name` is not a plain package name no longer fail analysis. ([#1889](https://github.com/fossas/fossa-cli/pull/1889))
+- Analysis: manifests saved as UTF-16 with a byte order mark no longer fail to parse. ([#1865](https://github.com/fossas/fossa-cli/pull/1865))
+- Bundler: Supports [Bundler 4.1 dependency overrides](https://github.com/ruby/rubygems/releases/tag/v4.1.0) in `Gemfile.lock`, and reports only the gems Bundler locks. ([#1891](https://github.com/fossas/fossa-cli/pull/1891))
+- pnpm: packages resolved through a named registry (`npmjs:`, `gh:` or one declared in `namedRegistries`, written by pnpm 11.20 and later) are now reported under their own version, such as `is-positive@1.0.0`, instead of `npmjs:1.0.0`. ([#1892](https://github.com/fossas/fossa-cli/pull/1892))
+- pnpm: Packages published with platform variants (pnpm 12.18 to 12.22) are now reported instead of dropped, along with the dependencies of every platform's variant. ([#1901](https://github.com/fossas/fossa-cli/pull/1901))
+- pnpm: A `crate:` tool in `devDependencies`, which pnpm 12.29+ builds from crates.io, is reported as a Cargo development dependency (`cargo+cargo-fixit$0.1.15`) instead of an npm package at version `crate:0.1.15`. ([#1902](https://github.com/fossas/fossa-cli/pull/1902))
+- Containers: `fossa container analyze --output` no longer prints debug lines before the JSON. ([#1908](https://github.com/fossas/fossa-cli/pull/1908))
+
 ## 3.24.0
 
 - Buildroot: Added native analysis support for Buildroot projects ([#1878](https://github.com/fossas/fossa-cli/pull/1878))

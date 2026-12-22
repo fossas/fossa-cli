@@ -1,0 +1,11 @@
+source "https://rubygems.org"
+
+plugin "bundler-source-mpath", path: "mpath-plugin"
+
+gem "rake", "13.4.2"
+gem "bundler"
+gem "wdm", platforms: [:windows]
+
+source "pluginsourcegem", type: :mpath do
+  gem "pluginsourcegem"
+end

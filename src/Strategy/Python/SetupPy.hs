@@ -44,7 +44,7 @@ installRequiresParser = do
       n <- findName
       pure (requires, n)
     Just Name -> do
-      n <- optional nameParser
+      n <- optional (try nameParser)
       reqs <- findRequires
       pure (reqs, n)
   where
@@ -52,7 +52,7 @@ installRequiresParser = do
     findName = do
       maybeName <- optional . try $ prefix name
       case maybeName of
-        Just _ -> Just <$> nameParser
+        Just _ -> optional (try nameParser)
         Nothing -> pure Nothing
 
     findRequires :: Parser [Req]
@@ -62,6 +62,12 @@ installRequiresParser = do
         Nothing -> pure []
         Just _ -> entriesParser
 
+    -- Both call sites wrap this in @optional (try ...)@: the name only serves
+    -- to find the project itself in @pip list@ output, so a value that is not a
+    -- quoted distribution name (@name='Some plugin'@, as in nose's test
+    -- fixtures) is dropped instead of failing the whole file and losing the
+    -- requirements. Without @try@ the failure would not be recoverable once
+    -- the opening quote has been consumed.
     nameParser :: Parser Text
     nameParser =
       toText
