@@ -83,20 +83,29 @@ walkStream filters pathPrefix pruneNonProduction root = go Set.empty root
           S.each []
         Just (subdirs, files) -> do
           let dl = DirListing curdir subdirs files
-              allowedSubdirs =
-                filter
-                  ( \sub -> case stripProperPrefix root sub of
-                      Just rel ->
-                        pathAllowed filters (withPathPrefix pathPrefix rel)
-                          && not (pruneNonProduction && isDefaultNonProductionPath root sub)
-                      Nothing -> True
-                  )
-                  subdirs
+              allowedSubdirs = filter isAllowed subdirs
           -- Yield this directory, then recurse into the allowed sub-directories
           -- in order, lazily glued together with '<>'.  A foldr (rather than
           -- 'concat') keeps the element type and the result type ('()') distinct.
           S.yield dl
             <> foldr (\sub acc -> (go traversed' sub) <> acc) (S.each []) allowedSubdirs
+
+    isAllowed sub =
+      case relativeToRoot sub of
+        Just rel ->
+          pathAllowed filters (withPathPrefix pathPrefix rel)
+            && not (pruneNonProduction && isDefaultNonProductionPath root sub)
+        Nothing -> True
+
+    -- A container's 'IndexFileTree' lists paths relative to its synthetic root
+    -- while @root@ is that sentinel, so 'stripProperPrefix' does not match;
+    -- the listing is already root-relative, so try it as a relative path.  For
+    -- an ordinary walk a subdirectory outside @root@ is absolute, which
+    -- 'parseRelDir' rejects, preserving the old allow-on-broken-invariant rule.
+    relativeToRoot sub =
+      case stripProperPrefix root sub of
+        Just rel -> Just rel
+        Nothing -> parseRelDir (toFilePath sub)
 
 -- | Like 'walkStream', but without applying any path filters.  Equivalent to
 -- 'walkStream' with 'mempty' filters, which allows every directory.

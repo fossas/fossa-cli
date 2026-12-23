@@ -1,23 +1,18 @@
 module Strategy.Dpkg (
-  discover,
-  findProjects,
+  discoverVisitor,
   mkProject,
 ) where
 
 import App.Fossa.Analyze.Types (AnalyzeProject (analyzeProject, analyzeProjectStaticOnly))
 import Container.OsRelease (OsInfo)
 import Control.Effect.Diagnostics (Diagnostics)
-import Control.Effect.Reader (Reader)
 import Data.Aeson (ToJSON)
 import Data.Foldable (find)
 import Data.String.Conversion (toText)
 import Data.Text qualified as Text
-import Discovery.Filters (AllFilters)
-import Discovery.Simple (simpleDiscover)
 import Discovery.Walk (
   WalkStep (WalkContinue),
   findFileNamed,
-  walkWithFilters',
  )
 import Effect.ReadFS (Has, ReadFS, listDir)
 import GHC.Generics (Generic)
@@ -42,25 +37,17 @@ instance AnalyzeProject DpkgDatabase where
   analyzeProject _ = getDeps
   analyzeProjectStaticOnly _ = getDeps
 
-discover ::
+-- | Per-directory collector for the shared discovery walk.
+discoverVisitor ::
   ( Has ReadFS sig m
   , Has Diagnostics sig m
-  , Has (Reader AllFilters) sig m
   ) =>
   OsInfo ->
   Path Abs Dir ->
-  m [DiscoveredProject DpkgDatabase]
-discover osInfo = simpleDiscover (findProjects osInfo) mkProject DpkgDatabaseProjectType
-
-findProjects ::
-  ( Has ReadFS sig m
-  , Has Diagnostics sig m
-  , Has (Reader AllFilters) sig m
-  ) =>
-  OsInfo ->
-  Path Abs Dir ->
-  m [DpkgDatabase]
-findProjects osInfo = walkWithFilters' $ \dir dirs files -> do
+  [Path Abs Dir] ->
+  [Path Abs File] ->
+  m ([DpkgDatabase], WalkStep)
+discoverVisitor osInfo dir dirs files = do
   let standardDBs = case findFileNamed "status" files of
         Just file ->
           if Text.isInfixOf "var/lib/dpkg/" (toText . toFilePath $ file)
