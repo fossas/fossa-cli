@@ -37,7 +37,7 @@ reportMain ::
   ReportConfig ->
   m ()
 reportMain config = timeout' config.timeoutDuration $ \cancel -> do
-  logInfo "Running FOSSA release-group report"
+  logInfo "Running FOSSA release-group report attribution"
 
   org <- preflightChecks ReportChecks
 

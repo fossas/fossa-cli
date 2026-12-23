@@ -1,6 +1,6 @@
-## `fossa release-group report`
+## `fossa release-group report attribution`
 
-`fossa release-group report` generates an attribution report for one release of a FOSSA release group and prints it to stdout, like [`fossa report attribution`](../report.md) does for a project.
+`fossa release-group report attribution` generates an attribution report for one release of a FOSSA release group and prints it to stdout, like [`fossa report attribution`](../report.md) does for a project.
 
 If FOSSA is still scanning any of the release's projects, the command waits for them to finish. If a project's scan failed, the command stops and names the project.
 
@@ -21,5 +21,5 @@ Argument              | Required | Description
 ## Example
 
 ```bash
-fossa release-group report --title example-release-group --release example-release --format json > report.json
+fossa release-group report attribution --title example-release-group --release example-release --format json > report.json
 ```

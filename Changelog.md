@@ -2,7 +2,7 @@
 
 ## Unreleased
 
-- Release groups: `fossa release-group report` prints an attribution report for a release. ([#1917](https://github.com/fossas/fossa-cli/pull/1917))
+- Release groups: `fossa release-group report attribution` prints an attribution report for a release. ([#1917](https://github.com/fossas/fossa-cli/pull/1917))
 
 ## 3.25.0
 

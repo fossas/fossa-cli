@@ -2,8 +2,9 @@ module App.Fossa.ReleaseGroup.ReportSpec (
   spec,
 ) where
 
-import App.Fossa.Config.ReleaseGroup.Report (ReportConfig (..))
+import App.Fossa.Config.ReleaseGroup.Report (ReportConfig (..), ReportOpts (formatOpts), subcommand)
 import App.Fossa.Config.Report (ReportOutputFormat (ReportJson))
+import App.Fossa.Config.Utils (parseArgString)
 import App.Fossa.ReleaseGroup.Report (reportMain)
 import App.Types (LocatorType (LocatorTypeOther), ProjectRevision (..))
 import Control.Algebra (Has)
@@ -20,9 +21,11 @@ import Fossa.API.CoreTypes (JobStatus (..), JobToken (..), QueuedReport (..), Re
 import Fossa.API.Types (Build (..), BuildStatus (StatusFailed), BuildTask (..), RevisionDependencyCache (..), RevisionDependencyCacheStatus (..))
 import Network.HTTP.Client (defaultRequest)
 import Network.HTTP.Types (Status, status401, status503)
+import Options.Applicative (subparser)
+import System.Exit (ExitCode (ExitFailure))
 import Test.Effect (expectFailure', expectFatal', it', shouldContain')
 import Test.Fixtures qualified as Fixtures
-import Test.Hspec (Spec, describe)
+import Test.Hspec (Spec, describe, it, shouldBe, shouldThrow)
 import Test.MockApi (MockApi, alwaysReturns, fails, failsWith, returnsOnce)
 
 reportConfig :: ReportConfig
@@ -86,6 +89,12 @@ apiError status = BackendPublicFacingError status $ FossaPublicFacingError "exam
 
 spec :: Spec
 spec = describe "Release group report" $ do
+  it "should require the report type" $ do
+    let parse = parseArgString . subparser $ subcommand id
+    opts <- parse "report attribution --format json"
+    formatOpts opts `shouldBe` Just "json"
+    parse "report --format json" `shouldThrow` (== ExitFailure 1)
+
   it' "should fetch the report once its job finishes" $ do
     expectRelease ["custom+42/example$123"]
     expectScanned customProject
