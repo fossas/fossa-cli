@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Release groups: `fossa release-group report` prints an attribution report for a release. ([#1917](https://github.com/fossas/fossa-cli/pull/1917))
 - Containers: images of BusyBox 1.37 and later no longer fail OS detection. ([#1913](https://github.com/fossas/fossa-cli/pull/1913))
 
 ## 3.24.1
