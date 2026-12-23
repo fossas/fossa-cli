@@ -492,6 +492,8 @@ aliasedPackageLockGraphSpec pkgLockV3 = do
   describe "buildGraph with aliased dependencies" $ do
     -- package.json: { "dependencies": { "promise-alias": "npm:is-promise@2.1.0" } }
     -- packages["node_modules/promise-alias"] = { "name": "is-promise", "version": "2.1.0", ... }
+    -- "my-types" also lists "promise-alias": "*" as a peer; a plain range
+    -- that consumes an installed alias does not undo it.
     it "should report an aliased direct dependency under the entry's name, not the alias" $ do
       expectDirect
         [ mkProdDep "is-promise@2.1.0"

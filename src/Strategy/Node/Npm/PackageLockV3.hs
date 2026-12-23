@@ -516,13 +516,20 @@ buildGraph selectedPaths pkgLockV3 = pruneIfScoped . run . evalGrapher $ do
     -- dependencies, or 'toTopLevelPackage' for the root entry's own
     -- dependencies. When one key appears in several maps, only the spec
     -- npm installs for it counts (see 'effectiveDepSpecs'). A path that any
-    -- entry also reaches through a non-"npm:" spec (such as the git spec
-    -- that installed a fork) is not an alias, whatever another entry says.
+    -- entry reaches through a git, URL or file spec holds the fork that
+    -- spec installed, so it is not an alias, whatever another entry says.
+    -- A plain range or tag (such as a peer's "*") only consumes what is
+    -- installed there, so it leaves an alias in place.
     aliasedPaths :: Set PackagePath
-    aliasedPaths = specTargets isNpmAliasSpec `Set.difference` specTargets (not . isNpmAliasSpec)
+    aliasedPaths = specTargets isNpmAliasSpec `Set.difference` specTargets isForkSpec
 
     isNpmAliasSpec :: Text -> Bool
     isNpmAliasSpec = Text.isPrefixOf "npm:"
+
+    -- Semver ranges, versions and dist-tags hold neither ':' nor '/'; git,
+    -- URL and file specs (including "user/repo" shorthand) hold one.
+    isForkSpec :: Text -> Bool
+    isForkSpec spec = not (isNpmAliasSpec spec) && Text.any (`elem` [':', '/']) spec
 
     specTargets :: (Text -> Bool) -> Set PackagePath
     specTargets matches = Set.fromList $ concatMap (entrySpecTargets matches) $ Map.toList (packages pkgLockV3)
