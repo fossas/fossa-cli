@@ -39,6 +39,7 @@ import DepTypes (
   VerConstraint (CEq),
  )
 import Discovery.Filters (AllFilters)
+import Discovery.Roots (HasProjectRoots (..), manifestRoots)
 import Discovery.Simple (simpleDiscover)
 import Discovery.Walk (
   WalkStep (..),
@@ -85,6 +86,11 @@ findProjects ::
   Path Abs Dir ->
   m [UvProject]
 findProjects = walkWithFilters' discoverVisitor
+
+-- | Root detection: the exact @uv.lock@ manifest — the strategy's discovery
+-- trigger.
+instance HasProjectRoots UvProject where
+  projectRoots _ dir files = pure (manifestRoots UvProjectType ["uv.lock"] dir files)
 
 discoverVisitor :: (Has ReadFS sig m) => Path Abs Dir -> [Path Abs Dir] -> [Path Abs File] -> m ([UvProject], WalkStep)
 discoverVisitor _ _ files = do

@@ -3,6 +3,7 @@ module Strategy.Fpm (
   discover,
   discoverVisitor,
   mkProject,
+  FpmProject,
 ) where
 
 import App.Fossa.Analyze.Types (AnalyzeProject (analyzeProjectStaticOnly), analyzeProject)
@@ -10,6 +11,7 @@ import Control.Effect.Diagnostics (Diagnostics)
 import Control.Effect.Reader (Reader)
 import Data.Aeson (ToJSON)
 import Discovery.Filters (AllFilters)
+import Discovery.Roots (HasProjectRoots (..), manifestRoots)
 import Discovery.Simple (simpleDiscover)
 import Discovery.Walk (WalkStep (WalkContinue, WalkSkipSome), findFileNamed, walkWithFilters')
 import Effect.ReadFS (Has, ReadFS)
@@ -29,6 +31,10 @@ discover = simpleDiscover findProjects mkProject FpmProjectType
 
 findProjects :: (Has ReadFS sig m, Has Diagnostics sig m, Has (Reader AllFilters) sig m) => Path Abs Dir -> m [FpmProject]
 findProjects = walkWithFilters' discoverVisitor
+
+-- | Root detection: the exact @fpm.toml@ manifest.
+instance HasProjectRoots FpmProject where
+  projectRoots _ dir files = pure (manifestRoots FpmProjectType ["fpm.toml"] dir files)
 
 discoverVisitor :: (Has ReadFS sig m) => Path Abs Dir -> [Path Abs Dir] -> [Path Abs File] -> m ([FpmProject], WalkStep)
 discoverVisitor dir _ files = do

@@ -25,6 +25,7 @@ import Data.Text hiding (filter, group, isSuffixOf, map)
 import DepTypes (Dependency)
 import Diag.Common (MissingDeepDeps (MissingDeepDeps), MissingEdges (MissingEdges))
 import Discovery.Filters (AllFilters, MavenScopeFilters, mavenScopeFilterSet)
+import Discovery.Roots (HasProjectRoots (..), manifestRoots, suffixManifests)
 import Discovery.Simple (simpleDiscover)
 import Discovery.Walk (WalkStep (WalkSkipSome), fileName)
 import Effect.Exec (CandidateCommandEffs, GetDepsEffs)
@@ -61,6 +62,16 @@ discoverVisitor :: (Has ReadFS sig m) => Path Abs Dir -> [Path Abs Dir] -> [Path
 discoverVisitor _ _ files = pure (filter isPom files, WalkSkipSome ["target"])
   where
     isPom file = "pom.xml" `isSuffixOf` fileName file || ".pom" `isSuffixOf` fileName file
+
+-- | Root detection: the exact @pom.xml@ manifest preferred, then the @*.pom@
+-- suffix (the collector above accepts both). @pom.xml@ keeps marker
+-- preference over @*.pom@. Detection reads no content: an aggregator pom
+-- (@<modules>@) and a leaf pom are the same signal — every pom is a root,
+-- and enumerating submodules is the dynamic run's job below it.
+instance HasProjectRoots MavenProject where
+  projectRoots _ dir files = pure $ case manifestRoots MavenProjectType ["pom.xml"] dir files of
+    (root : _) -> [root]
+    [] -> suffixManifests MavenProjectType [".pom"] dir files
 
 -- | Batch phase for the shared discovery walk: build the global pom closure
 -- and per-project closures over the whole collected pom set (the same

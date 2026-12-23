@@ -7,6 +7,7 @@ module Strategy.Perl (
   buildGraph,
   discoverVisitor,
   mkProject,
+  PerlProject,
 ) where
 
 import App.Fossa.Analyze.Types (AnalyzeProject (analyzeProjectStaticOnly), analyzeProject)
@@ -31,6 +32,7 @@ import DepTypes (
   VerConstraint (CEq),
  )
 import Discovery.Filters (AllFilters)
+import Discovery.Roots (HasProjectRoots (..), manifestRoots)
 import Discovery.Simple (simpleDiscover)
 import Discovery.Walk (
   WalkStep (WalkContinue),
@@ -55,6 +57,11 @@ discover = simpleDiscover findProjects mkProject PerlProjectType
 
 findProjects :: (Has ReadFS sig m, Has Diagnostics sig m, Has (Reader AllFilters) sig m) => Path Abs Dir -> m [PerlProject]
 findProjects = walkWithFilters' discoverVisitor
+
+-- | Root detection: the exact Perl meta manifests, MYMETA preferred over META
+-- (the strategy's own preference order).
+instance HasProjectRoots PerlProject where
+  projectRoots _ dir files = pure (manifestRoots PerlProjectType ["MYMETA.json", "MYMETA.yml", "META.json", "META.yml"] dir files)
 
 discoverVisitor :: (Has ReadFS sig m) => Path Abs Dir -> [Path Abs Dir] -> [Path Abs File] -> m ([PerlProject], WalkStep)
 discoverVisitor dir _ files = do

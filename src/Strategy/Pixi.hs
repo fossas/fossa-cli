@@ -16,6 +16,7 @@ import Data.Aeson (ToJSON)
 import Data.Foldable (fold)
 import Data.Text (Text)
 import Discovery.Filters (AllFilters)
+import Discovery.Roots (HasProjectRoots (..), manifestRoots)
 import Discovery.Simple (simpleDiscover)
 import Discovery.Walk (
   WalkStep (WalkContinue, WalkSkipSome),
@@ -39,6 +40,12 @@ discover = simpleDiscover findProjects mkProject PixiProjectType
 
 findProjects :: (Has ReadFS sig m, Has Diagnostics sig m, Has (Reader AllFilters) sig m) => Path Abs Dir -> m [PixiProject]
 findProjects = walkWithFilters' discoverVisitor
+
+-- | Root detection: the exact @pixi.lock@ manifest — the strategy's discovery
+-- trigger. @pixi.toml@ and @pyproject.toml@ are optional manifests within the
+-- project, not roots on their own.
+instance HasProjectRoots PixiProject where
+  projectRoots _ dir files = pure (manifestRoots PixiProjectType ["pixi.lock"] dir files)
 
 discoverVisitor :: (Has ReadFS sig m) => Path Abs Dir -> [Path Abs Dir] -> [Path Abs File] -> m ([PixiProject], WalkStep)
 discoverVisitor dir _ files = do

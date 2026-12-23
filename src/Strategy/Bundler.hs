@@ -30,6 +30,7 @@ import Data.Glob as Glob (toGlob, (</>))
 import Data.Text (isSuffixOf)
 import Diag.Common (AllDirectDeps (AllDirectDeps), MissingEdges (MissingEdges))
 import Discovery.Filters (AllFilters)
+import Discovery.Roots (HasProjectRoots (..), manifestRoots)
 import Discovery.Simple (simpleDiscover)
 import Discovery.Walk (
   WalkStep (WalkContinue),
@@ -64,6 +65,10 @@ discover = simpleDiscover findProjects mkProject BundlerProjectType
 
 findProjects :: (Has ReadFS sig m, Has Diagnostics sig m, Has (Reader AllFilters) sig m) => Path Abs Dir -> m [BundlerProject]
 findProjects = walkWithFilters' discoverVisitor
+
+-- | Root detection: the exact @Gemfile@ manifest.
+instance HasProjectRoots BundlerProject where
+  projectRoots _ dir files = pure (manifestRoots BundlerProjectType ["Gemfile"] dir files)
 
 discoverVisitor :: (Has ReadFS sig m) => Path Abs Dir -> [Path Abs Dir] -> [Path Abs File] -> m ([BundlerProject], WalkStep)
 discoverVisitor dir _ files = do

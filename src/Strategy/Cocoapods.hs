@@ -23,6 +23,7 @@ import Data.List.Extra (singleton)
 import Data.Text (isSuffixOf)
 import Diag.Common (MissingDeepDeps (..), MissingEdges (..))
 import Discovery.Filters (AllFilters)
+import Discovery.Roots (HasProjectRoots (..), manifestRoots)
 import Discovery.Simple (simpleDiscover)
 import Discovery.Walk (
   WalkStep (WalkContinue),
@@ -82,6 +83,13 @@ data CocoapodsProject = CocoapodsProject
   deriving (Eq, Ord, Show, Generic)
 
 instance ToJSON CocoapodsProject
+
+-- | Root detection: the directory is a root exactly when it holds a Podfile
+-- or a Podfile.lock — the two files Cocoapods discovery itself keys on
+-- ('discoverVisitor' fires on either). 'manifestRoots' marker preference
+-- puts Podfile first, with the lock as the fallback marker.
+instance HasProjectRoots CocoapodsProject where
+  projectRoots _ dir files = pure (manifestRoots CocoapodsProjectType ["Podfile", "Podfile.lock"] dir files)
 
 instance AnalyzeProject CocoapodsProject where
   analyzeProject _ = getDeps

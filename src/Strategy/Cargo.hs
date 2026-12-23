@@ -62,6 +62,7 @@ import Data.Text qualified as Text
 import Data.Void (Void)
 import Diag.Diagnostic (renderDiagnostic)
 import Discovery.Filters (AllFilters)
+import Discovery.Roots (HasProjectRoots (..), ProjectRoot (..))
 import Discovery.Simple (simpleDiscover)
 import Discovery.Walk (
   WalkStep (WalkContinue, WalkSkipAll),
@@ -278,6 +279,15 @@ instance Toml.Schema.FromValue CargoToml where
     Toml.Schema.parseTableFromValue $
       CargoToml
         <$> Toml.Schema.reqKey "package"
+
+-- | Root detection: the exact @Cargo.toml@ manifest, tagged with the raw
+-- @CargoProjectType@. Detection reads no content: a @[workspace]@ table and
+-- a plain package are the same signal — the workspace's members are build
+-- units the dynamic run discovers inside the root.
+instance HasProjectRoots CargoProject where
+  projectRoots _ dir files = pure $ case findFileNamed "Cargo.toml" files of
+    Nothing -> []
+    Just toml -> [ProjectRoot dir CargoProjectType toml]
 
 instance LicenseAnalyzeProject CargoProject where
   licenseAnalyzeProject = analyzeLicenses . cargoToml

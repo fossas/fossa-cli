@@ -13,6 +13,7 @@ import Control.Effect.Diagnostics (Diagnostics, fatalText)
 import Control.Effect.Reader (Reader)
 import Data.Aeson (ToJSON)
 import Discovery.Filters (AllFilters)
+import Discovery.Roots (HasProjectRoots (..), manifestRoots)
 import Discovery.Simple (simpleDiscover)
 import Discovery.Walk (
   WalkStep (WalkContinue, WalkSkipAll),
@@ -35,6 +36,10 @@ discover = simpleDiscover findProjects mkProject Rebar3ProjectType
 
 findProjects :: (Has ReadFS sig m, Has Diagnostics sig m, Has (Reader AllFilters) sig m) => Path Abs Dir -> m [RebarProject]
 findProjects = walkWithFilters' discoverVisitor
+
+-- | Root detection: the exact @rebar.config@ manifest.
+instance HasProjectRoots RebarProject where
+  projectRoots _ dir files = pure (manifestRoots Rebar3ProjectType ["rebar.config"] dir files)
 
 discoverVisitor :: (Has ReadFS sig m) => Path Abs Dir -> [Path Abs Dir] -> [Path Abs File] -> m ([RebarProject], WalkStep)
 discoverVisitor dir _ files = do

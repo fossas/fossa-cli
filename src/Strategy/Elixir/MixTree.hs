@@ -45,6 +45,7 @@ import DepTypes (
     COr
   ),
  )
+import Discovery.Roots (HasProjectRoots (..), manifestRoots)
 import Effect.Exec (AllowErr (Never), Command (..), Exec, execParser)
 import GHC.Generics (Generic)
 import Graphing (Graphing, unfold)
@@ -68,7 +69,7 @@ import Text.Megaparsec (
  )
 import Text.Megaparsec.Char (alphaNumChar, char, eol, newline, string)
 import Text.Megaparsec.Char.Lexer qualified as Lexer
-import Types (DependencyResults (..), GraphBreadth (..))
+import Types (DependencyResults (..), DiscoveredProjectType (MixProjectType), GraphBreadth (..))
 
 missingDepVersionsMsg :: Text
 missingDepVersionsMsg = "Some of dependencies versions were not resolved from `mix deps` and `mix deps.tree`. Has `mix deps.get` and `mix compile` been executed?"
@@ -123,6 +124,10 @@ data MixProject = MixProject
   , mixFile :: Path Abs File
   }
   deriving (Eq, Ord, Show, Generic)
+
+-- | Root detection: the exact @mix.exs@ manifest.
+instance HasProjectRoots MixProject where
+  projectRoots _ dir files = pure (manifestRoots MixProjectType ["mix.exs"] dir files)
 
 instance ToJSON MixProject
 
