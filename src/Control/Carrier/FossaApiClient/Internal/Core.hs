@@ -31,6 +31,9 @@ module Control.Carrier.FossaApiClient.Internal.Core (
   getReleaseGroupReleases,
   resolveReleaseGroupRelease,
   updateReleaseGroupRelease,
+  queueReleaseGroupReport,
+  getJobStatus,
+  getReleaseGroupReport,
   getProjectV2,
   updateProject,
   addTeamProjects,
@@ -422,6 +425,39 @@ resolveReleaseGroupRelease ::
 resolveReleaseGroupRelease releaseGroupTitle releaseTitle = do
   apiOpts <- ask
   API.resolveReleaseGroupRelease apiOpts releaseGroupTitle releaseTitle
+
+queueReleaseGroupReport ::
+  ( API.APIClientEffs sig m
+  , Has (Reader ApiOpts) sig m
+  ) =>
+  Int ->
+  Int ->
+  ReportOutputFormat ->
+  m CoreTypes.QueuedReport
+queueReleaseGroupReport releaseGroupId releaseId format = do
+  apiOpts <- ask
+  API.queueReleaseGroupReport apiOpts releaseGroupId releaseId format
+
+getJobStatus ::
+  ( API.APIClientEffs sig m
+  , Has (Reader ApiOpts) sig m
+  ) =>
+  CoreTypes.JobToken ->
+  m CoreTypes.JobStatus
+getJobStatus job = do
+  apiOpts <- ask
+  API.getJobStatus apiOpts job
+
+getReleaseGroupReport ::
+  ( API.APIClientEffs sig m
+  , Has (Reader ApiOpts) sig m
+  ) =>
+  CoreTypes.ReportId ->
+  ReportOutputFormat ->
+  m Text
+getReleaseGroupReport reportId format = do
+  apiOpts <- ask
+  API.getReleaseGroupReport apiOpts reportId format
 
 getProjectV2 ::
   ( API.APIClientEffs sig m

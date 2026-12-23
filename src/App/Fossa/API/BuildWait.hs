@@ -5,6 +5,8 @@ module App.Fossa.API.BuildWait (
   waitForIssues,
   waitForBuild,
   waitForReportReadiness,
+  waitForValidDependenciesCache,
+  pauseForRetry,
 ) where
 
 import App.Fossa.Config.Test (DiffRevision)

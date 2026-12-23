@@ -25,8 +25,8 @@ module App.Types (
 import Data.Aeson (FromJSON (parseJSON), ToJSON (toEncoding), defaultOptions, genericToEncoding, object, withObject, (.:), (.=))
 import Data.Aeson.Types (toJSON)
 import Data.Map (Map)
-import Data.String (IsString)
-import Data.String.Conversion (ToText (..), showText)
+import Data.String (IsString (fromString))
+import Data.String.Conversion (ToText (..), showText, toString)
 import Data.Text (Text)
 import DepTypes (DepType)
 import GHC.Generics (Generic)
@@ -93,13 +93,18 @@ data ProjectRevision = ProjectRevision
   }
   deriving (Eq, Ord, Show, Generic)
 
-data LocatorType = LocatorTypeCustom | LocatorTypeSBOM
+data LocatorType
+  = LocatorTypeCustom
+  | LocatorTypeSBOM
+  | -- | Any type by its name. A release can also hold git, archive, and binary projects.
+    LocatorTypeOther Text
   deriving (Eq, Ord, Show, Generic)
 
 -- | How to output a 'LocatorType' when interacting with FOSSA APIs.
 locatorAPIText :: IsString a => LocatorType -> a
 locatorAPIText LocatorTypeCustom = "custom"
 locatorAPIText LocatorTypeSBOM = "sbom"
+locatorAPIText (LocatorTypeOther fetcher) = fromString $ toString fetcher
 
 instance ToText LocatorType where
   toText = locatorAPIText

@@ -7,6 +7,9 @@ module App.Fossa.Config.Report (
   ReportType (..),
   ReportBase (..),
   mkSubCommand,
+  reportTypeArg,
+  styledReportOutputFormats,
+  validateOutputFormat,
   -- Exported for testing
   parseReportOutputFormat,
 ) where

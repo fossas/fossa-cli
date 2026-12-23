@@ -9,6 +9,7 @@ It has the following subcommands:
 - [`fossa release-group create-release`](./release-group/create-release.md)
 - [`fossa release-group delete`](./release-group/delete.md)
 - [`fossa release-group delete-release`](./release-group/delete-release.md)
+- [`fossa release-group report attribution`](./release-group/report.md)
 
 See the pages linked above for more details.
 
@@ -62,6 +63,16 @@ Example:
 
 ```bash
 fossa release-group delete-release --title example-title --release example-release-title 
+```
+
+### `fossa release-group report attribution`
+
+Print an attribution report for a release within a FOSSA release group
+
+Example:
+
+```bash
+fossa release-group report attribution --title example-title --release example-release-title --format json
 ```
 
 ### F.A.Q.

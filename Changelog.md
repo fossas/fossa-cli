@@ -1,5 +1,9 @@
 # FOSSA CLI Changelog
 
+## Unreleased
+
+- Release groups: `fossa release-group report attribution` prints an attribution report for a release. ([#1917](https://github.com/fossas/fossa-cli/pull/1917))
+
 ## 3.25.0
 
 - Rust: `fossa analyze` keeps `cargo metadata` as the default dynamic analysis and falls back to static `Cargo.lock` analysis when metadata fails; static-only analysis reads `Cargo.lock` directly and requires an existing lockfile. ([#1855](https://github.com/fossas/fossa-cli/pull/1855))

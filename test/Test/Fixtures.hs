@@ -266,6 +266,7 @@ release =
     { CoreAPI.releaseGroupReleaseId = 2
     , CoreAPI.releaseGroupReleaseTitle = "example-release-title"
     , CoreAPI.releaseGroupReleaseProjects = [releaseProject]
+    , CoreAPI.releaseGroupReleaseScanned = True
     }
 
 releaseProject :: CoreAPI.ReleaseProject

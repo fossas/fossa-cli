@@ -54,6 +54,9 @@ module Control.Effect.FossaApiClient (
   getReleaseGroupReleases,
   resolveReleaseGroupRelease,
   updateReleaseGroupRelease,
+  queueReleaseGroupReport,
+  getJobStatus,
+  getReleaseGroupReport,
   getProjectV2,
   updateProject,
   updateRevision,
@@ -183,6 +186,9 @@ data FossaApiClientF a where
   GetReleaseGroups :: FossaApiClientF [CoreTypes.ReleaseGroup]
   GetReleaseGroupReleases :: Int -> FossaApiClientF [CoreTypes.ReleaseGroupRelease]
   ResolveReleaseGroupRelease :: Text -> Text -> FossaApiClientF CoreTypes.ReleaseGroupReleaseLookup
+  QueueReleaseGroupReport :: Int -> Int -> ReportOutputFormat -> FossaApiClientF CoreTypes.QueuedReport
+  GetJobStatus :: CoreTypes.JobToken -> FossaApiClientF CoreTypes.JobStatus
+  GetReleaseGroupReport :: CoreTypes.ReportId -> ReportOutputFormat -> FossaApiClientF Text
   GetProjectV2 :: Text -> FossaApiClientF CoreTypes.Project
   UpdateProject :: Text -> CoreTypes.UpdateProjectRequest -> FossaApiClientF CoreTypes.Project
   UpdateRevision :: Text -> CoreTypes.UpdateRevisionRequest -> FossaApiClientF CoreTypes.Revision
@@ -354,6 +360,15 @@ getReleaseGroupReleases releaseGroupId = sendSimple $ GetReleaseGroupReleases re
 
 resolveReleaseGroupRelease :: Has FossaApiClient sig m => Text -> Text -> m CoreTypes.ReleaseGroupReleaseLookup
 resolveReleaseGroupRelease releaseGroupTitle releaseTitle = sendSimple $ ResolveReleaseGroupRelease releaseGroupTitle releaseTitle
+
+queueReleaseGroupReport :: Has FossaApiClient sig m => Int -> Int -> ReportOutputFormat -> m CoreTypes.QueuedReport
+queueReleaseGroupReport releaseGroupId releaseId format = sendSimple $ QueueReleaseGroupReport releaseGroupId releaseId format
+
+getJobStatus :: Has FossaApiClient sig m => CoreTypes.JobToken -> m CoreTypes.JobStatus
+getJobStatus = sendSimple . GetJobStatus
+
+getReleaseGroupReport :: Has FossaApiClient sig m => CoreTypes.ReportId -> ReportOutputFormat -> m Text
+getReleaseGroupReport reportId format = sendSimple $ GetReleaseGroupReport reportId format
 
 getProjectV2 :: Has FossaApiClient sig m => Text -> m CoreTypes.Project
 getProjectV2 locator = sendSimple $ GetProjectV2 locator

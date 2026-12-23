@@ -43,6 +43,7 @@ module Test.MockApi (
   alwaysReturnsForAnyRequest,
   assertAllSatisfied,
   fails,
+  failsWith,
   returnsOnce,
   returnsOnceForAnyRequest,
   runMockApi,
@@ -52,7 +53,7 @@ module Test.MockApi (
 import Control.Algebra (Algebra (..), Has, send, type (:+:) (..))
 import Control.Carrier.Simple (SimpleC, interpret)
 import Control.Carrier.State.Strict (StateC (StateC), evalState)
-import Control.Effect.Diagnostics (Diagnostics, fatalText)
+import Control.Effect.Diagnostics (Diagnostics, ToDiagnostic, fatal)
 import Control.Effect.FossaApiClient (FossaApiClientF (..))
 import Control.Effect.Lift (Lift, sendIO)
 import Control.Effect.State (State, get, modify, put)
@@ -68,7 +69,7 @@ data MockApi (m :: Type -> Type) a where
   MockApiAlways :: FossaApiClientF a -> a -> MockApi m ()
   MockApiOnceForAnyRequest :: FossaApiClientF a -> a -> MockApi m ()
   MockApiAlwaysForAnyRequest :: FossaApiClientF a -> a -> MockApi m ()
-  MockApiFails :: FossaApiClientF a -> Text -> MockApi m ()
+  MockApiFails :: ToDiagnostic err => FossaApiClientF a -> err -> MockApi m ()
   MockApiRunExpectations :: FossaApiClientF a -> MockApi m (Maybe (ApiResult a))
   AssertUnexpectedCall :: FossaApiClientF a -> MockApi m a
   AssertAllSatisfied :: MockApi m ()
@@ -87,7 +88,8 @@ data ExpectationRequestType
 -- | The result of a call can be either a value or a diagnostic failure
 newtype ApiResult a = ApiResult (Either ApiFail a)
 
-newtype ApiFail = ApiFail {unApiFail :: Text}
+data ApiFail where
+  ApiFail :: ToDiagnostic err => err -> ApiFail
 
 -- | An expectation of an API call made up of the request and response.
 data ApiExpectation where
@@ -118,9 +120,13 @@ alwaysReturnsForAnyRequest req resp =
 
 -- | Fail with a fatal diagnostic error
 fails :: Has MockApi sig m => FossaApiClientF a -> Text -> m ()
-fails req msg =
-  -- ApiExpectation Once req (Die msg)
-  send $ MockApiFails req msg
+fails = failsWith
+
+-- | Like 'fails', but with an error that isn't just text
+failsWith :: (Has MockApi sig m, ToDiagnostic err) => FossaApiClientF a -> err -> m ()
+failsWith req err =
+  -- ApiExpectation Once req (Die err)
+  send $ MockApiFails req err
 
 -- | Run a request against the expectations
 runExpectations :: Has MockApi sig m => FossaApiClientF a -> m (Maybe (ApiResult a))
@@ -246,6 +252,9 @@ matchExpectation a@(CreateReleaseGroupRelease{}) (ApiExpectation _ requestExpect
 matchExpectation a@(GetReleaseGroups{}) (ApiExpectation _ requestExpectation b@(GetReleaseGroups{}) resp) = checkResult requestExpectation a b resp
 matchExpectation a@(GetReleaseGroupReleases{}) (ApiExpectation _ requestExpectation b@(GetReleaseGroupReleases{}) resp) = checkResult requestExpectation a b resp
 matchExpectation a@(ResolveReleaseGroupRelease{}) (ApiExpectation _ requestExpectation b@(ResolveReleaseGroupRelease{}) resp) = checkResult requestExpectation a b resp
+matchExpectation a@(QueueReleaseGroupReport{}) (ApiExpectation _ requestExpectation b@(QueueReleaseGroupReport{}) resp) = checkResult requestExpectation a b resp
+matchExpectation a@(GetJobStatus{}) (ApiExpectation _ requestExpectation b@(GetJobStatus{}) resp) = checkResult requestExpectation a b resp
+matchExpectation a@(GetReleaseGroupReport{}) (ApiExpectation _ requestExpectation b@(GetReleaseGroupReport{}) resp) = checkResult requestExpectation a b resp
 matchExpectation a@(GetPolicies{}) (ApiExpectation _ requestExpectation b@(GetPolicies{}) resp) = checkResult requestExpectation a b resp
 matchExpectation a@(GetTeams{}) (ApiExpectation _ requestExpectation b@(GetTeams{}) resp) = checkResult requestExpectation a b resp
 matchExpectation a@(GetProjectV2{}) (ApiExpectation _ requestExpectation b@(GetProjectV2{}) resp) = checkResult requestExpectation a b resp
@@ -306,7 +315,7 @@ runApiWithMock f = do
     runRequest req = do
       apiResult <- runExpectations req
       case apiResult of
-        Just (ApiResult result) -> either (fatalText . unApiFail) pure result
+        Just (ApiResult result) -> either (\(ApiFail err) -> fatal err) pure result
         Nothing ->
           assertUnexpectedCall req
 
