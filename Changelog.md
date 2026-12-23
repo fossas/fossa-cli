@@ -3,6 +3,7 @@
 ## Unreleased
 
 - Containers: images of BusyBox 1.37 and later no longer fail OS detection. ([#1913](https://github.com/fossas/fossa-cli/pull/1913))
+- npm: dependencies installed under an npm alias in a version 3 `package-lock.json` are now reported as the package they install (`is-promise@2.1.0`) instead of the alias name. ([#1918](https://github.com/fossas/fossa-cli/pull/1918))
 
 ## 3.24.1
 
