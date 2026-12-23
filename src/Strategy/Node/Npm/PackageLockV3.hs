@@ -514,24 +514,34 @@ buildGraph selectedPaths pkgLockV3 = pruneIfScoped . run . evalGrapher $ do
     -- 'resolveEdgeTarget' resolves a dependency map's key via
     -- 'vendoredPathElseTopLevelPath' for a workspace or package entry's own
     -- dependencies, or 'toTopLevelPackage' for the root entry's own
-    -- dependencies.
+    -- dependencies. When one key appears in several maps, only the spec
+    -- npm installs for it counts (see 'effectiveDepSpecs').
     aliasedPaths :: Set PackagePath
     aliasedPaths = Set.fromList $ concatMap entryAliasTargets $ Map.toList (packages pkgLockV3)
 
     entryAliasTargets :: (PackagePath, PackageLockV3Package) -> [PackagePath]
-    entryAliasTargets (entryPath, meta) = concatMap (npmAliasTargets entryPath) (edgeDepMaps entryPath meta)
-
-    npmAliasTargets :: PackagePath -> Map PackageName Text -> [PackagePath]
-    npmAliasTargets entryPath depMap =
+    entryAliasTargets (entryPath, meta) =
       map (resolveEdgeTarget entryPath) $
-        Map.keys (Map.filter ("npm:" `Text.isPrefixOf`) depMap)
+        Map.keys (Map.filter ("npm:" `Text.isPrefixOf`) (effectiveDepSpecs entryPath meta))
 
-    -- The dependency-like maps an entry's edges are drawn from, shared by
-    -- the main traversal above and 'aliasedPaths'. A root/workspace entry's
-    -- direct deps include its dev dependencies too; a package entry's deep
-    -- edges never come from dev dependencies. 'expandLinks' walks a linked
-    -- workspace's non-dev fields on its own, deliberately: a sibling
-    -- workspace's dev dependencies are never inherited through a link.
+    -- The spec npm installs for each dependency key of an entry. npm loads
+    -- peer, then production, then optional, then (for a root or workspace)
+    -- dev dependencies, and each later spec replaces an earlier one for the
+    -- same key, so the left-biased union runs in the reverse order.
+    effectiveDepSpecs :: PackagePath -> PackageLockV3Package -> Map PackageName Text
+    effectiveDepSpecs entryPath meta =
+      Map.unions $ devSpecs <> [plV3PkgOptionalDependencies meta, plV3PkgDependencies meta, plV3PkgPeerDependencies meta]
+      where
+        devSpecs = case entryPath of
+          PackageLockV3PathKey _ _ -> []
+          _ -> [plV3PkgDevDependencies meta]
+
+    -- The dependency-like maps an entry's edges are drawn from in the main
+    -- traversal above. A root/workspace entry's direct deps include its dev
+    -- dependencies too; a package entry's deep edges never come from dev
+    -- dependencies. 'expandLinks' walks a linked workspace's non-dev fields
+    -- on its own, deliberately: a sibling workspace's dev dependencies are
+    -- never inherited through a link.
     edgeDepMaps :: PackagePath -> PackageLockV3Package -> [Map PackageName Text]
     edgeDepMaps entryPath meta = case entryPath of
       PackageLockV3PathKey _ _ ->

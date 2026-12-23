@@ -518,7 +518,9 @@ aliasedPackageLockGraphSpec pkgLockV3 = do
     -- packages["node_modules/my-fork"] = { "name": "real-pkg", "resolved": "git+ssh://...", ... }
     -- Only an "npm:" dependency spec denotes an alias; a git/tarball fork's
     -- differing "name" is not a registry package this project installed,
-    -- so it stays reported under the path-key name.
+    -- so it stays reported under the path-key name. The root also lists
+    -- "my-fork" as an "npm:" peer dependency; npm installs the production
+    -- spec in its place, so that shadowed peer spec marks no alias.
     it "should report a non-alias entry (a git-spec dependency) under its path-key name, not its differing \"name\" field" $ do
       hasDep mkGitForkDep
       expectNoDepNamed "real-pkg" graph
