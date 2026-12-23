@@ -48,8 +48,9 @@ runDiscovery ::
 runDiscovery = Diag.runDiagnosticsIO . diagToDebug . stickyLogStack . withEmptyStack
 
 -- | A 'DiscoverFunc' prepared for the shared discovery walk: its broadcast
--- consumer(s) (empty for strategies that still discover themselves) and a
--- discovery action that reads the strategy's collected projects.
+-- consumer(s) (empty for the container OS-deps entries, the only ones that
+-- still discover themselves) and a discovery action that reads the
+-- strategy's collected projects.
 data PreparedEntry d where
   PreparedEntry ::
     ( AnalyzeProject p
@@ -99,7 +100,7 @@ prepare dscover = case dscover of
       (PreparedEntry [accumulateConsumer projectType msg sink visitor] $ \dir -> finalize dir collect)
 
 -- | The broadcast consumer(s) a prepared entry contributes to the shared walk:
--- empty for strategies that still discover themselves, one 'accumulateConsumer'
--- for those driven by the walk.
+-- empty for the container OS-deps entries, the only ones that still discover
+-- themselves, one 'accumulateConsumer' for those driven by the walk.
 entryConsumers :: PreparedEntry d -> [WalkConsumer () d]
 entryConsumers (PreparedEntry cs _) = cs

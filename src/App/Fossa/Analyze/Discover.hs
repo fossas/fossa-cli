@@ -159,8 +159,10 @@ walkedFunc projectType mkProject visitor =
 --       [forall a. (AnalyzeProject a, ToJSON a) =>
 --          Path Abs Dir -> m [DiscoveredProject a]]
 data DiscoverFunc m where
-  -- | Strategy that has not (yet) been migrated to the shared walk: it
-  -- discovers projects itself, starting from the given directory.
+  -- | Strategy that does not use the shared walk: it discovers projects
+  -- itself, starting from the given directory.  Only the container OS-deps
+  -- entries (the Apk, Dpkg, BerkeleyDB, Sqlite and NDB sources in
+  -- "App.Fossa.Container.Sources.Discovery") are still built this way.
   DiscoverFunc ::
     ( AnalyzeProject a
     , Aeson.ToJSON a

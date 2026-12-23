@@ -1,6 +1,5 @@
 module Strategy.Dpkg (
   discover,
-  findProjects,
   mkProject,
 ) where
 

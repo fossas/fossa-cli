@@ -1,6 +1,5 @@
 module Strategy.BerkeleyDB (
   discover,
-  findProjects,
   mkProject,
 ) where
 

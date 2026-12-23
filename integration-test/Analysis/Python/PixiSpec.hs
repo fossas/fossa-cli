@@ -6,6 +6,8 @@ module Analysis.Python.PixiSpec (spec) where
 import Analysis.FixtureExpectationUtils
 import Analysis.FixtureUtils
 import App.Types (Mode (NonStrict))
+import Discovery.Simple (cachedDiscover)
+import Discovery.Walk (walkWithFilters')
 import Path
 import Strategy.Pixi qualified as Pixi
 import Test.Hspec
@@ -16,7 +18,7 @@ snakemakeSlurm :: AnalysisTestFixture (Pixi.PixiProject)
 snakemakeSlurm =
   AnalysisTestFixture
     "snakemake-executor-plugin-slurm"
-    Pixi.discover
+    (\dir -> cachedDiscover PixiProjectType Pixi.mkProject dir (walkWithFilters' Pixi.discoverVisitor dir))
     LocalEnvironment
     Nothing
     $ FixtureArtifact
@@ -29,7 +31,7 @@ bigwigLoader :: AnalysisTestFixture (Pixi.PixiProject)
 bigwigLoader =
   AnalysisTestFixture
     "bigwig-loader"
-    Pixi.discover
+    (\dir -> cachedDiscover PixiProjectType Pixi.mkProject dir (walkWithFilters' Pixi.discoverVisitor dir))
     LocalEnvironment
     Nothing
     $ FixtureArtifact

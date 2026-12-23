@@ -35,9 +35,6 @@ module Discovery.Walk.Broadcast (
   -- * Running the broadcast
   broadcastStream,
   withWalkBroadcast,
-
-  -- * Tuning
-  listingCapacity,
 ) where
 
 import App.Util (FileAncestry)

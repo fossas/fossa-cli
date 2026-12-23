@@ -148,8 +148,8 @@ walkWithFilters' f root = do
 
 -- | Return the relative-to-root paths of every directory pruned by the
 -- 'AllFilters' include/exclude path rules. Useful for surfacing pruned dirs
--- to the user once at startup, before any per-strategy walks (which would
--- otherwise emit one log per strategy that reaches the same prune).
+-- to the user once at startup: the shared walk skips them silently, so this
+-- is the only place a prune is logged.
 enumeratePrunedSubtrees ::
   ( Has ReadFS sig m
   , Has Diagnostics sig m

@@ -1,6 +1,5 @@
 module Strategy.ApkDatabase (
   discover,
-  findProjects,
   mkProject,
 ) where
 
