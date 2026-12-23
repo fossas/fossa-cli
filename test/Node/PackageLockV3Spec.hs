@@ -67,6 +67,12 @@ namelessWorkspacePackageLockPath = $(mkRelFile "nameless-workspace-package-lock.
 workspaceNameInModulePathLockPath :: Path Rel File
 workspaceNameInModulePathLockPath = $(mkRelFile "ws-name-in-module-path-package-lock.json")
 
+aliasedPackageLockPath :: Path Rel File
+aliasedPackageLockPath = $(mkRelFile "aliased-package-lock.json")
+
+aliasedWorkspacePackageLockPath :: Path Rel File
+aliasedWorkspacePackageLockPath = $(mkRelFile "aliased-workspace-package-lock.json")
+
 spec :: Spec
 spec = do
   currentDir <- runIO getCurrentDir
@@ -87,6 +93,8 @@ spec = do
   checkGraph (graphingFixtureDir </> workspaceNestedModulePackageLockPath) workspaceNestedModulePackageLockGraphSpec
   checkGraph (graphingFixtureDir </> multiLevelVendorLockPath) multiLevelVendorLockGraphSpec
   checkGraph (graphingFixtureDir </> workspaceNameInModulePathLockPath) workspaceNameInModulePathGraphSpec
+  checkGraph (graphingFixtureDir </> aliasedPackageLockPath) aliasedPackageLockGraphSpec
+  checkGraph (graphingFixtureDir </> aliasedWorkspacePackageLockPath) aliasedWorkspacePackageLockGraphSpec
 
   -- Target scoping
   checkGraph (graphingFixtureDir </> fixtureSimplePackageLockPath) simplePackageLockScopingSpec
@@ -470,6 +478,74 @@ workspaceNameInModulePathGraphSpec pkgLockV3 = do
       expectDeps [mkProdDep "tslib@1.14.0", mkProdDep "ui-kit@1.1.0", mkProdDep "tslib@2.8.0"] graph
       expectEdge graph (mkProdDep "ui-kit@1.1.0") (mkProdDep "tslib@2.8.0")
 
+aliasedPackageLockGraphSpec :: PackageLockV3 -> Spec
+aliasedPackageLockGraphSpec pkgLockV3 = do
+  let graph :: Graphing Dependency
+      graph = buildGraph Nothing pkgLockV3
+
+  let hasEdge :: Dependency -> Dependency -> Expectation
+      hasEdge = expectEdge graph
+
+  let hasDep :: Dependency -> Expectation
+      hasDep dep = expectDep dep graph
+
+  describe "buildGraph with aliased dependencies" $ do
+    -- package.json: { "dependencies": { "promise-alias": "npm:is-promise@2.1.0" } }
+    -- packages["node_modules/promise-alias"] = { "name": "is-promise", "version": "2.1.0", ... }
+    it "should report an aliased direct dependency under the entry's name, not the alias" $ do
+      expectDirect
+        [ mkProdDep "is-promise@2.1.0"
+        , mkScopedTypesDep
+        , mkProdDep "parent-pkg@1.0.0"
+        , mkGitForkDep
+        , mkDevDep "dev-real@1.0.0"
+        ]
+        graph
+
+      expectNoDepNamed "promise-alias" graph
+      expectNoDepNamed "my-types" graph
+
+    it "should graph the aliased package's own dependency under the renamed parent" $ do
+      hasDep (mkProdDep "child-dep@1.0.0")
+      hasEdge (mkProdDep "is-promise@2.1.0") (mkProdDep "child-dep@1.0.0")
+
+    it "should resolve a nested aliased entry by its parent's dependency key (the alias), reporting it under its own name" $ do
+      hasDep (mkProdDep "nested-real@3.0.0")
+      hasEdge (mkProdDep "parent-pkg@1.0.0") (mkProdDep "nested-real@3.0.0")
+      expectNoDepNamed "nested-alias" graph
+
+    -- package.json: { "dependencies": { "my-fork": "github:me/real-pkg#abc123" } }
+    -- packages["node_modules/my-fork"] = { "name": "real-pkg", "resolved": "git+ssh://...", ... }
+    -- Only an "npm:" dependency spec denotes an alias; a git/tarball fork's
+    -- differing "name" is not a registry package this project installed,
+    -- so it stays reported under the path-key name.
+    it "should report a non-alias entry (a git-spec dependency) under its path-key name, not its differing \"name\" field" $ do
+      hasDep mkGitForkDep
+      expectNoDepNamed "real-pkg" graph
+
+    -- package.json: { "devDependencies": { "dev-alias": "npm:dev-real@1.0.0" } }
+    -- packages["node_modules/dev-alias"] = { "name": "dev-real", "dev": true, ... }
+    it "should report a dev-only aliased dependency under its entry's name, in the development environment" $ do
+      hasDep (mkDevDep "dev-real@1.0.0")
+      expectNoDepNamed "dev-alias" graph
+
+aliasedWorkspacePackageLockGraphSpec :: PackageLockV3 -> Spec
+aliasedWorkspacePackageLockGraphSpec pkgLockV3 = do
+  let graph :: Graphing Dependency
+      graph = buildGraph Nothing pkgLockV3
+
+  describe "buildGraph with an aliased dependency inside a workspace" $ do
+    -- "packages/ws" (workspace): { "dependencies": { "ws-alias": "npm:ws-real@1.0.0" } }
+    -- packages["packages/ws/node_modules/ws-alias"] = { "name": "ws-real", "version": "1.0.0", ... }
+    it "should resolve the workspace's own alias via its vendored path, reporting it under its entry's name" $ do
+      expectDirect
+        [ mkLinkStubDep "ws-pkg" "packages/ws"
+        , mkProdDep "ws-real@1.0.0"
+        ]
+        graph
+
+      expectNoDepNamed "ws-alias" graph
+
 simplePackageLockScopingSpec :: PackageLockV3 -> Spec
 simplePackageLockScopingSpec pkgLockV3 = do
   describe "buildGraph with target scoping (simple fixture)" $ do
@@ -659,6 +735,32 @@ scopeTo = Just . Set.fromList
 mkLinkStubDep :: Text -> Text -> Dependency
 mkLinkStubDep name path =
   Dependency NodeJSType name Nothing [path] (Set.singleton EnvProduction) mempty
+
+-- | The entry's reported name is a scoped package ("\@types/node"), which
+-- 'mkDep' cannot build from a single \"name\@version\" text (it splits on
+-- \"\@\", which breaks on a leading scope marker), so this is built directly.
+mkScopedTypesDep :: Dependency
+mkScopedTypesDep =
+  Dependency
+    NodeJSType
+    "@types/node"
+    (Just (CEq "18.0.0"))
+    ["https://registry.npmjs.org/@types/node/-/node-18.0.0.tgz"]
+    (Set.singleton EnvProduction)
+    mempty
+
+-- | A non-alias dependency (a git-spec fork) reported under its path-key
+-- name ("my-fork"), with its entry's own git "resolved" location; 'mkDep'
+-- assumes a registry tarball location, so this is built directly.
+mkGitForkDep :: Dependency
+mkGitForkDep =
+  Dependency
+    NodeJSType
+    "my-fork"
+    (Just (CEq "1.0.0"))
+    ["git+ssh://git@github.com/me/real-pkg.git#abc123"]
+    (Set.singleton EnvProduction)
+    mempty
 
 expectNoDepNamed :: Text -> Graphing Dependency -> Expectation
 expectNoDepNamed name graph =
