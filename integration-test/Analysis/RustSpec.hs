@@ -22,6 +22,8 @@ import Control.Algebra (Has)
 import Control.Effect.Lift (Lift, sendIO)
 import Data.Maybe (isJust)
 import Data.String.Conversion (toString)
+import Discovery.Simple (cachedDiscover)
+import Discovery.Walk (walkWithFilters')
 import Path (Abs, Dir, File, Path, mkRelFile, reldir, toFilePath, (</>))
 import Path.IO qualified as PIO
 import Strategy.Cargo qualified as Cargo
@@ -39,7 +41,7 @@ bat :: AnalysisTestFixture (Cargo.CargoProject)
 bat =
   AnalysisTestFixture
     "bat"
-    Cargo.discover
+    (\dir -> cachedDiscover CargoProjectType Cargo.mkProject dir (walkWithFilters' Cargo.discoverVisitor dir))
     LocalEnvironment
     Nothing
     $ FixtureArtifact
@@ -51,7 +53,7 @@ fd :: AnalysisTestFixture (Cargo.CargoProject)
 fd =
   AnalysisTestFixture
     "fd"
-    Cargo.discover
+    (\dir -> cachedDiscover CargoProjectType Cargo.mkProject dir (walkWithFilters' Cargo.discoverVisitor dir))
     LocalEnvironment
     Nothing
     $ FixtureArtifact

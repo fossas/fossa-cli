@@ -1,7 +1,5 @@
 module Strategy.Buildroot (
-  discover,
   discoverVisitor,
-  findProjects,
   mkProject,
   getDeps,
   parseBuildrootRelease,
@@ -10,19 +8,15 @@ module Strategy.Buildroot (
 
 import App.Fossa.Analyze.Types (AnalyzeProject (analyzeProjectStaticOnly), analyzeProject)
 import Control.Effect.Diagnostics (Diagnostics, Has, fatalText)
-import Control.Effect.Reader (Reader)
 import Data.Aeson (ToJSON)
 import Data.Maybe (listToMaybe, mapMaybe)
 import Data.Text (Text)
 import Data.Text qualified as Text
 import Data.Text.Encoding (decodeUtf8With)
 import Data.Text.Encoding.Error (lenientDecode)
-import Discovery.Filters (AllFilters)
-import Discovery.Simple (simpleDiscover)
 import Discovery.Walk (
   WalkStep (WalkContinue, WalkSkipAll),
   findFileNamed,
-  walkWithFilters',
  )
 import Effect.Exec (Exec)
 import Effect.ReadFS (ReadFS, readContentsBSLimit')
@@ -51,12 +45,6 @@ instance ToJSON BuildrootProject
 instance AnalyzeProject BuildrootProject where
   analyzeProject _ = getDeps
   analyzeProjectStaticOnly _ = const $ fatalText "Cannot analyze Buildroot project statically."
-
-discover :: (Has ReadFS sig m, Has Diagnostics sig m, Has (Reader AllFilters) sig m) => Path Abs Dir -> m [DiscoveredProject BuildrootProject]
-discover = simpleDiscover findProjects mkProject BuildrootProjectType
-
-findProjects :: (Has ReadFS sig m, Has Diagnostics sig m, Has (Reader AllFilters) sig m) => Path Abs Dir -> m [BuildrootProject]
-findProjects = walkWithFilters' discoverVisitor
 
 discoverVisitor :: Has ReadFS sig m => Path Abs Dir -> [Path Abs Dir] -> [Path Abs File] -> m ([BuildrootProject], WalkStep)
 discoverVisitor dir _ files =

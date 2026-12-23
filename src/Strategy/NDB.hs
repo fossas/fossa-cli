@@ -1,6 +1,5 @@
 module Strategy.NDB (
   discover,
-  findProjects,
   mkProject,
 ) where
 

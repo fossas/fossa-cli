@@ -3,9 +3,7 @@
 
 module Strategy.Cargo (
   -- * Discovery and project model
-  discover,
   discoverVisitor,
-  findProjects,
   mkProject,
   CargoProject (..),
   getDeps,
@@ -41,9 +39,7 @@ import Data.Maybe (catMaybes, isJust)
 import Data.String.Conversion (toText)
 import Data.Text qualified as Text
 import Diag.Diagnostic (renderDiagnostic)
-import Discovery.Filters (AllFilters)
-import Discovery.Simple (simpleDiscover)
-import Discovery.Walk (WalkStep (WalkContinue, WalkSkipAll), findFileNamed, walkWithFilters')
+import Discovery.Walk (WalkStep (WalkContinue, WalkSkipAll), findFileNamed)
 import Effect.Exec (Exec, execJson, execThrow)
 import Effect.ReadFS (ReadFS, doesFileExist, readContentsToml)
 import GHC.Generics (Generic)
@@ -69,12 +65,6 @@ import Strategy.Cargo.MetadataCmd (
 import Strategy.Cargo.Types (CargoMetadata (..), NodeDepKind (..), NodeDependency (..), Package (..), PackageId (..), Resolve (..), ResolveNode (..), parsePkgId)
 import Toml.Schema qualified
 import Types (Dependency (..), DependencyResults (..), DiscoveredProject (..), DiscoveredProjectType (CargoProjectType), GraphBreadth (Complete), License (License), LicenseResult (LicenseResult, licenseFile, licensesFound), LicenseType (LicenseFile, LicenseSPDX, UnknownType))
-
-discover :: (Has ReadFS sig m, Has Diagnostics sig m, Has (Reader AllFilters) sig m) => Path Abs Dir -> m [DiscoveredProject CargoProject]
-discover = simpleDiscover findProjects mkProject CargoProjectType
-
-findProjects :: (Has ReadFS sig m, Has Diagnostics sig m, Has (Reader AllFilters) sig m) => Path Abs Dir -> m [CargoProject]
-findProjects = walkWithFilters' discoverVisitor
 
 discoverVisitor :: (Has ReadFS sig m) => Path Abs Dir -> [Path Abs Dir] -> [Path Abs File] -> m ([CargoProject], WalkStep)
 discoverVisitor dir _ files = do

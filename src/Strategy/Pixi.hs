@@ -1,5 +1,4 @@
 module Strategy.Pixi (
-  discover,
   discoverVisitor,
   findProjects,
   mkProject,
@@ -16,7 +15,6 @@ import Data.Aeson (ToJSON)
 import Data.Foldable (fold)
 import Data.Text (Text)
 import Discovery.Filters (AllFilters)
-import Discovery.Simple (simpleDiscover)
 import Discovery.Walk (
   WalkStep (WalkContinue, WalkSkipSome),
   findFileNamed,
@@ -33,9 +31,6 @@ import Types (
   DiscoveredProjectType (PixiProjectType),
   GraphBreadth (Complete),
  )
-
-discover :: (Has ReadFS sig m, Has Diagnostics sig m, Has (Reader AllFilters) sig m) => Path Abs Dir -> m [DiscoveredProject PixiProject]
-discover = simpleDiscover findProjects mkProject PixiProjectType
 
 findProjects :: (Has ReadFS sig m, Has Diagnostics sig m, Has (Reader AllFilters) sig m) => Path Abs Dir -> m [PixiProject]
 findProjects = walkWithFilters' discoverVisitor
