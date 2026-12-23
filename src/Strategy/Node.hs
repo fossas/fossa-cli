@@ -33,7 +33,7 @@ import Control.Effect.Diagnostics (
   warnOnErr,
  )
 import Control.Effect.Reader (Reader)
-import Control.Monad (void, when, (<=<))
+import Control.Monad (filterM, void, when, (<=<))
 import Data.Glob (Glob)
 import Data.Glob qualified as Glob
 import Data.List.Extra (singleton)
@@ -84,6 +84,7 @@ import Path (
   (</>),
  )
 import Strategy.Node.Bun.BunLock qualified as BunLock
+import Strategy.Node.Bun.Workspaces (bunWorkspaceMatches, readBunWorkspaces, workspacesEntry)
 import Strategy.Node.Errors (CyclicPackageJson (CyclicPackageJson), MissingNodeLockFile (..), fossaNodeDocUrl, npmLockFileDocUrl, yarnLockfileDocUrl, yarnV2LockfileDocUrl)
 import Strategy.Node.Npm.PackageLock qualified as PackageLock
 import Strategy.Node.Npm.PackageLockV3 qualified as PackageLockV3
@@ -183,7 +184,8 @@ finishProjects collect =
       then -- If the map is empty, we found no JS projects, we return early.
         pure []
       else do
-        globalGraph <- context "Building global workspace graph" $ pure $ buildManifestGraph manifestMap
+        bunRoots <- Set.fromList <$> filterM usesBunLockfile (Map.keys $ Map.filter (not . null . unWorkspaces . packageWorkspaces) manifestMap)
+        globalGraph <- context "Building global workspace graph" $ pure $ buildManifestGraph bunRoots manifestMap
         -- TODO: refactor splitGraph to report which cycle we hit, not just report some unknown cycle
         graphs <- context "Splitting global graph into chunks" $ fromMaybe CyclicPackageJson $ splitGraph globalGraph
         context "Converting graphs to analysis targets" $ traverse (mkProject <=< identifyProjectType) graphs
@@ -476,8 +478,14 @@ loadPackage (Manifest file) = do
     let pnpmGlobs = maybe [] workspaceSpecs pnpmResult
     Just (Manifest file, contents{packageWorkspaces = PkgJsonWorkspaces pnpmGlobs <> packageWorkspaces})
 
-buildManifestGraph :: Map Manifest PackageJson -> PkgJsonGraph
-buildManifestGraph manifestMap = PkgJsonGraph adjmap manifestMap
+-- | Whether the project type of a package.json is Bun's, as
+-- 'identifyProjectType' decides it.
+usesBunLockfile :: (Has ReadFS sig m) => Manifest -> m Bool
+usesBunLockfile (Manifest file) = (== Just BunLockfile) . fmap fst <$> findLockfile file
+
+-- | The roots in the set read their workspaces as Bun does.
+buildManifestGraph :: Set Manifest -> Map Manifest PackageJson -> PkgJsonGraph
+buildManifestGraph bunRoots manifestMap = PkgJsonGraph adjmap manifestMap
   where
     -- Run 'go' on each key/value pair: (file path, parsed contents of that file)
     adjmap :: AM.AdjacencyMap Manifest
@@ -493,11 +501,33 @@ buildManifestGraph manifestMap = PkgJsonGraph adjmap manifestMap
     manifestVertices = AM.vertices $ Map.keys manifestMap
 
     -- For a single package.json, find all direct children (in terms of workspaces).
+    -- Bun 1.5.0 changed how it reads an entry with a backslash, as
+    -- @WorkspaceMap::process_names_array@ shows. A Bun root's entry with a
+    -- backslash also folds what its spelling with @/@ matches, and what Bun
+    -- reads it to list ('bunWorkspaceChildren').
     go :: Manifest -> PackageJson -> AM.AdjacencyMap Manifest
     go path pkgJson =
-      foldr (\g m -> AM.overlay m $ findWorkspaceChildren path g) AM.empty
-        . unWorkspaces
-        $ packageWorkspaces pkgJson
+      let globs = unWorkspaces $ packageWorkspaces pkgJson
+          isBunRoot = Set.member path bunRoots
+          slashSpellings = if isBunRoot then mapMaybe slashSpelling globs else []
+          bunChildren = if isBunRoot then bunWorkspaceChildren path globs else AM.empty
+       in foldr (\g m -> AM.overlay m $ findWorkspaceChildren path g) bunChildren (globs <> slashSpellings)
+
+    -- @workspaces_entry@ reads @packages\\*@ as @packages/*@.
+    slashSpelling :: Glob Rel -> Maybe (Glob Rel)
+    slashSpelling glob =
+      let written = toText glob
+          converted = workspacesEntry written
+       in if converted == written then Nothing else Just (Glob.unsafeGlobRel (toString converted))
+
+    bunWorkspaceChildren :: Manifest -> [Glob Rel] -> AM.AdjacencyMap Manifest
+    bunWorkspaceChildren path@(Manifest root) globs =
+      let workspaces = readBunWorkspaces (directoryComponents (parent root)) (map toText globs)
+       in manifestEdges path . filter (bunWorkspaceMatches workspaces . directoryComponents . parent . unManifest) $ Map.keys manifestMap
+
+    -- The directory's components below the filesystem root.
+    directoryComponents :: Path Abs Dir -> [Text]
+    directoryComponents = map toText . drop 1 . FP.splitDirectories . toFilePath
 
     -- Given a workspace pattern, find all matches in the list of known manifest files.
     -- When found, create edges between the root path and the matching children.
@@ -553,20 +583,38 @@ identifyProjectType ::
   m NodeProject
 identifyProjectType graph = do
   Manifest manifest <- fromEitherShow $ findWorkspaceRootManifest graph
-  let yarnFilePath = parent manifest Path.</> $(mkRelFile "yarn.lock")
-      packageLockPath = parent manifest Path.</> $(mkRelFile "package-lock.json")
-      pnpmLockPath = parent manifest Path.</> $(mkRelFile "pnpm-lock.yaml")
-      bunLockPath = parent manifest Path.</> $(mkRelFile "bun.lock")
-  yarnExists <- doesFileExist yarnFilePath
-  pkgLockExists <- doesFileExist packageLockPath
-  pnpmLockExists <- doesFileExist pnpmLockPath
-  bunLockExists <- doesFileExist bunLockPath
-  pure $ case (yarnExists, pkgLockExists, pnpmLockExists, bunLockExists) of
-    (True, _, _, _) -> Yarn (Manifest yarnFilePath) graph
-    (_, True, _, _) -> NPMLock (Manifest packageLockPath) graph
-    (_, _, True, _) -> Pnpm (Manifest pnpmLockPath) graph
-    (_, _, _, True) -> Bun (Manifest bunLockPath) graph
-    _ -> NPM graph
+  lockfile <- findLockfile manifest
+  pure $ case lockfile of
+    Just (YarnLockfile, path) -> Yarn (Manifest path) graph
+    Just (NpmLockfile, path) -> NPMLock (Manifest path) graph
+    Just (PnpmLockfile, path) -> Pnpm (Manifest path) graph
+    Just (BunLockfile, path) -> Bun (Manifest path) graph
+    Nothing -> NPM graph
+
+data NodeLockfile
+  = YarnLockfile
+  | NpmLockfile
+  | PnpmLockfile
+  | BunLockfile
+  deriving (Eq)
+
+-- | The lockfile beside a package.json that decides its project type, in
+-- order of precedence.
+findLockfile :: (Has ReadFS sig m) => Path Abs File -> m (Maybe (NodeLockfile, Path Abs File))
+findLockfile manifest = go candidates
+  where
+    dir = parent manifest
+    candidates =
+      [ (YarnLockfile, dir Path.</> $(mkRelFile "yarn.lock"))
+      , (NpmLockfile, dir Path.</> $(mkRelFile "package-lock.json"))
+      , (PnpmLockfile, dir Path.</> $(mkRelFile "pnpm-lock.yaml"))
+      , (BunLockfile, dir Path.</> $(mkRelFile "bun.lock"))
+      ]
+    go remaining = case remaining of
+      [] -> pure Nothing
+      candidate@(_, path) : rest -> do
+        exists <- doesFileExist path
+        if exists then pure (Just candidate) else go rest
 
 data NodeProject
   = Yarn Manifest PkgJsonGraph

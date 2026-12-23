@@ -11,7 +11,7 @@ import Data.Map qualified as Map
 import Data.Set qualified as Set
 import Data.Set.NonEmpty (nonEmpty)
 import Data.Tagged (applyTag)
-import DepTypes (DepEnvironment (EnvDevelopment, EnvProduction), Dependency (dependencyEnvironments, dependencyName, dependencyVersion), VerConstraint (CCompatible))
+import DepTypes (DepEnvironment (EnvDevelopment, EnvProduction), Dependency (dependencyEnvironments, dependencyName, dependencyVersion), VerConstraint (CCompatible, CEq))
 import Discovery.Filters (AllFilters (..), comboInclude)
 import Discovery.Walk (walkWithFilters')
 import Graphing qualified
@@ -49,7 +49,7 @@ import Types (
     dependencyManifestFiles
   ),
   DiscoveredProject (DiscoveredProject, projectBuildTargets, projectData, projectPath, projectType),
-  DiscoveredProjectType (NpmProjectType),
+  DiscoveredProjectType (BunProjectType, NpmProjectType),
   FoundTargets (FoundTargets, ProjectWithoutTargets),
   GraphBreadth (Complete, Partial),
   TargetFilter (TypeTarget),
@@ -61,6 +61,7 @@ spec = do
   pkgJsonWorkspaceSpec currDir
   dotslashWorkspaceSpec currDir
   selfLoopWorkspaceSpec currDir
+  bunBackslashWorkspaceSpec currDir
   npmLockAnalysisSpec currDir
   workspaceBuildTargetsSpec currDir
   extractDepListsForTargetsSpec currDir
@@ -234,6 +235,40 @@ selfLoopWorkspaceSpec currDir = describe "Whole-root workspace globs" $ do
       _ ->
         expectationFailure' $
           "expected a single workspace project, got " <> show (length discoveredProjects)
+
+-- | The fixture's bun.lock is from Bun 1.5.0, which reads the root's
+-- @"workspaces": ["packages\\*"]@ as @packages/*@.
+bunBackslashWorkspaceSpec :: Path Abs Dir -> Spec
+bunBackslashWorkspaceSpec currDir = describe "Bun workspace globs with backslashes" $ do
+  let workspaceDir = currDir </> $(mkRelDir "test/Node/testdata/bun-workspace-backslash")
+      rootManifest = Manifest $ workspaceDir </> $(mkRelFile "package.json")
+      memberManifests =
+        [ Manifest $ workspaceDir </> $(mkRelFile "packages/a/package.json")
+        , Manifest $ workspaceDir </> $(mkRelFile "packages/b/package.json")
+        ]
+  it' "Links the members to the root as one Bun project" $ do
+    discoveredProjects <- discover workspaceDir
+    case discoveredProjects of
+      [DiscoveredProject{..}] -> do
+        projectType `shouldBe'` BunProjectType
+        projectPath `shouldBe'` workspaceDir
+        jsonGraph (pkgGraph projectData) `shouldBe'` AM.edges (map (rootManifest,) memberManifests)
+      _ ->
+        expectationFailure' $
+          "expected a single Bun project, got " <> show (map projectType discoveredProjects)
+
+  -- `bun pm ls --all --prod`, less the workspace packages a and b.
+  it' "Reports the packages Bun lists" $ do
+    discoveredProjects <- discover workspaceDir
+    graphs <- traverse (\DiscoveredProject{..} -> dependencyGraph <$> getDeps projectBuildTargets projectData) discoveredProjects
+    let packages = Set.fromList . map (\dep -> (dependencyName dep, dependencyVersion dep)) $ concatMap Graphing.vertexList graphs
+    packages
+      `shouldBe'` Set.fromList
+        [ ("is-number", Just (CEq "6.0.0"))
+        , ("is-number", Just (CEq "7.0.0"))
+        , ("is-odd", Just (CEq "3.0.1"))
+        , ("ms", Just (CEq "2.1.3"))
+        ]
 
 targetSet :: [BuildTarget] -> FoundTargets
 targetSet = maybe ProjectWithoutTargets FoundTargets . nonEmpty . Set.fromList

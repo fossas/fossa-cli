@@ -1,5 +1,9 @@
 # FOSSA CLI Changelog
 
+## Unreleased
+
+- Bun: `"workspaces"` entries with a backslash, such as `"packages\\*"`, also match what Bun 1.5.0 reads them to list and what the same entry written with `/` matches, so those packages are part of the Bun project instead of separate npm projects. ([#1920](https://github.com/fossas/fossa-cli/pull/1920))
+
 ## 3.25.0
 
 - Rust: `fossa analyze` keeps `cargo metadata` as the default dynamic analysis and falls back to static `Cargo.lock` analysis when metadata fails; static-only analysis reads `Cargo.lock` directly and requires an existing lockfile. ([#1855](https://github.com/fossas/fossa-cli/pull/1855))
