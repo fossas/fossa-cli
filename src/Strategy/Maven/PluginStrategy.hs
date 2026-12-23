@@ -40,16 +40,18 @@ import Path (Abs, Dir, File, Path)
 import Strategy.Maven.Common (MavenDependency (..))
 import Strategy.Maven.Plugin (
   Artifact (..),
+  DepGraph,
   DepGraphPlugin,
   Edge (..),
   PluginOutput (..),
   augmentWithDuplicateEdges,
   depGraphPlugin,
   depGraphPluginLegacy,
+  depGraphToPluginOutput,
   execPluginAggregate,
   execPluginVerboseGraph,
   installPlugin,
-  parsePluginOutput,
+  parseAggregateGraph,
   parseVerboseGraphs,
   withUnpackedPlugin,
  )
@@ -94,19 +96,18 @@ analyze closurePoms dir plugin = do
       context "Running plugin to get dependency graph" $
         errCtx MvnPluginExecFailed $
           execPluginAggregate dir tempdir plugin
-      pluginOutput <- parsePluginOutput tempdir
-      pluginOutput' <- recoverDuplicateEdges closurePoms dir plugin pluginOutput
-      context "Building dependency graph" $ pure (buildGraph (Closure.submodulesFromCoordinate closurePoms) pluginOutput')
+      aggregateGraph <- parseAggregateGraph tempdir
+      pluginOutput <- depGraphToPluginOutput <$> recoverDuplicateEdges closurePoms dir plugin aggregateGraph
+      context "Building dependency graph" $ pure (buildGraph (Closure.submodulesFromCoordinate closurePoms) pluginOutput)
   pure (graph, Complete)
 
 -- | Maven's dependency mediation attaches a package shared by several parents
 -- to a single winning parent; the aggregate goal only reports those winning
 -- edges, so a shared transitive dependency looks exclusive to one parent (see
 -- 'Strategy.Maven.Plugin.mavenPluginVerboseGraphCmd'). Recover the omitted
--- edges with a second plugin run and merge them into the parsed output.
+-- edges with a second plugin run and merge them into the aggregate graph.
 --
--- Recovery is best-effort: on any failure the aggregate output is used as-is,
--- which matches the behavior before this step existed.
+-- Recovery is best-effort: on any failure the aggregate graph is used as-is.
 recoverDuplicateEdges ::
   ( CandidateCommandEffs sig m
   , Has ReadFS sig m
@@ -114,16 +115,16 @@ recoverDuplicateEdges ::
   Map PomFile.MavenCoordinate (Path Abs File, PomFile.Pom) ->
   Path Abs Dir ->
   DepGraphPlugin ->
-  PluginOutput ->
-  m PluginOutput
-recoverDuplicateEdges closurePoms dir plugin pluginOutput =
+  DepGraph ->
+  m DepGraph
+recoverDuplicateEdges closurePoms dir plugin aggregateGraph =
   context "Running plugin to recover duplicate-resolved edges" $ do
     recovered <-
       recover $
         warnOnErr DuplicateEdgesNotRecovered $ do
           execPluginVerboseGraph dir plugin
-          augmentWithDuplicateEdges pluginOutput <$> parseVerboseGraphs closurePoms dir
-    pure (Maybe.fromMaybe pluginOutput recovered)
+          augmentWithDuplicateEdges aggregateGraph <$> parseVerboseGraphs closurePoms dir
+    pure (Maybe.fromMaybe aggregateGraph recovered)
 
 data MvnPluginInstallFailed = MvnPluginInstallFailed
 instance ToDiagnostic MvnPluginInstallFailed where
@@ -143,7 +144,7 @@ instance ToDiagnostic DuplicateEdgesNotRecovered where
     let header = "Failed to recover duplicate-resolved dependency edges; transitive dependencies shared between multiple parents may be attributed to only one of them."
     Errata (Just header) [] Nothing
 
--- | The graphs returned by the depgraph plugin look like this:
+-- | Drawn as a tree, the graphs returned by the depgraph plugin look like this:
 --
 -- @
 -- org1:toplevelPackage1:1.0.0:compile
@@ -159,7 +160,7 @@ instance ToDiagnostic DuplicateEdgesNotRecovered where
 --       \- org1:name2:2.0.0:compile
 -- @
 --
--- After building a graph from the text, we do some additional processing. In
+-- After building a graph from the plugin's output, we do some additional processing. In
 -- both cases, we want to remove either the toplevel project name or the
 -- submodule name because these are the users' own packages.
 --
