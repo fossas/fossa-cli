@@ -15,6 +15,7 @@ module Effect.ReadFS (
   readContentsBSLimit,
   readContentsBSLimit',
   readContentsText,
+  readContentsText',
 
   -- * Get current directory
   getCurrentDir,
