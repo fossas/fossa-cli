@@ -73,11 +73,26 @@ layerAnalyzers os onlySystemDeps = do
 
 osDepsAnalyzers :: AnalyzeStaticTaskEffs sig m => OsInfo -> [DiscoverFunc m]
 osDepsAnalyzers osInfo =
-  [ DiscoverFunc (Apk.discover osInfo)
-  , DiscoverFunc (Dpkg.discover osInfo)
-  , DiscoverFunc (BerkeleyDB.discover osInfo)
-  , DiscoverFunc (Sqlite.discover osInfo)
-  , DiscoverFunc (NDB.discover osInfo)
+  [ WalkedFunc
+      AlpineDatabaseProjectType
+      (Apk.discoverVisitor osInfo)
+      (cachedDiscover AlpineDatabaseProjectType Apk.mkProject)
+  , WalkedFunc
+      DpkgDatabaseProjectType
+      (Dpkg.discoverVisitor osInfo)
+      (cachedDiscover DpkgDatabaseProjectType Dpkg.mkProject)
+  , WalkedFunc
+      BerkeleyDBProjectType
+      (BerkeleyDB.discoverVisitor osInfo)
+      (cachedDiscover BerkeleyDBProjectType BerkeleyDB.mkProject)
+  , WalkedFunc
+      SqliteDBProjectType
+      (Sqlite.discoverVisitor osInfo)
+      (cachedDiscover SqliteDBProjectType Sqlite.mkProject)
+  , WalkedFunc
+      NDBProjectType
+      (NDB.discoverVisitor osInfo)
+      (cachedDiscover NDBProjectType NDB.mkProject)
   ]
 
 managedDepsDiscoveryF :: AnalyzeStaticTaskEffs sig m => [DiscoverFunc m]

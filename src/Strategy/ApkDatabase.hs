@@ -1,22 +1,17 @@
 module Strategy.ApkDatabase (
-  discover,
-  findProjects,
+  discoverVisitor,
   mkProject,
 ) where
 
 import App.Fossa.Analyze.Types (AnalyzeProject (analyzeProject, analyzeProjectStaticOnly))
 import Container.OsRelease (OsInfo)
 import Control.Effect.Diagnostics (Diagnostics)
-import Control.Effect.Reader (Reader)
 import Data.Aeson (ToJSON)
 import Data.String.Conversion (toText)
 import Data.Text qualified as Text
-import Discovery.Filters (AllFilters)
-import Discovery.Simple (simpleDiscover)
 import Discovery.Walk (
   WalkStep (WalkContinue),
   findFileNamed,
-  walkWithFilters',
  )
 import Effect.ReadFS (Has, ReadFS)
 import GHC.Generics (Generic)
@@ -41,25 +36,15 @@ instance AnalyzeProject AlpineDatabase where
   analyzeProject _ = getDeps
   analyzeProjectStaticOnly _ = getDeps
 
-discover ::
-  ( Has ReadFS sig m
-  , Has Diagnostics sig m
-  , Has (Reader AllFilters) sig m
-  ) =>
+-- | Per-directory collector for the shared discovery walk.
+discoverVisitor ::
+  Applicative m =>
   OsInfo ->
   Path Abs Dir ->
-  m [DiscoveredProject AlpineDatabase]
-discover osInfo = simpleDiscover (findProjects osInfo) mkProject AlpineDatabaseProjectType
-
-findProjects ::
-  ( Has ReadFS sig m
-  , Has Diagnostics sig m
-  , Has (Reader AllFilters) sig m
-  ) =>
-  OsInfo ->
-  Path Abs Dir ->
-  m [AlpineDatabase]
-findProjects osInfo = walkWithFilters' $ \dir _ files -> do
+  [Path Abs Dir] ->
+  [Path Abs File] ->
+  m ([AlpineDatabase], WalkStep)
+discoverVisitor osInfo dir _ files =
   case findFileNamed "installed" files of
     Nothing -> pure ([], WalkContinue)
     Just file ->

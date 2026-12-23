@@ -670,6 +670,7 @@ test-suite unit-tests
     Container.Docker.OciManifestIndexSpec
     Container.Docker.OciManifestSpec
     Container.Docker.SourceParserSpec
+    Container.OsDepsDiscoverySpec
     Container.OsReleaseSpec
     Container.RegistryApiSpec
     Container.TarballReadFSSpec

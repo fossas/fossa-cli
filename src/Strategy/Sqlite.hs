@@ -4,7 +4,8 @@
 module Strategy.Sqlite (
   SqliteDB (..),
   readSqliteDBPackages,
-  discover,
+  discoverVisitor,
+  mkProject,
 ) where
 
 import App.Fossa.Analyze.Types (AnalyzeProject (analyzeProject, analyzeProjectStaticOnly))
@@ -12,7 +13,6 @@ import Container.OsRelease (OsInfo (..))
 import Control.Algebra (Has)
 import Control.Effect.Diagnostics (Diagnostics, context, warn)
 import Control.Effect.Lift (Lift, sendIO)
-import Control.Effect.Reader (Reader)
 import Data.Aeson (ToJSON)
 import Data.Bifunctor (first)
 import Data.ByteString qualified as BS
@@ -26,9 +26,7 @@ import Data.Text (Text)
 import Data.Text qualified as Text
 import Database.SQLite3 (ColumnIndex (ColumnIndex), StepResult (..), close, columnBlob, columnInt64, finalize, prepare, step)
 import Database.SQLite3 qualified as SQLite
-import Discovery.Filters (AllFilters)
-import Discovery.Simple (simpleDiscover)
-import Discovery.Walk (WalkStep (WalkContinue), findFirstMatchingFile, walkWithFilters')
+import Discovery.Walk (WalkStep (WalkContinue), findFirstMatchingFile)
 import Effect.ReadFS (ReadFS, readContentsBS)
 import GHC.Generics (Generic)
 import Graphing (directs)
@@ -45,28 +43,18 @@ data SqliteDB = SqliteDB
 
 instance ToJSON SqliteDB
 
-discover ::
-  ( Has ReadFS sig m
-  , Has Diagnostics sig m
-  , Has (Reader AllFilters) sig m
-  ) =>
+-- | Per-directory collector for the shared discovery walk.
+discoverVisitor ::
+  Applicative m =>
   OsInfo ->
   Path Abs Dir ->
-  m [DiscoveredProject SqliteDB]
-discover osInfo = simpleDiscover (findProjects osInfo) mkProject SqliteDBProjectType
-
-findProjects ::
-  ( Has ReadFS sig m
-  , Has (Reader AllFilters) sig m
-  , Has Diagnostics sig m
-  ) =>
-  OsInfo ->
-  Path Abs Dir ->
-  m [SqliteDB]
-findProjects osInfo = walkWithFilters' $ \dir _ files -> do
+  [Path Abs Dir] ->
+  [Path Abs File] ->
+  m ([SqliteDB], WalkStep)
+discoverVisitor osInfo dir _ files =
   case findFirstMatchingFile ["Packages.sqlite", "rpmdb.sqlite"] files of
     Nothing -> pure ([], WalkContinue)
-    Just file -> do
+    Just file ->
       if isSupportedPath file
         then pure ([SqliteDB{dbDir = dir, dbFile = file, osInfo = osInfo}], WalkContinue)
         else pure ([], WalkContinue)
