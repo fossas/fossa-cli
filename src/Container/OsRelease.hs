@@ -68,6 +68,7 @@ import Data.Map qualified as Map
 import Data.SemVer qualified as SemVer
 import Data.String.Conversion (ToString (toString), toText)
 import Data.Text (Text)
+import Data.Text qualified as Text
 import Data.Text.Encoding (decodeUtf8With)
 import Data.Text.Encoding.Error (OnDecodeError)
 import Data.Void (Void)
@@ -95,7 +96,7 @@ import Text.Megaparsec (
   some,
   (<|>),
  )
-import Text.Megaparsec.Char (alphaNumChar, char)
+import Text.Megaparsec.Char (alphaNumChar, char, digitChar)
 import Text.Megaparsec.Char.Lexer qualified as Lexer
 
 type Parser = Parsec Void Text
@@ -222,11 +223,18 @@ busyBoxParser = do
     prefix :: Parser Text
     prefix = skipManyTill anySingle (symbol "BusyBox v")
 
+    -- The banner ends the version with a space ("BusyBox v1.34.1 (2022-06-06
+    -- 22:12:17 UTC) multi-call binary"), but the binary also holds strings
+    -- such as "syslogd started: BusyBox v1.37.0" that end it with a NUL byte,
+    -- and in BusyBox 1.37 and later one of those comes first.
     versionText :: Parser Text
-    versionText =
-      takeWhileP
-        (Just "busybox version")
-        (not . (`elem` (" " :: String)))
+    versionText = do
+      major <- digits
+      rest <- many (try (char '.' *> digits))
+      pure $ Text.intercalate "." (major : rest)
+
+    digits :: Parser Text
+    digits = toText <$> some digitChar
 
 -- | Parses older centos distribution for os information.
 --

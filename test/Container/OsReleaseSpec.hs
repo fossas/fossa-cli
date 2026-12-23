@@ -9,6 +9,7 @@ import Container.OsRelease (
   osReleaseParser,
  )
 import Data.Text (Text)
+import Data.Text qualified as Text
 import Data.Void (Void)
 import Test.Hspec (Expectation, Spec, describe, it)
 import Test.Hspec.Megaparsec (shouldParse)
@@ -52,6 +53,9 @@ spec = do
 
     it "should parse busybox release info" $ do
       busyBoxContent `shouldBusyBoxParser` OsInfo "busybox" "1.34.1"
+
+    it "should parse busybox release info when the version ends with a NUL byte" $ do
+      busyBoxNulTerminatedContent `shouldBusyBoxParser` OsInfo "busybox" "1.38.0"
 
 alpine :: Text
 alpine =
@@ -263,3 +267,16 @@ busyBoxContent =
 BusyBox v1.34.1 (2022-06-06 22:12:17 UTC)
 syslogd started: BusyBox v1.34.1
 |]
+
+-- In BusyBox 1.37 and later, the first "BusyBox v" in the binary is syslogd's
+-- startup message, whose version ends with a NUL byte rather than a space.
+busyBoxNulTerminatedContent :: Text
+busyBoxNulTerminatedContent =
+  Text.intercalate
+    "\NUL"
+    [ "/dev/kmsg"
+    , "syslogd started: BusyBox v1.38.0"
+    , "syslogd"
+    , "read from %s"
+    , "BusyBox v1.38.0 (2026-11-03 10:22:51 UTC) multi-call binary."
+    ]
