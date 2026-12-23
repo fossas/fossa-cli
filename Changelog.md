@@ -1,5 +1,9 @@
 # FOSSA CLI Changelog
 
+## Unreleased
+
+- Build: `fossa` is now built with GHC 9.10.3, up from 9.8.4. `fossa --version` reports `compiled with ghc-9.10`. ([#1882](https://github.com/fossas/fossa-cli/pull/1882))
+
 ## 3.25.0
 
 - Rust: `fossa analyze` keeps `cargo metadata` as the default dynamic analysis and falls back to static `Cargo.lock` analysis when metadata fails; static-only analysis reads `Cargo.lock` directly and requires an existing lockfile. ([#1855](https://github.com/fossas/fossa-cli/pull/1855))

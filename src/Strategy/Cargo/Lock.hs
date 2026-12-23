@@ -36,7 +36,7 @@ import Control.Monad (guard, unless)
 import Data.Char qualified as Char
 import Data.Foldable (for_)
 import Data.Function (on)
-import Data.List (dropWhileEnd, find, foldl', intercalate, isPrefixOf, nub, nubBy, sortBy, unsnoc)
+import Data.List (dropWhileEnd, find, intercalate, isPrefixOf, nub, nubBy, sortBy, unsnoc)
 import Data.Map.Strict qualified as Map
 import Data.Maybe (catMaybes, fromMaybe, isJust, isNothing, mapMaybe, maybeToList)
 import Data.SemVer (fromText)
