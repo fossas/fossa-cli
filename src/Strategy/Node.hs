@@ -36,7 +36,6 @@ import Control.Effect.Reader (Reader)
 import Control.Monad (filterM, void, when, (<=<))
 import Data.Glob (Glob)
 import Data.Glob qualified as Glob
-import Data.List (partition)
 import Data.List.Extra (singleton)
 import Data.Map (Map, toList)
 import Data.Map.Strict qualified as Map
@@ -85,7 +84,7 @@ import Path (
   (</>),
  )
 import Strategy.Node.Bun.BunLock qualified as BunLock
-import Strategy.Node.Bun.Workspaces (BunWorkspaces, bunListsWorkspace, readBunWorkspaces)
+import Strategy.Node.Bun.Workspaces (bunWorkspaceMatches, readBunWorkspaces, workspacesEntry)
 import Strategy.Node.Errors (CyclicPackageJson (CyclicPackageJson), MissingNodeLockFile (..), fossaNodeDocUrl, npmLockFileDocUrl, yarnLockfileDocUrl, yarnV2LockfileDocUrl)
 import Strategy.Node.Npm.PackageLock qualified as PackageLock
 import Strategy.Node.Npm.PackageLockV3 qualified as PackageLockV3
@@ -502,31 +501,29 @@ buildManifestGraph bunRoots manifestMap = PkgJsonGraph adjmap manifestMap
     manifestVertices = AM.vertices $ Map.keys manifestMap
 
     -- For a single package.json, find all direct children (in terms of workspaces).
-    -- Bun 1.5.0 changed how it reads an entry with a backslash, so a Bun root
-    -- reads those entries as Bun does. Its other entries match as before.
+    -- Bun 1.5.0 changed how it reads an entry with a backslash, as
+    -- @WorkspaceMap::process_names_array@ shows. A Bun root's entry with a
+    -- backslash also folds what its spelling with @/@ matches, and what Bun
+    -- reads it to list ('bunWorkspaceChildren').
     go :: Manifest -> PackageJson -> AM.AdjacencyMap Manifest
     go path pkgJson =
       let globs = unWorkspaces $ packageWorkspaces pkgJson
-          (bunGlobs, otherGlobs) =
-            if Set.member path bunRoots
-              then partition (Text.elem '\\' . toText) globs
-              else ([], globs)
-       in foldr (\g m -> AM.overlay m $ findWorkspaceChildren path g) (bunWorkspaceChildren path globs bunGlobs) otherGlobs
+          isBunRoot = Set.member path bunRoots
+          slashSpellings = if isBunRoot then mapMaybe slashSpelling globs else []
+          bunChildren = if isBunRoot then bunWorkspaceChildren path globs else AM.empty
+       in foldr (\g m -> AM.overlay m $ findWorkspaceChildren path g) bunChildren (globs <> slashSpellings)
 
-    bunWorkspaceChildren :: Manifest -> [Glob Rel] -> [Glob Rel] -> AM.AdjacencyMap Manifest
-    bunWorkspaceChildren path@(Manifest root) globs bunGlobs =
-      if null bunGlobs
-        then AM.empty
-        else
-          let workspaces = readBunWorkspaces (directoryComponents (parent root)) (map toText globs)
-           in manifestEdges path . filter (isBunWorkspace workspaces) $ Map.keys manifestMap
+    -- @workspaces_entry@ reads @packages\\*@ as @packages/*@.
+    slashSpelling :: Glob Rel -> Maybe (Glob Rel)
+    slashSpelling glob =
+      let written = toText glob
+          converted = workspacesEntry written
+       in if converted == written then Nothing else Just (Glob.unsafeGlobRel (toString converted))
 
-    -- @WorkspaceMap::process_names_array@ (Bun 1.5.0) skips a package.json
-    -- without a "name".
-    isBunWorkspace :: BunWorkspaces -> Manifest -> Bool
-    isBunWorkspace workspaces candidate@(Manifest file) =
-      let named = maybe False (not . Text.null) $ packageName =<< Map.lookup candidate manifestMap
-       in named && bunListsWorkspace workspaces (directoryComponents (parent file))
+    bunWorkspaceChildren :: Manifest -> [Glob Rel] -> AM.AdjacencyMap Manifest
+    bunWorkspaceChildren path@(Manifest root) globs =
+      let workspaces = readBunWorkspaces (directoryComponents (parent root)) (map toText globs)
+       in manifestEdges path . filter (bunWorkspaceMatches workspaces . directoryComponents . parent . unManifest) $ Map.keys manifestMap
 
     -- The directory's components below the filesystem root.
     directoryComponents :: Path Abs Dir -> [Text]

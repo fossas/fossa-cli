@@ -3,15 +3,18 @@ module Bun.WorkspacesSpec (
 ) where
 
 import Data.Foldable (foldl', for_)
+import Data.List (sort)
 import Data.Text (Text)
 import Data.Text qualified as Text
-import Strategy.Node.Bun.Workspaces (bunListsWorkspace, readBunWorkspaces)
+import Strategy.Node.Bun.Workspaces (bunWorkspaceMatches, readBunWorkspaces)
 import Test.Hspec (Spec, describe, it, shouldBe)
 
 -- | A root package.json's @workspaces@ entries, the directories with a named
 -- package.json, and the workspaces that Bun 1.5.0's @bun install@ wrote to
 -- bun.lock for that layout on Linux. The root is a directory named "project",
--- and the directories are relative to it.
+-- and the directories are relative to it. Bun's glob matcher (@unescape@ in
+-- src/glob/matcher.rs) reads @\\b@, @\\n@, @\\r@ and @\\t@ as a backspace, a
+-- newline, a carriage return and a tab.
 data BunCase = BunCase
   { entries :: [Text]
   , directories :: [Text]
@@ -42,9 +45,6 @@ bunCases =
   , BunCase ["apps/\\*"] ["apps/*", "apps/other"] ["apps/*"]
   , BunCase ["packages\\..\\a"] ["a", "packages/a"] ["a"]
   , BunCase ["tools\\..\\pkgs\\*"] ["pkgs/a", "tools/pkgs/a"] ["pkgs/a"]
-  , BunCase ["packages\\*", "!packages\\b"] ["packages/a", "packages/b"] ["packages/a"]
-  , BunCase ["packages\\*"] ["packages/.tmpl", "packages/a"] ["packages/a"]
-  , BunCase ["build\\*"] ["build/CMakeFiles", "build/a"] ["build/a"]
   , BunCase ["packages\\+(a|b)"] ["packages/a", "packages/b", "packages/c"] ["packages/a", "packages/b"]
   , BunCase ["pkgs\\x+(a|b)y"] ["pkgs/xaby", "pkgs/xy", "pkgs/xcy"] ["pkgs/xaby"]
   , BunCase ["pkgs\\*(a)"] ["pkgs/a", "pkgs/aa", "pkgs/b"] ["pkgs/a", "pkgs/aa"]
@@ -64,30 +64,57 @@ bunCases =
   , BunCase ["pkgs\\x{a..c..2}"] ["pkgs/xa", "pkgs/xb", "pkgs/xc"] ["pkgs/xa", "pkgs/xc"]
   , BunCase ["pkgs\\.*"] ["pkgs/.hidden", "pkgs/a"] ["pkgs/.hidden"]
   , BunCase [".config\\*"] [".config/a", "config/b"] [".config/a"]
-  , BunCase ["pkgs\\**\\.d"] ["pkgs/a/.d", "pkgs/.d", "pkgs/.h/.d"] ["pkgs/a/.d", "pkgs/.d"]
-  , BunCase ["build\\**"] ["build/a", "build/CMakeFiles/x", "build/.git/y", "build/node_modules/z"] ["build/a"]
-  , BunCase ["node_modules\\*"] ["node_modules/a"] []
   , BunCase ["pkgs\\*\\..\\b"] ["pkgs/a", "pkgs/b"] ["pkgs/b"]
   , BunCase ["..\\shared"] ["../shared", "packages/a"] ["../shared"]
   , BunCase ["..\\**"] ["../sib", "../sib/x", "packages/a"] ["../sib", "../sib/x", "packages/a"]
   , BunCase ["..\\project\\packages\\*", "!packages\\b"] ["packages/a", "packages/b"] ["packages/a", "packages/b"]
-  , BunCase ["..\\project\\packages\\*", "!../project/packages/b"] ["packages/a", "packages/b"] ["packages/a"]
-  , BunCase ["pkgs\\*", "!pkgs/b"] ["pkgs/a", "pkgs/b"] ["pkgs/a"]
-  , BunCase ["pkgs\\*", "!pkgs/**"] ["pkgs/a", "pkgs/b"] []
-  , BunCase ["pkgs\\**", "!pkgs\\a"] ["pkgs/a", "pkgs/a/b", "pkgs/c"] ["pkgs/a/b", "pkgs/c"]
-  , BunCase ["pkgs\\*", "!pkgs\\a*"] ["pkgs/a", "pkgs/ab", "pkgs/b"] ["pkgs/b"]
-  , BunCase ["pkgs\\*", "!pkgs\\.b"] ["pkgs/a", "pkgs/.b", "pkgs/x"] ["pkgs/a", "pkgs/x"]
-  , BunCase ["pkgs\\*", "!pkgs/[!a]"] ["pkgs/a", "pkgs/b", "pkgs/c"] ["pkgs/a"]
-  , BunCase ["pkgs\\*", "!pkgs/{a,b}"] ["pkgs/a", "pkgs/b", "pkgs/c"] ["pkgs/c"]
   , BunCase ["pkgs\\a*", "!pkgs\\ab", "pkgs\\ab"] ["pkgs/a", "pkgs/ab", "pkgs/ac"] ["pkgs/a", "pkgs/ab", "pkgs/ac"]
   , BunCase ["!!pkgs\\*"] ["pkgs/a"] ["pkgs/a"]
+  , BunCase ["pkgs/a\\b*"] ["pkgs/abx"] []
+  , BunCase ["pkgs/a\\n*"] ["pkgs/anx"] []
+  , BunCase ["pkgs/a\\t*"] ["pkgs/a\tx", "pkgs/atx"] ["pkgs/a\tx"]
+  , BunCase ["pkgs/[\\n]*"] ["pkgs/\nx", "pkgs/nx"] ["pkgs/\nx"]
+  , BunCase ["pkgs/[\\b]*"] ["pkgs/bx", "pkgs/x"] []
+  , BunCase ["pkgs/\\a*"] ["pkgs/ax"] ["pkgs/ax"]
+  , BunCase ["pkgs\\**", "!pkgs/\\t*"] ["pkgs/tools"] ["pkgs/tools"]
+  , BunCase ["pkgs\\**", "!pkgs/[\\b]"] ["pkgs/a", "pkgs/b"] ["pkgs/a", "pkgs/b"]
+  , BunCase [".\\*", "!lib\\bin"] ["app", "libbin"] ["app", "libbin"]
+  ]
+
+-- | Layouts in which Bun leaves out directories that a glob walks to: those
+-- that a @!@ entry excludes, dot directories, and @node_modules@, @.git@ and
+-- @CMakeFiles@. Each comes with the directories that fossa folds into the Bun
+-- project although Bun does not list them, as it does for the same entries
+-- written with @/@.
+excludingCases :: [(BunCase, [Text])]
+excludingCases =
+  [ (BunCase ["packages\\*", "!packages\\b"] ["packages/a", "packages/b"] ["packages/a"], ["packages/b"])
+  , (BunCase ["packages\\*"] ["packages/.tmpl", "packages/a"] ["packages/a"], ["packages/.tmpl"])
+  , (BunCase ["build\\*"] ["build/CMakeFiles", "build/a"] ["build/a"], ["build/CMakeFiles"])
+  , (BunCase ["pkgs\\**\\.d"] ["pkgs/a/.d", "pkgs/.d", "pkgs/.h/.d"] ["pkgs/a/.d", "pkgs/.d"], ["pkgs/.h/.d"])
+  , (BunCase ["build\\**"] ["build/a", "build/CMakeFiles/x", "build/.git/y", "build/node_modules/z"] ["build/a"], ["build/CMakeFiles/x", "build/.git/y", "build/node_modules/z"])
+  , (BunCase ["node_modules\\*"] ["node_modules/a"] [], ["node_modules/a"])
+  , (BunCase ["..\\project\\packages\\*", "!../project/packages/b"] ["packages/a", "packages/b"] ["packages/a"], ["packages/b"])
+  , (BunCase ["pkgs\\*", "!pkgs/b"] ["pkgs/a", "pkgs/b"] ["pkgs/a"], ["pkgs/b"])
+  , (BunCase ["pkgs\\*", "!pkgs/**"] ["pkgs/a", "pkgs/b"] [], ["pkgs/a", "pkgs/b"])
+  , (BunCase ["pkgs\\**", "!pkgs\\a"] ["pkgs/a", "pkgs/a/b", "pkgs/c"] ["pkgs/a/b", "pkgs/c"], ["pkgs/a"])
+  , (BunCase ["pkgs\\*", "!pkgs\\a*"] ["pkgs/a", "pkgs/ab", "pkgs/b"] ["pkgs/b"], ["pkgs/a", "pkgs/ab"])
+  , (BunCase ["pkgs\\*", "!pkgs\\.b"] ["pkgs/a", "pkgs/.b", "pkgs/x"] ["pkgs/a", "pkgs/x"], ["pkgs/.b"])
+  , (BunCase ["pkgs\\*", "!pkgs/[!a]"] ["pkgs/a", "pkgs/b", "pkgs/c"] ["pkgs/a"], ["pkgs/b", "pkgs/c"])
+  , (BunCase ["pkgs\\*", "!pkgs/{a,b}"] ["pkgs/a", "pkgs/b", "pkgs/c"] ["pkgs/c"], ["pkgs/a", "pkgs/b"])
   ]
 
 spec :: Spec
-spec = describe "bunListsWorkspace" $
+spec = describe "bunWorkspaceMatches" $ do
   for_ bunCases $ \BunCase{entries, directories, bunWorkspaces} ->
-    it ("lists the workspaces Bun finds for " <> show entries) $
-      filter (bunListsWorkspace (readBunWorkspaces root entries) . resolve) directories `shouldBe` bunWorkspaces
+    it ("matches the workspaces Bun finds for " <> show entries) $
+      matching entries directories `shouldBe` sort bunWorkspaces
+  for_ excludingCases $ \(BunCase{entries, directories, bunWorkspaces}, alsoFolded) ->
+    it ("matches the workspaces Bun finds for " <> show entries <> ", and those Bun leaves out") $
+      matching entries directories `shouldBe` sort (bunWorkspaces <> alsoFolded)
+
+matching :: [Text] -> [Text] -> [Text]
+matching entries = sort . filter (bunWorkspaceMatches (readBunWorkspaces root entries) . resolve)
 
 root :: [Text]
 root = ["tmp", "project"]

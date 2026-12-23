@@ -11,31 +11,31 @@ Find files named `bun.lock` with a corresponding `package.json` file.
 
 The packages that the root `package.json` lists in `"workspaces"` belong to the
 Bun project, rather than being reported as separate projects. Bun 1.5.0 changed
-how it reads an entry with a backslash, and the CLI reads such an entry as
-Bun 1.5.0 does on macOS and Linux:
+how it reads an entry with a backslash. For a Bun project, such an entry
+lists the directories that Bun 1.5.0 on macOS and Linux reads it to list, the
+directories that the same entry written with `/` lists, and, as before, the
+directories whose names match it as written, such as `packages\extra` for
+`"packages\\*"`:
 
 - An entry without a `/` can separate directories with backslashes, so
   `"packages\\*"` is the same as `"packages/*"`. If a backslash in it comes
   before a bracket, brace, `?`, `!`, `,`, `|`, `)`, a space or another
   backslash, every backslash in it is an escape instead.
 - A backslash in any other glob escapes the next character, so
-  `"apps/\\[id\\]/*"` matches `apps/[id]/web`.
+  `"apps/\\[id\\]/*"` matches `apps/[id]/web`. As in Bun, `\\b`, `\\n`, `\\r`
+  and `\\t` stand for a backspace, a newline, a carriage return and a tab.
 - An entry without glob syntax is a path, and its backslashes are separators,
-  so `"apps/web\\admin"` is `apps/web/admin`. A `*` in it is part of the name.
+  so `"apps/web\\admin"` is `apps/web/admin`. A `*` in it is part of the name,
+  so `"apps/\\*"` lists only the directory `apps/*`.
 - A glob can use `*`, `**`, `?`, brackets such as `[a-c]`, braces such as
   `{web,api}` or `{1..3}`, and extglobs such as `+(a|b)`.
 - A `..` removes the directory before it, and a leading `..` leaves the root,
   so `"..\\shared"` lists the `shared` directory next to the root.
-- A glob doesn't match a directory whose name starts with `.` unless that part
-  of the glob starts with `.`, or any directory named `node_modules`, `.git`
-  or `CMakeFiles`.
-- An entry that starts with `!`, with a backslash or not, excludes the
-  directories that these globs match. It is matched against the path the glob
-  walked, so `"!packages/b"` doesn't exclude `"..\\project\\packages\\*"`'s
-  `../project/packages/b`. It doesn't exclude a directory listed by its path.
-- A `package.json` without a `"name"` is not a workspace, and is reported as
-  its own project, as is any other package that these entries don't make a
-  workspace.
+- Bun leaves out some directories that a glob matches: those that a `!` entry
+  excludes, those whose `package.json` has no `"name"`, those whose name starts
+  with a `.` that the glob doesn't spell out, and `node_modules`, `.git` and
+  `CMakeFiles`. They are part of the
+  Bun project all the same, as they are for an entry written with `/`.
 - An absolute entry lists nothing.
 
 Entries without a backslash, and the `"workspaces"` of npm, Yarn and pnpm

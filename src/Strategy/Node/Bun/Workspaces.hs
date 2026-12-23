@@ -1,26 +1,32 @@
--- | How Bun 1.5.0 reads the @workspaces@ entries of a root package.json that
--- have a backslash, which is what 1.5.0 changed.
+-- | Which directories a Bun root's @workspaces@ entries with a backslash
+-- fold into the Bun project. Bun 1.5.0 changed how it reads a backslash.
 --
 -- Follows @WorkspaceMap::process_names_array@ in Bun 1.5.0
 -- (@src/install/lockfile/Package/WorkspaceMap.rs@), as Bun on macOS and Linux
 -- runs it. It reads each entry with @workspaces_entry@
 -- (@src/install/PackageManager/workspace_selection.rs@). An entry that
 -- 'detectGlobSyntax' calls a glob is walked with Bun's @GlobWalker@
--- (@src/glob/GlobWalker.rs@), unless it starts with @!@ and so goes to
--- @NegatedWorkspaces@. Any other entry is a path after @from_portable@
--- (@src/paths/portable.rs@).
+-- (@src/glob/GlobWalker.rs@), and any other entry is a path after
+-- @from_portable@ (@src/paths/portable.rs@).
+--
+-- Bun then leaves out some of the directories that a glob walks to: those that
+-- a @!@ entry excludes, those whose package.json has no @"name"@, dot
+-- directories, and @node_modules@, @.git@ and @CMakeFiles@. These are folded
+-- here all the same, as they are for the same entry written with @/@. fossa
+-- reads the Bun project's packages from bun.lock, so a folded directory adds no
+-- packages, whereas a directory left out would be its own npm project.
 module Strategy.Node.Bun.Workspaces (
   BunWorkspaces,
   readBunWorkspaces,
-  bunListsWorkspace,
+  bunWorkspaceMatches,
+  workspacesEntry,
 ) where
 
 import Control.Monad (guard)
 import Data.Char (isAsciiLower, isAsciiUpper, isDigit, ord)
 import Data.Foldable (foldl')
-import Data.List (isPrefixOf, tails)
-import Data.Maybe (fromMaybe, mapMaybe)
-import Data.String.Conversion (toString, toText)
+import Data.List (stripPrefix, tails)
+import Data.Maybe (fromMaybe, isJust, mapMaybe)
 import Data.Text (Text)
 import Data.Text qualified as Text
 import Data.Void (Void)
@@ -38,53 +44,52 @@ import Text.Megaparsec (
   parseMaybe,
   satisfy,
   some,
+  takeRest,
   takeWhileP,
   try,
   (<|>),
  )
 import Text.Megaparsec.Char (char, string)
-import Text.Megaparsec.Char.Lexer (decimal)
+import Text.Megaparsec.Char.Lexer (decimal, signed)
 
 type Parser = Parsec Void Text
 
--- | A root's @workspaces@ entries as Bun 1.5.0 reads them: the directories
--- that its backslash entries list, by path or by glob, and the @!@ entries.
--- Directories are lists of components below the filesystem root.
+-- | The directories that a root's backslash entries list by path, and the
+-- globs that they walk. Directories are lists of components below the
+-- filesystem root.
 data BunWorkspaces = BunWorkspaces
   { workspaceRoot :: [Text]
   , listedDirs :: [[Text]]
   , walkedGlobs :: [WalkedGlob]
-  , negatedGlobs :: [Pattern]
   }
 
--- | Reads the entries of the root in the given directory. Only the entries
--- with a backslash list workspaces here, but every @!@ entry excludes the
--- directories that those globs match.
+-- | Reads the entries of the root in the given directory. Entries without a
+-- backslash, and the @!@ entries that @NegatedWorkspaces::take@ keeps from the
+-- walk, list nothing here, and a @!@ entry excludes nothing.
 readBunWorkspaces :: [Text] -> [Text] -> BunWorkspaces
 readBunWorkspaces root written =
   BunWorkspaces
     { workspaceRoot = root
     , listedDirs = mapMaybe listedDir listing
     , walkedGlobs = mapMaybe walkedGlob listing
-    , negatedGlobs = concatMap negated kept
     }
   where
-    kept = filter (`notElem` ["", ".", "./", ".\\"]) written
-    listing = filter (Text.elem '\\') kept
+    listing = map workspacesEntry $ filter isListing written
+
+    isListing :: Text -> Bool
+    isListing entry = Text.elem '\\' entry && even (Text.length (Text.takeWhile (== '!') entry))
 
     listedDir :: Text -> Maybe [Text]
     listedDir entry = do
-      let converted = workspacesEntry entry
-      guard . not $ detectGlobSyntax converted
-      segments <- relativeSegments $ fromPortable converted
+      guard . not $ detectGlobSyntax entry
+      segments <- relativeSegments $ fromPortable entry
       let (climbs, rest) = span (== "..") (normalizeSegments segments)
       pure $ take (length root - length climbs) root <> rest
 
     walkedGlob :: Text -> Maybe WalkedGlob
     walkedGlob entry = do
-      let converted = workspacesEntry entry
-      guard $ detectGlobSyntax converted && not (snd (stripNegations entry))
-      segments <- relativeSegments converted
+      guard $ detectGlobSyntax entry
+      segments <- relativeSegments entry
       -- The pattern is @Path::join(&[user_pattern, b"package.json"])@. The walk
       -- goes up for each leading @..@, and then reads the directory at each
       -- component, even one without glob syntax.
@@ -92,69 +97,32 @@ readBunWorkspaces root written =
       pure
         WalkedGlob
           { walkBase = take (length root - length climbs) root
-          , walkClimbs = climbs
           , walkComponents = zipWith readComponent components (map (Text.intercalate "/") (tails components))
           }
-
-    -- @NegatedWorkspaces::take@: @!a\\.b@ can mean @a/.b@ or @a.b@, so it
-    -- excludes both. @NegatedWorkspaces::push@ trims them.
-    negated :: Text -> [Pattern]
-    negated entry = case stripNegations entry of
-      (glob, True) ->
-        -- @NegatedWorkspaces::excludes@: @dir/**@ excludes @dir@ too.
-        let globs = map trimNegated $ if workspacesEntry glob == glob then [glob] else [workspacesEntry glob, glob]
-         in mapMaybe readPattern $ globs <> mapMaybe (Text.stripSuffix "/**") globs
-      _ -> []
-
-    trimNegated :: Text -> Text
-    trimNegated glob =
-      let stripped = stripDotSlashes glob
-          trimmed = Text.dropWhileEnd (`elem` ['/', '\\']) stripped
-       in if Text.null trimmed then Text.take 1 stripped else trimmed
-
-    stripDotSlashes :: Text -> Text
-    stripDotSlashes glob = maybe glob stripDotSlashes (Text.stripPrefix "./" glob)
 
     -- fossa doesn't read an absolute entry.
     relativeSegments :: Text -> Maybe [Text]
     relativeSegments text = if Text.isPrefixOf "/" text then Nothing else Just (Text.splitOn "/" text)
 
--- | Whether Bun makes a directory a workspace of the root, given that the
--- directory's package.json has a @"name"@, as @process_workspace_name@
--- requires. A directory listed by its path is always a workspace. A glob's
--- match is one unless a @!@ entry matches the path that the walk reports.
-bunListsWorkspace :: BunWorkspaces -> [Text] -> Bool
-bunListsWorkspace BunWorkspaces{workspaceRoot, listedDirs, walkedGlobs, negatedGlobs} dir =
-  dir /= workspaceRoot && (dir `elem` listedDirs || any (maybe False (not . excluded) . walkTo dir) walkedGlobs)
+-- | Whether a directory, other than the root, is one that a backslash entry
+-- lists by its path or that one of their globs walks to.
+bunWorkspaceMatches :: BunWorkspaces -> [Text] -> Bool
+bunWorkspaceMatches BunWorkspaces{workspaceRoot, listedDirs, walkedGlobs} dir =
+  dir /= workspaceRoot && (dir `elem` listedDirs || any walksTo walkedGlobs)
   where
-    excluded :: Text -> Bool
-    excluded path = any (`matchesPattern` path) negatedGlobs
+    walksTo :: WalkedGlob -> Bool
+    walksTo WalkedGlob{walkBase, walkComponents} =
+      maybe False (walks walkComponents . (<> ["package.json"])) $ stripPrefix walkBase dir
 
--- | A glob as the walk reads it: it starts in the 'walkBase' directory, which
--- it reports as the @..@s of 'walkClimbs', and matches each component below
--- it in turn.
+-- | A glob as the walk reads it: it starts in the 'walkBase' directory and
+-- matches each component below it in turn.
 data WalkedGlob = WalkedGlob
   { walkBase :: [Text]
-  , walkClimbs :: [Text]
   , walkComponents :: [Component]
   }
 
--- | The path that a glob's walk reports for the package.json in a directory,
--- without the file name.
-walkTo :: [Text] -> WalkedGlob -> Maybe Text
-walkTo dir WalkedGlob{walkBase, walkClimbs, walkComponents} = do
-  below <- stripListPrefix walkBase dir
-  guard $ walks walkComponents (below <> ["package.json"])
-  pure . Text.intercalate "/" $ walkClimbs <> below
-  where
-    stripListPrefix :: [Text] -> [Text] -> Maybe [Text]
-    stripListPrefix prefix path = if prefix `isPrefixOf` path then Just (drop (length prefix) path) else Nothing
-
--- | A component of a pattern, and its text.
-data Component = Component Text ComponentMatch
-
 -- | @SyntaxHint@: how the walk matches a name against a component.
-data ComponentMatch
+data Component
   = Exactly Text
   | AnyName
   | AnyDirectories
@@ -167,16 +135,15 @@ data ComponentMatch
 -- of a @*.js@ one, as written, escapes included.
 readComponent :: Text -> Text -> Component
 readComponent text fromHere =
-  Component text $
-    if not (hasSpecialSyntax text)
-      then Exactly text
-      else case text of
-        "*" -> AnyName
-        "**" -> AnyDirectories
-        _ ->
-          if Text.isPrefixOf "*." text && not (Text.any (`elem` ("[{?*(" :: String)) (Text.drop 2 fromHere))
-            then EndsWith (Text.drop 1 text)
-            else maybe MatchesNothing Matches (readPattern text)
+  if not (hasSpecialSyntax text)
+    then Exactly text
+    else case text of
+      "*" -> AnyName
+      "**" -> AnyDirectories
+      _ ->
+        if Text.isPrefixOf "*." text && not (Text.any (`elem` ("[{?*(" :: String)) (Text.drop 2 fromHere))
+          then EndsWith (Text.drop 1 text)
+          else maybe MatchesNothing Matches (readPattern text)
 
 -- | @GlobWalker::check_special_syntax@ reads an escaped token as syntax too.
 hasSpecialSyntax :: Text -> Bool
@@ -191,39 +158,26 @@ hasExtglobPrefix text = maybe False hasExtglob (parseMaybe (many globChar <* eof
       _ : rest -> hasExtglob rest
       [] -> False
 
--- | @GlobWalker::match_pattern_impl@ and @match_pattern_dir@: names in
--- @node_modules@, @.git@ and @CMakeFiles@ are skipped, a name that starts with
--- @.@ only matches a component that starts with @.@, and @**@ doesn't go
--- into such a directory.
+-- | @GlobWalker::match_pattern_impl@ and @match_pattern_dir@, without the
+-- names that Bun's walk skips.
 walks :: [Component] -> [Text] -> Bool
 walks components names = case (components, names) of
   ([], []) -> True
-  (Component _ AnyDirectories : rest, _) ->
+  (AnyDirectories : rest, _) ->
     walks rest names || case names of
-      name : more -> not (ignored name || Text.isPrefixOf "." name) && walks components more
+      _ : more -> walks components more
       [] -> False
   (component : rest, name : more) -> takes component name && walks rest more
   _ -> False
   where
-    ignored :: Text -> Bool
-    ignored = (`elem` ["node_modules", ".git", "CMakeFiles"])
-
     takes :: Component -> Text -> Bool
-    takes (Component text how) name =
-      not (ignored name)
-        && (not (Text.isPrefixOf "." name) || Text.isPrefixOf "." text)
-        && case how of
-          Exactly literal -> literal == name
-          AnyName -> True
-          AnyDirectories -> True
-          EndsWith suffix -> Text.isSuffixOf suffix name
-          Matches glob -> matchesPattern glob name
-          MatchesNothing -> False
-
-stripNegations :: Text -> (Text, Bool)
-stripNegations written =
-  let (negations, glob) = Text.span (== '!') written
-   in (glob, odd (Text.length negations))
+    takes component name = case component of
+      Exactly literal -> literal == name
+      AnyName -> True
+      AnyDirectories -> True
+      EndsWith suffix -> Text.isSuffixOf suffix name
+      Matches glob -> matchesPattern glob name
+      MatchesNothing -> False
 
 -- | Drops empty and @.@ segments, and lets @..@ remove the segment before it.
 -- A @..@ with nothing before it stays.
@@ -351,7 +305,7 @@ patternP = do
     pieceP :: Bool -> Parser (Piece, Bool)
     pieceP startsSegment =
       choice
-        [ (,False) . Literal <$> (char '\\' *> option '\\' anySingle)
+        [ (,False) . Literal <$> (char '\\' *> option '\\' (unescape <$> anySingle))
         , (,False) <$> try (extglobP startsSegment)
         , (,False) <$> try (braceP startsSegment)
         , (,False) <$> try classP
@@ -417,7 +371,17 @@ patternP = do
       pure (low, high)
 
     classCharP :: Parser Char
-    classCharP = (char '\\' *> anySingle) <|> anySingle
+    classCharP = (char '\\' *> (unescape <$> anySingle)) <|> anySingle
+
+-- | @unescape@ and @get_unicode@ in matcher.rs: the character that a @\\@
+-- before it stands for.
+unescape :: Char -> Char
+unescape c = case c of
+  'b' -> '\b'
+  'n' -> '\n'
+  'r' -> '\r'
+  't' -> '\t'
+  _ -> c
 
 -- | @Sequence::read@
 braceSequenceP :: Parser BraceSequence
@@ -431,48 +395,42 @@ braceSequenceP = try letters <|> numbers
       pure $ BraceSequence (toInteger (ord from)) (toInteger (ord to)) step Letters
 
     numbers = do
-      (fromWritten, from) <- match signedNumber
-      (toWritten, to) <- string ".." *> match signedNumber
+      (fromWritten, from) <- match minusNumber
+      (toWritten, to) <- string ".." *> match minusNumber
       step <- stepP
       eof
       let width = if isPadded fromWritten || isPadded toWritten then max (Text.length fromWritten) (Text.length toWritten) else 0
       pure . BraceSequence from to step $ Numbers width (max (Text.length fromWritten) (Text.length toWritten))
 
     stepP :: Parser Integer
-    stepP = option 1 (string ".." *> (max 1 . abs <$> signedNumber))
+    stepP = option 1 (string ".." *> (max 1 . abs <$> minusNumber))
+
+    -- The @number@ of @Sequence::read@ takes a @-@ but, unlike 'signed', no @+@.
+    minusNumber :: Parser Integer
+    minusNumber = option id (negate <$ char '-') <*> decimal
 
     isPadded :: Text -> Bool
-    isPadded text = case toString (fromMaybe text (Text.stripPrefix "-" text)) of
-      '0' : next : _ -> isDigit next
-      _ -> False
-
--- | A @-@ and digits.
-signedNumber :: Parser Integer
-signedNumber = option id (negate <$ char '-') <*> decimal
+    isPadded = isJust . parseMaybe (optional (char '-') *> char '0' *> satisfy isDigit *> takeRest :: Parser Text)
 
 isAsciiLetter :: Char -> Bool
 isAsciiLetter c = isAsciiLower c || isAsciiUpper c
 
 -- | @Sequence::has@: whether the text is spelled like a value of the sequence.
-sequenceHas :: BraceSequence -> String -> Bool
+sequenceHas :: BraceSequence -> Text -> Bool
 sequenceHas braces text = case sequenceOf braces of
-  Letters -> case text of
-    [c] -> c /= '\\' && sequenceHasValue braces (toInteger (ord c))
+  Letters -> case Text.uncons text of
+    Just (c, "") -> c /= '\\' && sequenceHasValue braces (toInteger (ord c))
     _ -> False
   Numbers width _ -> fromMaybe False $ do
-    value <- parseMaybe (signedNumber <* eof) (toText text)
-    let digits = fromMaybe text (stripCharPrefix '-' text)
-        zeros = min (length (takeWhile (== '0') digits)) (length digits - 1)
-    guard . not $ isPrefixOf "0" digits && length digits > 1 && length text /= width
+    -- Rust's @parse::<i64>@ takes a @+@ or a @-@.
+    value <- parseMaybe (signed (pure ()) decimal <* eof :: Parser Integer) text
+    let digits = fromMaybe text (Text.stripPrefix "-" text)
+        zeros = min (Text.length (Text.takeWhile (== '0') digits)) (Text.length digits - 1)
+    guard . not $ Text.isPrefixOf "0" digits && Text.length digits > 1 && Text.length text /= width
     pure $
       sequenceHasValue braces value
-        && not (value == 0 && length digits < length text)
-        && (if zeros == 0 then length text >= width else length text == width)
-  where
-    stripCharPrefix :: Char -> String -> Maybe String
-    stripCharPrefix c chars = case chars of
-      x : rest -> if x == c then Just rest else Nothing
-      [] -> Nothing
+        && not (value == 0 && Text.length digits < Text.length text)
+        && (if zeros == 0 then Text.length text >= width else Text.length text == width)
 
 sequenceHasValue :: BraceSequence -> Integer -> Bool
 sequenceHasValue BraceSequence{sequenceFrom, sequenceTo, sequenceStep} value =
@@ -488,23 +446,23 @@ sequenceLongest braces = case sequenceOf braces of
 
 -- | @r#match@ with @Dots::Match@: @*@, @?@ and @!(a)@ don't match a @/@.
 matchesPattern :: Pattern -> Text -> Bool
-matchesPattern (Pattern negated pieces) text = matchPieces pieces (toString text) null /= negated
+matchesPattern (Pattern negated pieces) text = matchPieces pieces text Text.null /= negated
 
 -- | Whether the pieces match the start of the text, and the continuation
 -- matches what they leave.
-matchPieces :: [Piece] -> String -> (String -> Bool) -> Bool
+matchPieces :: [Piece] -> Text -> (Text -> Bool) -> Bool
 matchPieces pieces text continue = case pieces of
   [] -> continue text
   piece : rest -> matchPiece piece text (\after -> matchPieces rest after continue)
 
-matchPiece :: Piece -> String -> (String -> Bool) -> Bool
+matchPiece :: Piece -> Text -> (Text -> Bool) -> Bool
 matchPiece piece text continue = case piece of
   Literal c -> takesChar (== c)
   AnyChar -> takesChar (/= '/')
   Class negated ranges -> takesChar (\c -> any (\(low, high) -> low <= c && c <= high) ranges /= negated)
   Star -> any continue (inSegment text)
   Globstar -> continue text || any continue (afterSeparators text)
-  GlobstarEnd -> any continue (tails text)
+  GlobstarEnd -> any continue (Text.tails text)
   Group One alternatives -> anyAlternative alternatives text continue
   Group Optional alternatives -> continue text || anyAlternative alternatives text continue
   Group ZeroOrMore alternatives -> continue text || repeatFrom alternatives text
@@ -514,32 +472,31 @@ matchPiece piece text continue = case piece of
   Group NoneOf alternatives -> any continue (inSegment text) && not (anyAlternative alternatives text continue)
   Sequence braces ->
     (sequenceHasNothing braces && continue text)
-      || any (\n -> let (taken, rest) = splitAt n text in length taken == n && sequenceHas braces taken && continue rest) [1 .. sequenceLongest braces]
+      || any (\n -> let (taken, rest) = Text.splitAt n text in Text.length taken == n && sequenceHas braces taken && continue rest) [1 .. sequenceLongest braces]
   where
     takesChar :: (Char -> Bool) -> Bool
-    takesChar accepts = case text of
-      c : rest -> accepts c && continue rest
-      [] -> False
+    takesChar accepts = maybe False (\(c, rest) -> accepts c && continue rest) (Text.uncons text)
 
-    anyAlternative :: [[Piece]] -> String -> (String -> Bool) -> Bool
+    anyAlternative :: [[Piece]] -> Text -> (Text -> Bool) -> Bool
     anyAlternative alternatives from after = any (\alternative -> matchPieces alternative from after) alternatives
 
     -- A group repeats only after it has taken a character.
-    repeatFrom :: [[Piece]] -> String -> Bool
+    repeatFrom :: [[Piece]] -> Text -> Bool
     repeatFrom alternatives from =
       anyAlternative alternatives from $ \after ->
-        continue after || (length after < length from && repeatFrom alternatives after)
+        continue after || (Text.length after < Text.length from && repeatFrom alternatives after)
 
-    inSegment :: String -> [String]
+    -- The text with none to all of the characters of its first segment taken.
+    inSegment :: Text -> [Text]
     inSegment chars =
-      chars : case chars of
-        c : rest -> if c == '/' then [] else inSegment rest
-        [] -> []
+      let (name, rest) = Text.break (== '/') chars
+       in map (<> rest) (Text.tails name)
 
-    afterSeparators :: String -> [String]
-    afterSeparators chars = case break (== '/') chars of
-      (_, _ : rest) -> rest : afterSeparators rest
-      _ -> []
+    -- The text after each of its @/@s.
+    afterSeparators :: Text -> [Text]
+    afterSeparators chars = case Text.uncons (Text.dropWhile (/= '/') chars) of
+      Just (_, rest) -> rest : afterSeparators rest
+      Nothing -> []
 
 -- | @Sequence::has_nothing@: bash expands the @\\@ in a range like @{A..z}@
 -- to nothing.
