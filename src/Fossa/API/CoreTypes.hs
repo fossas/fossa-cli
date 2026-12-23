@@ -39,6 +39,7 @@ import Data.Aeson (
   withObject,
   withText,
   (.:),
+  (.:!),
   (.:?),
   (.?=),
  )
@@ -136,6 +137,8 @@ data ReleaseGroupRelease = ReleaseGroupRelease
   { releaseGroupReleaseId :: Int
   , releaseGroupReleaseTitle :: Text
   , releaseGroupReleaseProjects :: [ReleaseProject]
+  , releaseGroupReleaseScanned :: Bool
+  -- ^ FOSSA checks a new release for vulnerabilities shortly after it's created.
   }
   deriving (Eq, Ord, Show)
 
@@ -145,6 +148,8 @@ instance FromJSON ReleaseGroupRelease where
       <$> obj .: "id"
       <*> obj .: "title"
       <*> obj .: "projects"
+      -- This is null until that check finishes.
+      <*> ((/= Just Null) <$> obj .:! "dependency_count")
 
 data ReleaseProject = ReleaseProject
   { releaseProjectLocator :: Text

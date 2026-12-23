@@ -9,10 +9,11 @@ import Control.Exception (SomeException (SomeException))
 import Data.Aeson (ToJSON, object, toJSON, (.=))
 import Data.String.Conversion (toText)
 import Data.Text (Text)
+import Data.Typeable (Typeable)
 import Errata (Errata (..))
 
 -- | A class of diagnostic types that can be rendered in a user-friendly way
-class ToDiagnostic a where
+class Typeable a => ToDiagnostic a where
   renderDiagnostic :: a -> Errata
 
 instance ToDiagnostic Text where

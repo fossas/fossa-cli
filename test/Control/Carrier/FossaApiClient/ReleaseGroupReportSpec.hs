@@ -4,29 +4,32 @@ module Control.Carrier.FossaApiClient.ReleaseGroupReportSpec (spec) where
 
 import App.Fossa.Config.Report (ReportOutputFormat (..))
 import App.Fossa.Report.Attribution (Attribution)
+import App.Types (LocatorType (LocatorTypeOther), ProjectRevision (..))
 import Control.Carrier.Debug (IgnoreDebugC, ignoreDebug)
 import Control.Carrier.Diagnostics (DiagnosticsC, runDiagnostics)
 import Control.Carrier.FossaApiClient (FossaApiClientC, runFossaApiClient)
+import Control.Carrier.FossaApiClient.Internal.FossaAPIV1 (isTemporaryFailure)
 import Control.Carrier.Stack (StackC, runStack)
-import Control.Concurrent.Async (wait, withAsync)
-import Control.Effect.FossaApiClient (getJobStatus, getReleaseGroupReport, queueReleaseGroupReport)
+import Control.Concurrent.Async (withAsync)
+import Control.Effect.FossaApiClient (getJobStatus, getLatestBuild, getReleaseGroupReleases, getReleaseGroupReport, queueReleaseGroupReport)
 import Control.Exception (bracket)
 import Data.Aeson (eitherDecode, eitherDecodeStrict, toJSON)
 import Data.ByteString (ByteString)
 import Data.ByteString.Char8 qualified as BS
-import Data.Foldable (for_)
+import Data.Foldable (for_, traverse_)
+import Data.IORef (IORef, modifyIORef', newIORef, readIORef)
 import Data.String.Conversion (encodeUtf8, toString, toText)
 import Data.Text (Text)
 import Diag.Result (Result (..), renderFailure)
 import Effect.Logger (renderIt)
-import Fossa.API.CoreTypes (JobStatus (..), JobToken (..), QueuedReport (..), ReportId (..))
+import Fossa.API.CoreTypes (JobStatus (..), JobToken (..), QueuedReport (..), ReleaseGroupRelease (..), ReportId (..))
 import Fossa.API.Types (ApiOpts (apiOptsUri))
 import Network.HTTP.Types (Query, decodePath)
 import Network.Socket (Family (AF_INET), SockAddr (SockAddrInet), Socket, SocketType (Stream), accept, bind, close, defaultProtocol, listen, socket, socketPort, tupleToHostAddress)
 import Network.Socket.ByteString (recv, sendAll)
 import ResultUtil (assertOnSuccess, expectFailure)
 import Test.Fixtures qualified as Fixtures
-import Test.Hspec (Spec, describe, it, shouldBe, shouldContain, shouldMatchList, shouldNotContain)
+import Test.Hspec (Spec, describe, it, shouldBe, shouldContain, shouldMatchList, shouldNotContain, shouldReturn)
 import Text.RawString.QQ (r)
 import Text.URI (mkURI)
 
@@ -39,16 +42,18 @@ callWith responses call =
     listen listener 1
     port <- socketPort listener
     uri <- mkURI $ "http://127.0.0.1:" <> toText (show port)
-    withAsync (traverse (respond listener) responses) $ \server -> do
+    received <- newIORef []
+    withAsync (traverse_ (respond listener received) responses) $ \_ -> do
       result <- runStack . runDiagnostics . ignoreDebug $ runFossaApiClient Fixtures.apiOpts{apiOptsUri = Just uri} call
-      close listener
-      requests <- wait server
-      pure (result, requests)
+      requests <- readIORef received
+      pure (result, reverse requests)
   where
-    respond :: Socket -> ByteString -> IO ByteString
-    respond listener response =
-      bracket (fst <$> accept listener) close $ \client ->
-        recv client 65536 <* sendAll client response
+    respond :: Socket -> IORef [ByteString] -> ByteString -> IO ()
+    respond listener received response =
+      bracket (fst <$> accept listener) close $ \client -> do
+        request <- recv client 65536
+        modifyIORef' received (request :)
+        sendAll client response
 
 ok :: ByteString -> ByteString
 ok = httpResponse "200 OK" []
@@ -93,7 +98,24 @@ spec = describe "Release group reports" $ do
                           , ("dependencyInfoOptions[]", Just "DependencyPaths")
                           ]
 
-  describe "waiting" $ do
+    it "sends the request only once, because each one starts a report" $ do
+      (result, requests) <- callWith [httpResponse "502 Bad Gateway" [] "", ok queued] $ queueReleaseGroupReport 11 22 ReportJson
+      expectFailure result
+      length requests `shouldBe` 1
+
+  describe "waiting for scans" $ do
+    for_ [("archive", "example", "archive+42/example$123"), ("git", "github.com/example/project", "git+github.com/example/project$123")] $ \(fetcher, name, locator) ->
+      it ("asks for a project of type " <> toString fetcher <> " by its locator") $ do
+        let revision = ProjectRevision{projectName = name, projectRevision = "123", projectBranch = Nothing, projectGitRemote = Nothing}
+        (_, requests) <- callWith [ok "{\"organizationId\":42}", ok "{}"] $ getLatestBuild revision (LocatorTypeOther fetcher)
+        map (fst . target) (drop 1 requests) `shouldBe` [["api", "cli", locator, "latest_build"]]
+
+    for_ [("null", False), ("0", True)] $ \(count, scanned) ->
+      it ("reads a dependency count of " <> show count <> " as scanned: " <> show scanned) $ do
+        (result, _) <- callWith [ok $ "[{\"id\":22,\"title\":\"release\",\"projects\":[],\"dependency_count\":" <> count <> "}]"] $ getReleaseGroupReleases 11
+        assertOnSuccess result $ \_ releases -> map releaseGroupReleaseScanned releases `shouldBe` [scanned]
+
+  describe "waiting for the report" $ do
     let statusOf body = fst <$> callWith [ok body] (getJobStatus $ JobToken "job")
         expectStatus status body = statusOf body >>= \result -> assertOnSuccess result $ \_ actual -> actual `shouldBe` status
 
@@ -108,6 +130,19 @@ spec = describe "Release group reports" $ do
 
     it "fails on a status it doesn't know" $
       statusOf "{\"jobs\":{\"job\":{\"status\":\"paused\"}}}" >>= expectFailure
+
+    let isTemporary response = isTemporaryFailure . fst <$> callWith [response] (getJobStatus $ JobToken "job")
+    for_
+      [ ("a dropped connection", "", True)
+      , ("a response that's cut short", "HTTP/1.1 200 OK\r\nContent-Length: 99\r\n\r\n{", True)
+      , ("a 429", httpResponse "429 Too Many Requests" [] "", True)
+      , ("a 503", httpResponse "503 Service Unavailable" [] "", True)
+      , ("a 401", httpResponse "401 Unauthorized" [] "", False)
+      , ("a 403", httpResponse "403 Forbidden" [] "", False)
+      ]
+      $ \(failure, response, temporary) ->
+        it ((if temporary then "counts " else "doesn't count ") <> failure <> " as temporary") $
+          isTemporary response `shouldReturn` temporary
 
   describe "downloading" $ do
     let download format responses = callWith responses $ getReleaseGroupReport (ReportId "report") format

@@ -73,7 +73,7 @@ cliParser =
     <*> optional Common.releaseGroupTitleOpts
     <*> optional Common.releaseGroupReleaseTitleOpts
     <*> optional (strOption (applyFossaStyle <> long "format" <> helpDoc formatHelp))
-    <*> optional (option auto (applyFossaStyle <> long "timeout" <> stringToHelpDoc "Duration to wait for the report (in seconds)"))
+    <*> optional (option auto (applyFossaStyle <> long "timeout" <> stringToHelpDoc "Duration to wait for the scans and the report (in seconds)"))
   where
     formatHelp :: Maybe (Doc AnsiStyle)
     formatHelp = Just . formatDoc $ vsep ["Output the report in the specified format", boldItalicized "Formats: " <> styledReportOutputFormats]

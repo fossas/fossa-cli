@@ -51,6 +51,7 @@ module Control.Carrier.FossaApiClient.Internal.FossaAPIV1 (
   FossaPublicFacingError (..),
   SignInPageResponse (..),
   checkForSignInPage,
+  isTemporaryFailure,
 
   -- * Reachability
   getReachabilityContentSignedUrl,
@@ -128,12 +129,13 @@ import Container.Types qualified as NativeContainer
 import Control.Algebra (type (:+:))
 import Control.Carrier.Empty.Maybe (Empty, EmptyC, runEmpty)
 import Control.Effect.Debug (Debug, debugLog)
-import Control.Effect.Diagnostics (Diagnostics, ToDiagnostic (..), context, errCtx, fatal, fatalText, fromMaybeText, tagError, warnOnErr, (<||>))
+import Control.Effect.Diagnostics (Diagnostics, ToDiagnostic (..), context, errCtx, fatal, fatalOnSomeException', fatalText, fromMaybeText, tagError, warnOnErr, (<||>))
 import Control.Effect.Empty (empty)
 import Control.Effect.Lift (Lift, sendIO)
-import Control.Exception (Exception (displayException), SomeException, evaluate, fromException, toException)
+import Control.Exception (Exception (displayException), SomeException, evaluate, fromException, toException, try)
 import Control.Monad (void, when)
 import Control.Monad.IO.Class (MonadIO (..))
+import Control.Retry (limitRetries)
 import Data.Aeson (
   FromJSON (parseJSON),
   KeyValue ((.=)),
@@ -157,7 +159,9 @@ import Data.Maybe (catMaybes, fromMaybe)
 import Data.String.Conversion (decodeUtf8, encodeUtf8, toStrict, toString, toText)
 import Data.Text (Text)
 import Data.Text qualified as Text
+import Data.Typeable (cast)
 import Data.Word (Word64, Word8)
+import Diag.Result (ErrGroup (..), ErrWithStack (..), Result (..), SomeErr (..))
 import Effect.Logger (
   AnsiStyle,
   Doc,
@@ -204,11 +208,12 @@ import Fossa.API.CoreTypes qualified as CoreTypes
 import Network.HTTP.Client (responseStatus)
 import Network.HTTP.Client qualified as C
 import Network.HTTP.Client qualified as HTTP
+import Network.HTTP.Client.Internal qualified as HTTP (Manager (mRetryableException))
 import Network.HTTP.Req (
   DELETE (DELETE),
   GET (GET),
   HttpBody (..),
-  HttpConfig (httpConfigAltManager, httpConfigCheckResponse),
+  HttpConfig (httpConfigAltManager, httpConfigCheckResponse, httpConfigRetryPolicy),
   HttpException (..),
   LbsResponse,
   MonadHttp (..),
@@ -239,6 +244,7 @@ import Network.HTTP.Req qualified as Req
 import Network.HTTP.Req.Extra (httpConfigRetryTimeouts)
 import Network.HTTP.Types (statusCode)
 import Network.HTTP.Types qualified as HTTP
+import Network.TLS (TLSError (Error_Protocol), TLSException (HandshakeFailed))
 import Parse.XML (FromXML (..), child, parseXML, xmlErrorPretty)
 import Path (File, Path, Rel, toFilePath)
 import Srclib.Types (
@@ -380,7 +386,10 @@ uploadWithFirstPartyUrl baseurl = baseurl /: "api" /: "builds" /: "custom_with_f
 -- | This renders an organization + locator into a path piece for the fossa API
 renderLocatorUrl :: OrgId -> Locator -> Text
 renderLocatorUrl orgId Locator{..} =
-  locatorFetcher <> "+" <> toText (show orgId) <> "/" <> normalizeGitProjectName locatorProject <> "$" <> fromMaybe "" locatorRevision
+  locatorFetcher <> "+" <> organization <> normalizeGitProjectName locatorProject <> "$" <> fromMaybe "" locatorRevision
+  where
+    -- Git locators are the only ones without an organization.
+    organization = if locatorFetcher == "git" then "" else toText (show orgId) <> "/"
 
 -- | The fossa backend treats http git locators in a specific way for the issues and builds endpoints.
 -- This normalizes a project name to conform to what the API expects
@@ -898,6 +907,35 @@ mangleError err = case errWithoutSensitiveInfo of
   where
     errWithoutSensitiveInfo :: HttpException
     errWithoutSensitiveInfo = redactSensitiveInfoFromException err
+
+-- | Whether an API call failed because the connection dropped or the server was
+-- busy, so the same call could work if it's made again.
+isTemporaryFailure :: Result a -> Bool
+isTemporaryFailure = \case
+  Success _ _ -> False
+  Failure _ (ErrGroup _ _ _ _ _ errs) -> any (\(ErrWithStack _ (SomeErr err)) -> maybe False isTemporary $ cast err) errs
+  where
+    isTemporary :: FossaError -> Bool
+    isTemporary = \case
+      StatusCodeError _ res -> isTemporaryStatus $ responseStatus res
+      BackendPublicFacingError status _ -> isTemporaryStatus status
+      ProxyConnectError _ _ _ status -> isTemporaryStatus status
+      InternalException exception -> case fromException exception of
+        -- The server's TLS setup is the problem, like a certificate that isn't trusted.
+        Just (HandshakeFailed Error_Protocol{}) -> False
+        _ -> True
+      ResponseTimeoutError{} -> True
+      ConnectionTimeoutError{} -> True
+      ConnectionFailureError{} -> True
+      ConnectionClosedError{} -> True
+      NoResponseDataError{} -> True
+      IncompleteHeadersError{} -> True
+      InvalidChunkHeadersError{} -> True
+      ResponseBodyTooShortError{} -> True
+      _ -> False
+
+    isTemporaryStatus :: HTTP.Status -> Bool
+    isTemporaryStatus status = statusCode status `elem` [408, 429, 502, 503, 504, 524, 598, 599]
 
 -- Render the request and the response.
 renderRequestResponse :: HTTP.Request -> HTTP.Response a -> Doc AnsiStyle
@@ -2042,14 +2080,21 @@ queueReleaseGroupReport ::
   Int ->
   ReportOutputFormat ->
   m CoreTypes.QueuedReport
-queueReleaseGroupReport apiOpts releaseGroupId releaseId format = fossaReq $ do
+queueReleaseGroupReport apiOpts releaseGroupId releaseId format = do
   (baseUrl, baseOpts) <- useApiOpts apiOpts
+  config <- setMgrFromReader
   -- FOSSA emails the report unless the delivery is "download".
   let opts = baseOpts <> "delivery" =: ("download" :: Text) <> releaseGroupReportOpts format
+      -- FOSSA starts another report each time it gets this request.
+      sendOnce =
+        config
+          { httpConfigRetryPolicy = limitRetries 0
+          , httpConfigAltManager = (\mgr -> mgr{HTTP.mRetryableException = const False}) <$> httpConfigAltManager config
+          }
   resp <-
-    context "Queueing release group report" $
-      req GET (releaseGroupReportURLEndpoint baseUrl releaseGroupId releaseId format) NoReqBody jsonResponse opts
-  pure (responseBody resp)
+    context "Queueing release group report" . sendIO . try . Req.runReq sendOnce $
+      Req.req GET (releaseGroupReportURLEndpoint baseUrl releaseGroupId releaseId format) NoReqBody jsonResponse opts
+  responseBody <$> tagError mangleError resp
 
 jobStatusURLEndpoint :: Url 'Https -> Url 'Https
 jobStatusURLEndpoint baseUrl = baseUrl /: "api" /: "jobs" /: "status"
@@ -2076,7 +2121,8 @@ getReleaseGroupReport ::
 getReleaseGroupReport apiOpts (CoreTypes.ReportId reportId) format = fossaReq $ do
   (baseUrl, baseOpts) <- useApiOpts apiOpts
   resp <-
-    context "Downloading release group report" $
+    -- The HTTP client doesn't handle a connection that drops partway through the report.
+    fatalOnSomeException' InternalException "Downloading release group report" $
       reqCb GET (baseUrl /: "attribution" /: reportId) NoReqBody lbsResponse (baseOpts <> "download" =: True) (pure . withoutKeyOnRedirect)
   -- FOSSA redirects to a stored report, and answers with a web page when there isn't one.
   let landed = HTTP.path . HTTP.getOriginalRequest $ Req.toVanillaResponse resp
