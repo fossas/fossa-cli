@@ -48,8 +48,8 @@ runDiscovery ::
 runDiscovery = Diag.runDiagnosticsIO . diagToDebug . stickyLogStack . withEmptyStack
 
 -- | A 'DiscoverFunc' prepared for the shared discovery walk: its broadcast
--- consumer(s) (empty for strategies that still discover themselves) and a
--- discovery action that reads the strategy's collected projects.
+-- consumer and a discovery action that reads the strategy's collected
+-- projects.
 data PreparedEntry d where
   PreparedEntry ::
     ( AnalyzeProject p
@@ -75,31 +75,28 @@ prepare ::
   ) =>
   DiscoverFunc (DiscoveryM m) ->
   DiscoveryM m (PreparedEntry (DiscoveryM m))
-prepare dscover = case dscover of
-  DiscoverFunc f -> pure (PreparedEntry [] f)
-  WalkedFunc projectType visitor finalize -> do
-    sink <- sendIO (newIORef (Right ([] :: [[raw]], [] :: [Text])))
-    let msg = "Error discovering projects for " <> projectTypeToText projectType
-        -- Read the sink in the strategy finalizer: a failure recorded during
-        -- the walk makes this throw (see 'accumulateConsumer'), so
-        -- 'withDiscoveredProjects' renders it at ERROR severity and discards
-        -- the whole strategy — the pre-broadcast all-or-nothing contract.
-        collect = do
-          state <- sendIO (readIORef sink)
-          case state of
-            Left e -> fatalText e
-            Right (projects, warns) -> do
-              -- The consumer threads' own diagnostics die with their results;
-              -- the rendered per-directory warnings rode the sink instead.
-              -- Re-emitting them here surfaces them through this strategy's
-              -- Result, exactly where the per-strategy walk's warnings rendered.
-              traverse_ warn warns
-              pure (concat (reverse projects))
-    pure
-      (PreparedEntry [accumulateConsumer projectType msg sink visitor] $ \dir -> finalize dir collect)
+prepare (WalkedFunc projectType visitor finalize) = do
+  sink <- sendIO (newIORef (Right ([] :: [[raw]], [] :: [Text])))
+  let msg = "Error discovering projects for " <> projectTypeToText projectType
+      -- Read the sink in the strategy finalizer: a failure recorded during
+      -- the walk makes this throw (see 'accumulateConsumer'), so
+      -- 'withDiscoveredProjects' renders it at ERROR severity and discards
+      -- the whole strategy — the pre-broadcast all-or-nothing contract.
+      collect = do
+        state <- sendIO (readIORef sink)
+        case state of
+          Left e -> fatalText e
+          Right (projects, warns) -> do
+            -- The consumer threads' own diagnostics die with their results;
+            -- the rendered per-directory warnings rode the sink instead.
+            -- Re-emitting them here surfaces them through this strategy's
+            -- Result, exactly where the per-strategy walk's warnings rendered.
+            traverse_ warn warns
+            pure (concat (reverse projects))
+  pure
+    (PreparedEntry [accumulateConsumer projectType msg sink visitor] $ \dir -> finalize dir collect)
 
--- | The broadcast consumer(s) a prepared entry contributes to the shared walk:
--- empty for strategies that still discover themselves, one 'accumulateConsumer'
--- for those driven by the walk.
+-- | The broadcast consumer a prepared entry contributes to the shared walk:
+-- one 'accumulateConsumer' driving the strategy's visitor.
 entryConsumers :: PreparedEntry d -> [WalkConsumer () d]
 entryConsumers (PreparedEntry cs _) = cs

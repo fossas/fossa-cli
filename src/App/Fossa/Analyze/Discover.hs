@@ -6,9 +6,7 @@ module App.Fossa.Analyze.Discover (
 
 import App.Fossa.Analyze.Types (AnalyzeProject, DiscoverTaskEffs)
 import App.Fossa.Config.Analyze (AnalysisTacticTypes (..))
-import Control.Effect.Reader (Has, Reader)
 import Data.Aeson qualified as Aeson
-import Discovery.Filters (AllFilters)
 import Discovery.Simple (cachedDiscover, cachedDiscoverWith)
 import Discovery.Walk (WalkStep)
 import Path (Abs, Dir, File, Path)
@@ -247,15 +245,6 @@ discoverFuncsFor tactics =
 --       [forall a. (AnalyzeProject a, ToJSON a) =>
 --          Path Abs Dir -> m [DiscoveredProject a]]
 data DiscoverFunc m where
-  -- | Strategy that has not (yet) been migrated to the shared walk: it
-  -- discovers projects itself, starting from the given directory.
-  DiscoverFunc ::
-    ( AnalyzeProject a
-    , Aeson.ToJSON a
-    , Has (Reader AllFilters) sig m
-    ) =>
-    (Path Abs Dir -> m [DiscoveredProject a]) ->
-    DiscoverFunc m
   -- | Strategy whose per-directory visitor is driven over the shared discovery
   -- walk ("Discovery.Walk.Stream.walkStream", fanned out to one consumer per
   -- strategy by "Discovery.Walk.Broadcast.withWalkBroadcast"), so the tree is
