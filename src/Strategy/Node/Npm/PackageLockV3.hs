@@ -15,7 +15,7 @@ module Strategy.Node.Npm.PackageLockV3 (
 
 import Control.Algebra (Has)
 import Control.Effect.Diagnostics (Diagnostics, context)
-import Control.Monad (unless, when)
+import Control.Monad (mfilter, unless, when)
 import Data.Aeson (
   FromJSON (parseJSON),
   FromJSONKey (fromJSONKey),
@@ -139,7 +139,11 @@ instance FromJSON PackageName where
 
 -- | Describes package and it's dependencies.
 data PackageLockV3Package = PackageLockV3Package
-  { plV3PkgVersion :: Maybe Text
+  { plV3PkgName :: Maybe Text
+  -- ^ The entry's own \"name\" field: npm writes it on root and workspace
+  -- entries, and on a node_modules entry whose installed package name
+  -- differs from its folder name.
+  , plV3PkgVersion :: Maybe Text
   , plV3PkgResolved :: NpmLockV3Resolved
   , plV3PkgDependencies :: Map PackageName Text
   , plV3PkgDevDependencies :: Map PackageName Text
@@ -153,7 +157,8 @@ data PackageLockV3Package = PackageLockV3Package
 instance FromJSON PackageLockV3Package where
   parseJSON = withObject "PackageLockV3Package" $ \obj ->
     PackageLockV3Package
-      <$> obj .:? "version"
+      <$> obj .:? "name"
+      <*> obj .:? "version"
       <*> obj .:? "resolved" .!= (NpmLockV3Resolved Nothing)
       <*> obj .:? "dependencies" .!= mempty
       <*> obj .:? "devDependencies" .!= mempty
@@ -316,14 +321,8 @@ buildGraph selectedPaths pkgLockV3 = pruneIfScoped . run . evalGrapher $ do
         when (isSelected PackageLockV3Root) $ do
           let directDeps :: [PackagePath]
               directDeps =
-                map toTopLevelPackage $
-                  concatMap
-                    Map.keys
-                    [ plV3PkgDependencies pkgMetadata
-                    , plV3PkgDevDependencies pkgMetadata
-                    , plV3PkgPeerDependencies pkgMetadata
-                    , plV3PkgOptionalDependencies pkgMetadata
-                    ]
+                map (resolveEdgeTarget PackageLockV3Root) $
+                  concatMap Map.keys (edgeDepMaps PackageLockV3Root pkgMetadata)
 
           let resolvedDeps :: [Dependency]
               resolvedDeps = resolveDirectDeps PackageLockV3Root directDeps
@@ -356,14 +355,8 @@ buildGraph selectedPaths pkgLockV3 = pruneIfScoped . run . evalGrapher $ do
         when (isSelected (PackageLockV3WorkSpace workspaceRootPath)) $ do
           let directDeps :: [PackagePath]
               directDeps =
-                map (vendoredPathElseTopLevelPath workspaceRootPath) $
-                  concatMap
-                    Map.keys
-                    [ plV3PkgDependencies pkgMetadata
-                    , plV3PkgDevDependencies pkgMetadata
-                    , plV3PkgPeerDependencies pkgMetadata
-                    , plV3PkgOptionalDependencies pkgMetadata
-                    ]
+                map (resolveEdgeTarget (PackageLockV3WorkSpace workspaceRootPath)) $
+                  concatMap Map.keys (edgeDepMaps (PackageLockV3WorkSpace workspaceRootPath) pkgMetadata)
 
           let resolvedDeps :: [Dependency]
               resolvedDeps = resolveDirectDeps (PackageLockV3WorkSpace workspaceRootPath) directDeps
@@ -389,25 +382,17 @@ buildGraph selectedPaths pkgLockV3 = pruneIfScoped . run . evalGrapher $ do
       -- always prefer vendored path, if such path does not exist fallback to
       -- top level path.
       --
-      -- Only 'dependencies' field is used to infer transitive dependencies.
-      --
-      -- For each transitive dependency, Adds edge between parent package, and transitive dep.
+      -- See 'edgeDepMaps' for which fields are walked to find transitive
+      -- dependencies. For each one, adds an edge between parent package and
+      -- transitive dep.
       PackageLockV3PathKey prefixPath depPackageName -> do
         let currentDep :: Maybe Dependency
             currentDep = toDependency (PackageLockV3PathKey prefixPath depPackageName)
 
-        let vendorPathPrefix :: Text
-            vendorPathPrefix = prefixPath <> (unPackageName depPackageName)
-
         let deepDeps :: [PackagePath]
             deepDeps =
-              map (vendoredPathElseTopLevelPath vendorPathPrefix) $
-                concatMap
-                  Map.keys
-                  [ plV3PkgDependencies pkgMetadata
-                  , plV3PkgPeerDependencies pkgMetadata
-                  , plV3PkgOptionalDependencies pkgMetadata
-                  ]
+              map (resolveEdgeTarget (PackageLockV3PathKey prefixPath depPackageName)) $
+                concatMap Map.keys (edgeDepMaps (PackageLockV3PathKey prefixPath depPackageName) pkgMetadata)
 
         -- When scoping, drop edges to workspace link stubs: they have no
         -- version, and the linked workspace's deps are attributed via
@@ -508,7 +493,7 @@ buildGraph selectedPaths pkgLockV3 = pruneIfScoped . run . evalGrapher $ do
           Just $
             Dependency
               { dependencyType = NodeJSType
-              , dependencyName = unPackageName packageName
+              , dependencyName = reportedName pkgPath packageName meta
               , dependencyVersion = CEq <$> (plV3PkgVersion meta)
               , dependencyLocations = catMaybes [unNpmLockV3Resolved $ plV3PkgResolved meta]
               , dependencyEnvironments =
@@ -518,6 +503,61 @@ buildGraph selectedPaths pkgLockV3 = pruneIfScoped . run . evalGrapher $ do
               , dependencyTags = Map.empty
               }
         _ -> Nothing -- don't report workspace or root project as dependency, or pkg not found
+
+    -- An npm alias (e.g. "promise-alias": "npm:is-promise@2.1.0") is
+    -- installed at a node_modules path keyed by the alias, but its entry's
+    -- "name" field names the package actually installed there. Reporting
+    -- under "name" only for these paths matches how v1/v2 (and Yarn 1,
+    -- pnpm) already report npm aliases, without attributing a git or
+    -- tarball fork's differing "name" to a registry package it isn't. Each
+    -- alias target is found the same way an edge to it is found:
+    -- 'resolveEdgeTarget' resolves a dependency map's key via
+    -- 'vendoredPathElseTopLevelPath' for a workspace or package entry's own
+    -- dependencies, or 'toTopLevelPackage' for the root entry's own
+    -- dependencies.
+    aliasedPaths :: Set PackagePath
+    aliasedPaths = Set.fromList $ concatMap entryAliasTargets $ Map.toList (packages pkgLockV3)
+
+    entryAliasTargets :: (PackagePath, PackageLockV3Package) -> [PackagePath]
+    entryAliasTargets (entryPath, meta) = concatMap (npmAliasTargets entryPath) (edgeDepMaps entryPath meta)
+
+    npmAliasTargets :: PackagePath -> Map PackageName Text -> [PackagePath]
+    npmAliasTargets entryPath depMap =
+      map (resolveEdgeTarget entryPath) $
+        Map.keys (Map.filter ("npm:" `Text.isPrefixOf`) depMap)
+
+    -- The dependency-like maps an entry's edges are drawn from, shared by
+    -- the main traversal above and 'aliasedPaths'. A root/workspace entry's
+    -- direct deps include its dev dependencies too; a package entry's deep
+    -- edges never come from dev dependencies. 'expandLinks' walks a linked
+    -- workspace's non-dev fields on its own, deliberately: a sibling
+    -- workspace's dev dependencies are never inherited through a link.
+    edgeDepMaps :: PackagePath -> PackageLockV3Package -> [Map PackageName Text]
+    edgeDepMaps entryPath meta = case entryPath of
+      PackageLockV3PathKey _ _ ->
+        [plV3PkgDependencies meta, plV3PkgPeerDependencies meta, plV3PkgOptionalDependencies meta]
+      _ ->
+        [ plV3PkgDependencies meta
+        , plV3PkgDevDependencies meta
+        , plV3PkgPeerDependencies meta
+        , plV3PkgOptionalDependencies meta
+        ]
+
+    -- Resolves a dependency map key of the given entry to the path an edge
+    -- from it is drawn to.
+    resolveEdgeTarget :: PackagePath -> PackageName -> PackagePath
+    resolveEdgeTarget entryPath = case entryPath of
+      PackageLockV3Root -> toTopLevelPackage
+      PackageLockV3WorkSpace workspaceRootPath -> vendoredPathElseTopLevelPath workspaceRootPath
+      PackageLockV3PathKey prefixPath depPackageName -> vendoredPathElseTopLevelPath (prefixPath <> unPackageName depPackageName)
+
+    reportedName :: PackagePath -> PackageName -> PackageLockV3Package -> Text
+    reportedName pkgPath packageName meta =
+      fromMaybe (unPackageName packageName) $
+        if pkgPath `Set.member` aliasedPaths
+          then mfilter (not . Text.null) (plV3PkgName meta)
+          else Nothing
+
     allDependencyPackages :: Map PackagePath PackageLockV3Package
     allDependencyPackages =
       Map.filterWithKey
