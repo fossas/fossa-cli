@@ -9,6 +9,21 @@ Reference: https://bun.sh/docs/install/lockfile
 
 Find files named `bun.lock` with a corresponding `package.json` file.
 
+The packages that the root `package.json` lists in `"workspaces"` belong to the
+Bun project, rather than being reported as separate projects. The CLI reads
+the entries as Bun 1.5.0 does on macOS and Linux:
+
+- An entry without a `/` can separate directories with backslashes, so
+  `"packages\\*"` is the same as `"packages/*"`. If a backslash in it comes
+  before a bracket, brace, `?`, `!`, `,`, `|`, `)`, a space or another
+  backslash, every backslash in it is an escape instead.
+- In any other glob a backslash escapes the next character, so
+  `"apps/\\[id\\]/*"` matches `apps/[id]/web`.
+- An entry without glob syntax is a path, and its backslashes are separators,
+  so `"apps/web\\admin"` is `apps/web/admin`.
+
+npm, Yarn and pnpm projects read their `"workspaces"` entries as before.
+
 ## Analysis
 
 Only `bun.lock` is used for analysis. The lockfile is in JSONC format,

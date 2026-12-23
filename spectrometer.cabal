@@ -499,6 +499,7 @@ library
     Strategy.Nim.NimbleLock
     Strategy.Node
     Strategy.Node.Bun.BunLock
+    Strategy.Node.Bun.Workspaces
     Strategy.Node.Errors
     Strategy.Node.Npm.PackageLock
     Strategy.Node.Npm.PackageLockV3
@@ -647,6 +648,7 @@ test-suite unit-tests
     Buildroot.BuildrootSpec
     Buildroot.ShowInfoSpec
     Bun.BunLockSpec
+    Bun.WorkspacesSpec
     BundlerSpec
     Cargo.AnalyzeSpec
     Cargo.CargoLockSpec
