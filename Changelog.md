@@ -2,7 +2,7 @@
 
 ## Unreleased
 
-- Bun: `"workspaces"` entries with a backslash, such as `"packages\\*"`, also match what Bun 1.5.0 reads them to list and what the same entry written with `/` matches, so those packages are part of the Bun project instead of separate npm projects.
+- Bun: `"workspaces"` entries with a backslash, such as `"packages\\*"`, also match what Bun 1.5.0 reads them to list and what the same entry written with `/` matches, so those packages are part of the Bun project instead of separate npm projects. ([#1920](https://github.com/fossas/fossa-cli/pull/1920))
 
 ## 3.25.0
 
