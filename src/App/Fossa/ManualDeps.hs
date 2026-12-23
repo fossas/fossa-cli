@@ -58,9 +58,12 @@ import Data.Aeson (
   (.:?),
  )
 import Data.Aeson.Extra (TextLike (unTextLike), forbidMembers, neText)
+import Data.Aeson.Key qualified as Key
+import Data.Aeson.KeyMap qualified as KeyMap
 import Data.Aeson.Types (Object, Parser, prependFailure)
 import Data.Error (SourceLocation, createEmptyBlock, createErrataWithHeaderOnly, getSourceLocation)
 import Data.Functor.Extra ((<$$>))
+import Data.List (sortOn)
 import Data.List.NonEmpty (NonEmpty)
 import Data.List.NonEmpty qualified as NE
 import Data.Map (Map)
@@ -72,10 +75,11 @@ import Data.Text qualified as Text
 import DepTypes (DepType (..))
 import Diag.Diagnostic (ToDiagnostic (renderDiagnostic))
 import Effect.Exec (Exec)
-import Effect.Logger (Logger, indent, pretty, renderIt, vsep)
+import Effect.Logger (Logger, indent, logWarn, pretty, renderIt, vsep)
 import Effect.ReadFS (ReadFS, doesFileExist, readContentsJson, readContentsYaml)
 import Errata (Errata (..), errataSimple)
 import Fossa.API.Types (ApiOpts, OrgId, Organization (..), orgFileUpload)
+import Options.Applicative.Help.Levenshtein (editDistance)
 import Path (Abs, Dir, File, Path, mkRelFile, (</>))
 import Path.Extra (tryMakeRelative)
 import Srclib.Converter (depTypeToFetcher)
@@ -117,11 +121,29 @@ analyzeFossaDepsFile root maybeCustomFossaDepsPath maybeApiOpts vendoredDepsOpti
     Just depsFile -> do
       manualDeps <- context "Reading fossa-deps file" $ readFoundDeps depsFile
       let aliases = forkAliases manualDeps
+          unknown = unknownKeys manualDeps
+      unless (null unknown) . logWarn . pretty $ unknownKeysWarning unknown
       if hasNoDeps manualDeps
         then pure $ ManualDepsResult Nothing aliases
         else context "Converting fossa-deps to partial API payload" $ do
           sourceUnit <- toSourceUnit root depsFile manualDeps maybeApiOpts vendoredDepsOptions
           pure $ ManualDepsResult (Just sourceUnit) aliases
+
+unknownKeysWarning :: [Text] -> Text
+unknownKeysWarning unknown =
+  "Ignoring unknown top-level keys in fossa-deps file: "
+    <> Text.intercalate ", " (map withSuggestion unknown)
+    <> ". Valid keys are: "
+    <> Text.intercalate ", " topLevelKeys
+  where
+    -- 3 edits covers a singular typed for a plural, like "referenced-dependency".
+    withSuggestion :: Text -> Text
+    withSuggestion key = case sortOn (distance key) $ filter ((<= 3) . distance key) topLevelKeys of
+      closest : _ -> key <> " (did you mean " <> closest <> "?)"
+      [] -> key
+
+    distance :: Text -> Text -> Int
+    distance a b = editDistance (toString a) (toString b)
 
 retrieveCustomFossaDepsFile ::
   ( Has Diagnostics sig m
@@ -417,6 +439,7 @@ data ManualDependencies = ManualDependencies
   , remoteDependencies :: [RemoteDependency]
   , locatorDependencies :: [LocatorDependency]
   , forkAliases :: [ForkAlias]
+  , unknownKeys :: [Text]
   }
   deriving (Eq, Ord, Show)
 
@@ -520,6 +543,18 @@ instance FromJSON LocatorDependency where
       parseLabeled = withObject "Locator" $ \obj ->
         LocatorDependencyStructured <$> obj .: "locator" <*> obj .:? "labels" .!= []
 
+-- | Must list every key the 'ManualDependencies' parser reads.
+topLevelKeys :: [Text]
+topLevelKeys =
+  [ "version"
+  , "referenced-dependencies"
+  , "custom-dependencies"
+  , "vendored-dependencies"
+  , "remote-dependencies"
+  , "locator-dependencies"
+  , "fork-aliases"
+  ]
+
 instance FromJSON ManualDependencies where
   parseJSON (Object obj) =
     ManualDependencies
@@ -530,11 +565,12 @@ instance FromJSON ManualDependencies where
       <*> (obj .:? "remote-dependencies" .!= [])
       <*> (obj .:? "locator-dependencies" .!= [])
       <*> (obj .:? "fork-aliases" .!= [])
+      <*> pure (filter (`notElem` topLevelKeys) . map Key.toText $ KeyMap.keys obj)
     where
       isMissingOr1 :: Maybe Int -> Parser ()
       isMissingOr1 (Just x) | x /= 1 = fail $ "Invalid fossa-deps version: " <> show x
       isMissingOr1 _ = pure ()
-  parseJSON (Null) = pure $ ManualDependencies mempty mempty mempty mempty mempty mempty
+  parseJSON (Null) = pure $ ManualDependencies mempty mempty mempty mempty mempty mempty mempty
   parseJSON other = fail $ "Expected object or Null for ManualDependencies, but got: " <> show other
 
 depTypeParser :: Text -> Parser DepType

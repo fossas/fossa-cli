@@ -1,7 +1,10 @@
 # FOSSA CLI Changelog
 
-## Unreleased
+## 3.25.0
 
+- Rust: `fossa analyze` keeps `cargo metadata` as the default dynamic analysis and falls back to static `Cargo.lock` analysis when metadata fails; static-only analysis reads `Cargo.lock` directly and requires an existing lockfile. ([#1855](https://github.com/fossas/fossa-cli/pull/1855))
+- Containers: images of BusyBox 1.37 and later no longer fail OS detection. ([#1913](https://github.com/fossas/fossa-cli/pull/1913))
+- fossa-deps: `fossa analyze` now warns about misspelled or unknown top-level keys. ([#1883](https://github.com/fossas/fossa-cli/pull/1883))
 - Cocoapods: A `Podfile.lock` written for a Podfile with no pods no longer fails to parse. ([#1916](https://github.com/fossas/fossa-cli/pull/1916))
 
 ## 3.24.1

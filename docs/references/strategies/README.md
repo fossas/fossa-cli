@@ -205,5 +205,5 @@ Invoke strict analysis with the `--strict` flag when running `fossa analyze`.
 | [Python (uv)](./languages/python/uv.md)                                                                                                         | Static                       | ❌                    |
 | [R (renv)](./languages/r/renv.md)                                                                                                               | Static                       | ❌                    |
 | [Ruby (bundler)](https://github.com/fossas/fossa-cli/blob/master/docs/references/strategies/languages/ruby/ruby.md)                             | Dynamic with static fallback | ❌                    |
-| [Rust (cargo)](https://github.com/fossas/fossa-cli/blob/master/docs/references/strategies/languages/rust/rust.md)                               | Dynamic                      | ❌                    |
+| [Rust (cargo)](https://github.com/fossas/fossa-cli/blob/master/docs/references/strategies/languages/rust/rust.md)                               | Dynamic with static fallback | ❌                    |
 | [Scala (sbt)](https://github.com/fossas/fossa-cli/tree/master/docs/references/strategies/languages/scala)                                       | Dynamic                      | ❌                    |
