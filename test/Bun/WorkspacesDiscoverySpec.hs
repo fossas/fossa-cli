@@ -20,11 +20,13 @@ import Types (
   DiscoveredProjectType (BunProjectType, NpmProjectType),
  )
 
--- | A project whose root package.json uses Bun 1.5.0's backslash
--- "workspaces" entries, with the bun.lock that @bun install --lockfile-only@
--- (Bun 1.5.0) wrote for it, and the projects fossa should discover: one Bun
--- project for the root and its workspaces, and its own project for each
--- package.json that Bun does not make a workspace.
+-- | A Bun project's package.json files, with the bun.lock that
+-- @bun install --lockfile-only@ (Bun 1.5.0) wrote for them, and the projects
+-- fossa should discover. For the root's entries with a backslash, which Bun
+-- 1.5.0 reads differently, that is one Bun project for the root and its
+-- workspaces, and its own project for each package.json that Bun does not make
+-- a workspace. Entries without one match as before. A project in a directory
+-- named "project" has an entry that climbs out of it with "..".
 data BunLayout = BunLayout
   { description :: String
   , files :: [(FilePath, Text)]
@@ -87,6 +89,93 @@ layouts =
       , ("package.json", "{\"name\":\"root\",\"workspaces\":[\"build\\\\*\"],\"dependencies\":{\"ms\":\"2.1.3\"}}")
       ]
       [(BunProjectType, "."), (NpmProjectType, "build/CMakeFiles/")]
+  , BunLayout
+      "links members of \"packages\\\\+(a|b)\""
+      [ ("project/bun.lock", "{\n  \"lockfileVersion\": 2,\n  \"configVersion\": 1,\n  \"workspaces\": {\n    \"\": {\n      \"name\": \"root\",\n      \"dependencies\": {\n        \"ms\": \"2.1.3\",\n      },\n    },\n    \"packages/a\": {\n      \"name\": \"a\",\n      \"version\": \"1.0.0\",\n      \"dependencies\": {\n        \"is-odd\": \"3.0.1\",\n      },\n    },\n    \"packages/b\": {\n      \"name\": \"b\",\n      \"version\": \"1.0.0\",\n      \"dependencies\": {\n        \"is-number\": \"7.0.0\",\n      },\n    },\n  },\n  \"packages\": {\n    \"a\": [\"a@workspace:packages/a\"],\n\n    \"b\": [\"b@workspace:packages/b\"],\n\n    \"is-number\": [\"is-number@7.0.0\", \"\", {}, \"sha512-41Cifkg6e8TylSpdtTpeLVMqvSBEVzTttHvERD741+pnZ8ANv0004MRL43QKPDlK9cGvNp6NZWZUBlbGXYxxng==\"],\n\n    \"is-odd\": [\"is-odd@3.0.1\", \"\", { \"dependencies\": { \"is-number\": \"^6.0.0\" } }, \"sha512-CQpnWPrDwmP1+SMHXZhtLtJv90yiyVfluGsX5iNCVkrhQtU3TQHsUWPG9wkdk9Lgd5yNpAg9jQEo90CBaXgWMA==\"],\n\n    \"ms\": [\"ms@2.1.3\", \"\", {}, \"sha512-6FlzubTLZG3J2a/NVCAleEhjzq5oxgHyaCU9yYXvcLsvoVaHJq/s5xXI6/XXP6tz7R9xAOtHnSO/tXtF3WRTlA==\"],\n\n    \"is-odd/is-number\": [\"is-number@6.0.0\", \"\", {}, \"sha512-Wu1VHeILBK8KAWJUAiSZQX94GmOE45Rg6/538fKwiloUu21KncEkYGPqob2oSZ5mUT73vLGrHQjKw3KMPwfDzg==\"],\n  }\n}\n")
+      , ("project/package.json", "{\"name\": \"root\", \"workspaces\": [\"packages\\\\+(a|b)\"], \"dependencies\": {\"ms\": \"2.1.3\"}}")
+      , ("project/packages/a/package.json", "{\"name\": \"a\", \"version\": \"1.0.0\", \"dependencies\": {\"is-odd\": \"3.0.1\"}}")
+      , ("project/packages/b/package.json", "{\"name\": \"b\", \"version\": \"1.0.0\", \"dependencies\": {\"is-number\": \"7.0.0\"}}")
+      ]
+      [(BunProjectType, "project/")]
+  , BunLayout
+      "links members of \"pkgs\\\\a[bc]\""
+      [ ("project/bun.lock", "{\n  \"lockfileVersion\": 2,\n  \"configVersion\": 1,\n  \"workspaces\": {\n    \"\": {\n      \"name\": \"root\",\n      \"dependencies\": {\n        \"ms\": \"2.1.3\",\n      },\n    },\n    \"pkgs/ab\": {\n      \"name\": \"ab\",\n      \"version\": \"1.0.0\",\n      \"dependencies\": {\n        \"is-odd\": \"3.0.1\",\n      },\n    },\n    \"pkgs/ac\": {\n      \"name\": \"ac\",\n      \"version\": \"1.0.0\",\n      \"dependencies\": {\n        \"is-number\": \"7.0.0\",\n      },\n    },\n  },\n  \"packages\": {\n    \"ab\": [\"ab@workspace:pkgs/ab\"],\n\n    \"ac\": [\"ac@workspace:pkgs/ac\"],\n\n    \"is-number\": [\"is-number@7.0.0\", \"\", {}, \"sha512-41Cifkg6e8TylSpdtTpeLVMqvSBEVzTttHvERD741+pnZ8ANv0004MRL43QKPDlK9cGvNp6NZWZUBlbGXYxxng==\"],\n\n    \"is-odd\": [\"is-odd@3.0.1\", \"\", { \"dependencies\": { \"is-number\": \"^6.0.0\" } }, \"sha512-CQpnWPrDwmP1+SMHXZhtLtJv90yiyVfluGsX5iNCVkrhQtU3TQHsUWPG9wkdk9Lgd5yNpAg9jQEo90CBaXgWMA==\"],\n\n    \"ms\": [\"ms@2.1.3\", \"\", {}, \"sha512-6FlzubTLZG3J2a/NVCAleEhjzq5oxgHyaCU9yYXvcLsvoVaHJq/s5xXI6/XXP6tz7R9xAOtHnSO/tXtF3WRTlA==\"],\n\n    \"is-odd/is-number\": [\"is-number@6.0.0\", \"\", {}, \"sha512-Wu1VHeILBK8KAWJUAiSZQX94GmOE45Rg6/538fKwiloUu21KncEkYGPqob2oSZ5mUT73vLGrHQjKw3KMPwfDzg==\"],\n  }\n}\n")
+      , ("project/package.json", "{\"name\": \"root\", \"workspaces\": [\"pkgs\\\\a[bc]\"], \"dependencies\": {\"ms\": \"2.1.3\"}}")
+      , ("project/pkgs/ab/package.json", "{\"name\": \"ab\", \"version\": \"1.0.0\", \"dependencies\": {\"is-odd\": \"3.0.1\"}}")
+      , ("project/pkgs/ac/package.json", "{\"name\": \"ac\", \"version\": \"1.0.0\", \"dependencies\": {\"is-number\": \"7.0.0\"}}")
+      ]
+      [(BunProjectType, "project/")]
+  , BunLayout
+      "links members of \"pkgs\\\\x{a,b}\""
+      [ ("project/bun.lock", "{\n  \"lockfileVersion\": 2,\n  \"configVersion\": 1,\n  \"workspaces\": {\n    \"\": {\n      \"name\": \"root\",\n      \"dependencies\": {\n        \"ms\": \"2.1.3\",\n      },\n    },\n    \"pkgs/xa\": {\n      \"name\": \"xa\",\n      \"version\": \"1.0.0\",\n      \"dependencies\": {\n        \"is-odd\": \"3.0.1\",\n      },\n    },\n    \"pkgs/xb\": {\n      \"name\": \"xb\",\n      \"version\": \"1.0.0\",\n      \"dependencies\": {\n        \"is-number\": \"7.0.0\",\n      },\n    },\n  },\n  \"packages\": {\n    \"is-number\": [\"is-number@7.0.0\", \"\", {}, \"sha512-41Cifkg6e8TylSpdtTpeLVMqvSBEVzTttHvERD741+pnZ8ANv0004MRL43QKPDlK9cGvNp6NZWZUBlbGXYxxng==\"],\n\n    \"is-odd\": [\"is-odd@3.0.1\", \"\", { \"dependencies\": { \"is-number\": \"^6.0.0\" } }, \"sha512-CQpnWPrDwmP1+SMHXZhtLtJv90yiyVfluGsX5iNCVkrhQtU3TQHsUWPG9wkdk9Lgd5yNpAg9jQEo90CBaXgWMA==\"],\n\n    \"ms\": [\"ms@2.1.3\", \"\", {}, \"sha512-6FlzubTLZG3J2a/NVCAleEhjzq5oxgHyaCU9yYXvcLsvoVaHJq/s5xXI6/XXP6tz7R9xAOtHnSO/tXtF3WRTlA==\"],\n\n    \"xa\": [\"xa@workspace:pkgs/xa\"],\n\n    \"xb\": [\"xb@workspace:pkgs/xb\"],\n\n    \"is-odd/is-number\": [\"is-number@6.0.0\", \"\", {}, \"sha512-Wu1VHeILBK8KAWJUAiSZQX94GmOE45Rg6/538fKwiloUu21KncEkYGPqob2oSZ5mUT73vLGrHQjKw3KMPwfDzg==\"],\n  }\n}\n")
+      , ("project/package.json", "{\"name\": \"root\", \"workspaces\": [\"pkgs\\\\x{a,b}\"], \"dependencies\": {\"ms\": \"2.1.3\"}}")
+      , ("project/pkgs/xa/package.json", "{\"name\": \"xa\", \"version\": \"1.0.0\", \"dependencies\": {\"is-odd\": \"3.0.1\"}}")
+      , ("project/pkgs/xb/package.json", "{\"name\": \"xb\", \"version\": \"1.0.0\", \"dependencies\": {\"is-number\": \"7.0.0\"}}")
+      ]
+      [(BunProjectType, "project/")]
+  , BunLayout
+      "links packages/b, which \"!packages\\\\b\" does not exclude from \"..\\\\project\\\\packages\\\\*\""
+      [ ("project/bun.lock", "{\n  \"lockfileVersion\": 2,\n  \"configVersion\": 1,\n  \"workspaces\": {\n    \"\": {\n      \"name\": \"root\",\n      \"dependencies\": {\n        \"ms\": \"2.1.3\",\n      },\n    },\n    \"packages/a\": {\n      \"name\": \"a\",\n      \"version\": \"1.0.0\",\n      \"dependencies\": {\n        \"is-odd\": \"3.0.1\",\n      },\n    },\n    \"packages/b\": {\n      \"name\": \"b\",\n      \"version\": \"1.0.0\",\n      \"dependencies\": {\n        \"is-number\": \"7.0.0\",\n      },\n    },\n  },\n  \"packages\": {\n    \"a\": [\"a@workspace:packages/a\"],\n\n    \"b\": [\"b@workspace:packages/b\"],\n\n    \"is-number\": [\"is-number@7.0.0\", \"\", {}, \"sha512-41Cifkg6e8TylSpdtTpeLVMqvSBEVzTttHvERD741+pnZ8ANv0004MRL43QKPDlK9cGvNp6NZWZUBlbGXYxxng==\"],\n\n    \"is-odd\": [\"is-odd@3.0.1\", \"\", { \"dependencies\": { \"is-number\": \"^6.0.0\" } }, \"sha512-CQpnWPrDwmP1+SMHXZhtLtJv90yiyVfluGsX5iNCVkrhQtU3TQHsUWPG9wkdk9Lgd5yNpAg9jQEo90CBaXgWMA==\"],\n\n    \"ms\": [\"ms@2.1.3\", \"\", {}, \"sha512-6FlzubTLZG3J2a/NVCAleEhjzq5oxgHyaCU9yYXvcLsvoVaHJq/s5xXI6/XXP6tz7R9xAOtHnSO/tXtF3WRTlA==\"],\n\n    \"is-odd/is-number\": [\"is-number@6.0.0\", \"\", {}, \"sha512-Wu1VHeILBK8KAWJUAiSZQX94GmOE45Rg6/538fKwiloUu21KncEkYGPqob2oSZ5mUT73vLGrHQjKw3KMPwfDzg==\"],\n  }\n}\n")
+      , ("project/package.json", "{\"name\": \"root\", \"workspaces\": [\"..\\\\project\\\\packages\\\\*\", \"!packages\\\\b\"], \"dependencies\": {\"ms\": \"2.1.3\"}}")
+      , ("project/packages/a/package.json", "{\"name\": \"a\", \"version\": \"1.0.0\", \"dependencies\": {\"is-odd\": \"3.0.1\"}}")
+      , ("project/packages/b/package.json", "{\"name\": \"b\", \"version\": \"1.0.0\", \"dependencies\": {\"is-number\": \"7.0.0\"}}")
+      ]
+      [(BunProjectType, "project/")]
+  , BunLayout
+      "links a member outside the root, \"..\\\\shared\""
+      [ ("project/bun.lock", "{\n  \"lockfileVersion\": 2,\n  \"configVersion\": 1,\n  \"workspaces\": {\n    \"\": {\n      \"name\": \"root\",\n      \"dependencies\": {\n        \"ms\": \"2.1.3\",\n      },\n    },\n    \"../shared\": {\n      \"name\": \"shared\",\n      \"version\": \"1.0.0\",\n      \"dependencies\": {\n        \"is-odd\": \"3.0.1\",\n      },\n    },\n  },\n  \"packages\": {\n    \"is-number\": [\"is-number@6.0.0\", \"\", {}, \"sha512-Wu1VHeILBK8KAWJUAiSZQX94GmOE45Rg6/538fKwiloUu21KncEkYGPqob2oSZ5mUT73vLGrHQjKw3KMPwfDzg==\"],\n\n    \"is-odd\": [\"is-odd@3.0.1\", \"\", { \"dependencies\": { \"is-number\": \"^6.0.0\" } }, \"sha512-CQpnWPrDwmP1+SMHXZhtLtJv90yiyVfluGsX5iNCVkrhQtU3TQHsUWPG9wkdk9Lgd5yNpAg9jQEo90CBaXgWMA==\"],\n\n    \"ms\": [\"ms@2.1.3\", \"\", {}, \"sha512-6FlzubTLZG3J2a/NVCAleEhjzq5oxgHyaCU9yYXvcLsvoVaHJq/s5xXI6/XXP6tz7R9xAOtHnSO/tXtF3WRTlA==\"],\n\n    \"shared\": [\"shared@workspace:../shared\"],\n  }\n}\n")
+      , ("project/package.json", "{\"name\": \"root\", \"workspaces\": [\"..\\\\shared\"], \"dependencies\": {\"ms\": \"2.1.3\"}}")
+      , ("shared/package.json", "{\"name\": \"shared\", \"version\": \"1.0.0\", \"dependencies\": {\"is-odd\": \"3.0.1\"}}")
+      ]
+      [(BunProjectType, "project/")]
+  , BunLayout
+      "keeps a directory that \"!packages/b\" excludes from \"packages\\\\*\" as its own project"
+      [ ("project/bun.lock", "{\n  \"lockfileVersion\": 2,\n  \"configVersion\": 1,\n  \"workspaces\": {\n    \"\": {\n      \"name\": \"root\",\n      \"dependencies\": {\n        \"ms\": \"2.1.3\",\n      },\n    },\n    \"packages/a\": {\n      \"name\": \"a\",\n      \"version\": \"1.0.0\",\n      \"dependencies\": {\n        \"is-odd\": \"3.0.1\",\n      },\n    },\n  },\n  \"packages\": {\n    \"a\": [\"a@workspace:packages/a\"],\n\n    \"is-number\": [\"is-number@6.0.0\", \"\", {}, \"sha512-Wu1VHeILBK8KAWJUAiSZQX94GmOE45Rg6/538fKwiloUu21KncEkYGPqob2oSZ5mUT73vLGrHQjKw3KMPwfDzg==\"],\n\n    \"is-odd\": [\"is-odd@3.0.1\", \"\", { \"dependencies\": { \"is-number\": \"^6.0.0\" } }, \"sha512-CQpnWPrDwmP1+SMHXZhtLtJv90yiyVfluGsX5iNCVkrhQtU3TQHsUWPG9wkdk9Lgd5yNpAg9jQEo90CBaXgWMA==\"],\n\n    \"ms\": [\"ms@2.1.3\", \"\", {}, \"sha512-6FlzubTLZG3J2a/NVCAleEhjzq5oxgHyaCU9yYXvcLsvoVaHJq/s5xXI6/XXP6tz7R9xAOtHnSO/tXtF3WRTlA==\"],\n  }\n}\n")
+      , ("project/package.json", "{\"name\": \"root\", \"workspaces\": [\"packages\\\\*\", \"!packages/b\"], \"dependencies\": {\"ms\": \"2.1.3\"}}")
+      , ("project/packages/a/package.json", "{\"name\": \"a\", \"version\": \"1.0.0\", \"dependencies\": {\"is-odd\": \"3.0.1\"}}")
+      , ("project/packages/b/package.json", "{\"name\": \"b\", \"version\": \"1.0.0\", \"dependencies\": {\"is-number\": \"7.0.0\"}}")
+      ]
+      [(BunProjectType, "project/"), (NpmProjectType, "project/packages/b/")]
+  , BunLayout
+      "folds a nameless member of \"packages/*\" into the project, as for any entry without a backslash"
+      [ ("project/bun.lock", "{\n  \"lockfileVersion\": 2,\n  \"configVersion\": 1,\n  \"workspaces\": {\n    \"\": {\n      \"name\": \"root\",\n      \"dependencies\": {\n        \"ms\": \"2.1.3\",\n      },\n    },\n    \"packages/a\": {\n      \"name\": \"a\",\n      \"version\": \"1.0.0\",\n      \"dependencies\": {\n        \"is-odd\": \"3.0.1\",\n      },\n    },\n  },\n  \"packages\": {\n    \"a\": [\"a@workspace:packages/a\"],\n\n    \"is-number\": [\"is-number@6.0.0\", \"\", {}, \"sha512-Wu1VHeILBK8KAWJUAiSZQX94GmOE45Rg6/538fKwiloUu21KncEkYGPqob2oSZ5mUT73vLGrHQjKw3KMPwfDzg==\"],\n\n    \"is-odd\": [\"is-odd@3.0.1\", \"\", { \"dependencies\": { \"is-number\": \"^6.0.0\" } }, \"sha512-CQpnWPrDwmP1+SMHXZhtLtJv90yiyVfluGsX5iNCVkrhQtU3TQHsUWPG9wkdk9Lgd5yNpAg9jQEo90CBaXgWMA==\"],\n\n    \"ms\": [\"ms@2.1.3\", \"\", {}, \"sha512-6FlzubTLZG3J2a/NVCAleEhjzq5oxgHyaCU9yYXvcLsvoVaHJq/s5xXI6/XXP6tz7R9xAOtHnSO/tXtF3WRTlA==\"],\n  }\n}\n")
+      , ("project/package.json", "{\"name\": \"root\", \"workspaces\": [\"packages/*\"], \"dependencies\": {\"ms\": \"2.1.3\"}}")
+      , ("project/packages/a/package.json", "{\"name\": \"a\", \"version\": \"1.0.0\", \"dependencies\": {\"is-odd\": \"3.0.1\"}}")
+      , ("project/packages/fixture/package.json", "{\"version\": \"1.0.0\", \"dependencies\": {\"is-number\": \"7.0.0\"}}")
+      ]
+      [(BunProjectType, "project/")]
+  , BunLayout
+      "folds packages/.tmpl under \"packages/*\" into the project, as for any entry without a backslash"
+      [ ("project/bun.lock", "{\n  \"lockfileVersion\": 2,\n  \"configVersion\": 1,\n  \"workspaces\": {\n    \"\": {\n      \"name\": \"root\",\n      \"dependencies\": {\n        \"ms\": \"2.1.3\",\n      },\n    },\n    \"packages/a\": {\n      \"name\": \"a\",\n      \"version\": \"1.0.0\",\n      \"dependencies\": {\n        \"is-odd\": \"3.0.1\",\n      },\n    },\n  },\n  \"packages\": {\n    \"a\": [\"a@workspace:packages/a\"],\n\n    \"is-number\": [\"is-number@6.0.0\", \"\", {}, \"sha512-Wu1VHeILBK8KAWJUAiSZQX94GmOE45Rg6/538fKwiloUu21KncEkYGPqob2oSZ5mUT73vLGrHQjKw3KMPwfDzg==\"],\n\n    \"is-odd\": [\"is-odd@3.0.1\", \"\", { \"dependencies\": { \"is-number\": \"^6.0.0\" } }, \"sha512-CQpnWPrDwmP1+SMHXZhtLtJv90yiyVfluGsX5iNCVkrhQtU3TQHsUWPG9wkdk9Lgd5yNpAg9jQEo90CBaXgWMA==\"],\n\n    \"ms\": [\"ms@2.1.3\", \"\", {}, \"sha512-6FlzubTLZG3J2a/NVCAleEhjzq5oxgHyaCU9yYXvcLsvoVaHJq/s5xXI6/XXP6tz7R9xAOtHnSO/tXtF3WRTlA==\"],\n  }\n}\n")
+      , ("project/package.json", "{\"name\": \"root\", \"workspaces\": [\"packages/*\"], \"dependencies\": {\"ms\": \"2.1.3\"}}")
+      , ("project/packages/.tmpl/package.json", "{\"name\": \"tmpl\", \"version\": \"1.0.0\", \"dependencies\": {\"is-number\": \"7.0.0\"}}")
+      , ("project/packages/a/package.json", "{\"name\": \"a\", \"version\": \"1.0.0\", \"dependencies\": {\"is-odd\": \"3.0.1\"}}")
+      ]
+      [(BunProjectType, "project/")]
+  , BunLayout
+      "folds packages/b under \"!packages/b\" into the project, as for any entry without a backslash"
+      [ ("project/bun.lock", "{\n  \"lockfileVersion\": 2,\n  \"configVersion\": 1,\n  \"workspaces\": {\n    \"\": {\n      \"name\": \"root\",\n      \"dependencies\": {\n        \"ms\": \"2.1.3\",\n      },\n    },\n    \"packages/a\": {\n      \"name\": \"a\",\n      \"version\": \"1.0.0\",\n      \"dependencies\": {\n        \"is-odd\": \"3.0.1\",\n      },\n    },\n  },\n  \"packages\": {\n    \"a\": [\"a@workspace:packages/a\"],\n\n    \"is-number\": [\"is-number@6.0.0\", \"\", {}, \"sha512-Wu1VHeILBK8KAWJUAiSZQX94GmOE45Rg6/538fKwiloUu21KncEkYGPqob2oSZ5mUT73vLGrHQjKw3KMPwfDzg==\"],\n\n    \"is-odd\": [\"is-odd@3.0.1\", \"\", { \"dependencies\": { \"is-number\": \"^6.0.0\" } }, \"sha512-CQpnWPrDwmP1+SMHXZhtLtJv90yiyVfluGsX5iNCVkrhQtU3TQHsUWPG9wkdk9Lgd5yNpAg9jQEo90CBaXgWMA==\"],\n\n    \"ms\": [\"ms@2.1.3\", \"\", {}, \"sha512-6FlzubTLZG3J2a/NVCAleEhjzq5oxgHyaCU9yYXvcLsvoVaHJq/s5xXI6/XXP6tz7R9xAOtHnSO/tXtF3WRTlA==\"],\n  }\n}\n")
+      , ("project/package.json", "{\"name\": \"root\", \"workspaces\": [\"packages/*\", \"!packages/b\"], \"dependencies\": {\"ms\": \"2.1.3\"}}")
+      , ("project/packages/a/package.json", "{\"name\": \"a\", \"version\": \"1.0.0\", \"dependencies\": {\"is-odd\": \"3.0.1\"}}")
+      , ("project/packages/b/package.json", "{\"name\": \"b\", \"version\": \"1.0.0\", \"dependencies\": {\"is-number\": \"7.0.0\"}}")
+      ]
+      [(BunProjectType, "project/")]
+  , BunLayout
+      "folds build/CMakeFiles under \"build/*\" into the project, as for any entry without a backslash"
+      [ ("project/build/CMakeFiles/package.json", "{\"name\": \"cm\", \"version\": \"1.0.0\", \"dependencies\": {\"is-number\": \"7.0.0\"}}")
+      , ("project/build/a/package.json", "{\"name\": \"a\", \"version\": \"1.0.0\", \"dependencies\": {\"is-odd\": \"3.0.1\"}}")
+      , ("project/bun.lock", "{\n  \"lockfileVersion\": 2,\n  \"configVersion\": 1,\n  \"workspaces\": {\n    \"\": {\n      \"name\": \"root\",\n      \"dependencies\": {\n        \"ms\": \"2.1.3\",\n      },\n    },\n    \"build/a\": {\n      \"name\": \"a\",\n      \"version\": \"1.0.0\",\n      \"dependencies\": {\n        \"is-odd\": \"3.0.1\",\n      },\n    },\n  },\n  \"packages\": {\n    \"a\": [\"a@workspace:build/a\"],\n\n    \"is-number\": [\"is-number@6.0.0\", \"\", {}, \"sha512-Wu1VHeILBK8KAWJUAiSZQX94GmOE45Rg6/538fKwiloUu21KncEkYGPqob2oSZ5mUT73vLGrHQjKw3KMPwfDzg==\"],\n\n    \"is-odd\": [\"is-odd@3.0.1\", \"\", { \"dependencies\": { \"is-number\": \"^6.0.0\" } }, \"sha512-CQpnWPrDwmP1+SMHXZhtLtJv90yiyVfluGsX5iNCVkrhQtU3TQHsUWPG9wkdk9Lgd5yNpAg9jQEo90CBaXgWMA==\"],\n\n    \"ms\": [\"ms@2.1.3\", \"\", {}, \"sha512-6FlzubTLZG3J2a/NVCAleEhjzq5oxgHyaCU9yYXvcLsvoVaHJq/s5xXI6/XXP6tz7R9xAOtHnSO/tXtF3WRTlA==\"],\n  }\n}\n")
+      , ("project/package.json", "{\"name\": \"root\", \"workspaces\": [\"build/*\"], \"dependencies\": {\"ms\": \"2.1.3\"}}")
+      ]
+      [(BunProjectType, "project/")]
+  , BunLayout
+      "folds packages/b under \"packages/*\" into the project, though \"!packages\\\\b\" excludes it in Bun"
+      [ ("project/bun.lock", "{\n  \"lockfileVersion\": 2,\n  \"configVersion\": 1,\n  \"workspaces\": {\n    \"\": {\n      \"name\": \"root\",\n      \"dependencies\": {\n        \"ms\": \"2.1.3\",\n      },\n    },\n    \"packages/a\": {\n      \"name\": \"a\",\n      \"version\": \"1.0.0\",\n      \"dependencies\": {\n        \"is-odd\": \"3.0.1\",\n      },\n    },\n  },\n  \"packages\": {\n    \"a\": [\"a@workspace:packages/a\"],\n\n    \"is-number\": [\"is-number@6.0.0\", \"\", {}, \"sha512-Wu1VHeILBK8KAWJUAiSZQX94GmOE45Rg6/538fKwiloUu21KncEkYGPqob2oSZ5mUT73vLGrHQjKw3KMPwfDzg==\"],\n\n    \"is-odd\": [\"is-odd@3.0.1\", \"\", { \"dependencies\": { \"is-number\": \"^6.0.0\" } }, \"sha512-CQpnWPrDwmP1+SMHXZhtLtJv90yiyVfluGsX5iNCVkrhQtU3TQHsUWPG9wkdk9Lgd5yNpAg9jQEo90CBaXgWMA==\"],\n\n    \"ms\": [\"ms@2.1.3\", \"\", {}, \"sha512-6FlzubTLZG3J2a/NVCAleEhjzq5oxgHyaCU9yYXvcLsvoVaHJq/s5xXI6/XXP6tz7R9xAOtHnSO/tXtF3WRTlA==\"],\n  }\n}\n")
+      , ("project/package.json", "{\"name\": \"root\", \"workspaces\": [\"packages/*\", \"!packages\\\\b\"], \"dependencies\": {\"ms\": \"2.1.3\"}}")
+      , ("project/packages/a/package.json", "{\"name\": \"a\", \"version\": \"1.0.0\", \"dependencies\": {\"is-odd\": \"3.0.1\"}}")
+      , ("project/packages/b/package.json", "{\"name\": \"b\", \"version\": \"1.0.0\", \"dependencies\": {\"is-number\": \"7.0.0\"}}")
+      ]
+      [(BunProjectType, "project/")]
   ]
 
 -- | Layouts with a file name that Windows does not allow.
