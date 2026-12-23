@@ -22,10 +22,10 @@ import App.Fossa.ManualDeps (
   ForkAliasEntry (..),
   forkAliasEntryToLocator,
  )
-import App.Fossa.Reachability.Upload (dependenciesOf)
 import Control.Applicative ((<|>))
 import Data.Aeson ((.=))
 import Data.Aeson qualified as Aeson
+import Data.List (nub)
 import Data.Map qualified as Map
 import Data.Maybe (mapMaybe)
 import Data.Set qualified as Set
@@ -39,6 +39,8 @@ import Srclib.Types (
   ProvidedPackageLabel,
   ProvidedPackageLabels (..),
   SourceUnit (..),
+  SourceUnitBuild (..),
+  SourceUnitDependency (..),
   buildProvidedPackageLabels,
   renderLocator,
   toProjectLocator,
@@ -84,6 +86,17 @@ mergeForkAliasLabels forkAliasLabels unit
                       Map.unionWith (++) matchingLabels $
                         maybe Map.empty unProvidedPackageLabels (sourceUnitLabels unit)
                 }
+
+-- | Unique locators from SourceUnit
+dependenciesOf :: SourceUnit -> [Locator]
+dependenciesOf srcUnit = maybe [] allLocators (sourceUnitBuild srcUnit)
+
+-- | Unique locators from SourceUnitBuild
+allLocators :: SourceUnitBuild -> [Locator]
+allLocators unit =
+  nub $
+    buildImports unit
+      ++ concatMap (\ud -> sourceDepLocator ud : sourceDepImports ud) (buildDependencies unit)
 
 -- | Translate a locator using fork aliases
 -- If the fork locator exists in the list of translations, then translate the fork locator to the base locator

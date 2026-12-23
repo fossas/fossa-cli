@@ -10,7 +10,6 @@ module App.Docs (
   pathDependencyDocsUrl,
   staticAndDynamicStrategies,
   apiKeyUrl,
-  vulnReachabilityProductDocsUrl,
   rolesDocsUrl,
   fossaConfigDocsUrl,
   apiTokenDocsUrl,
@@ -59,9 +58,6 @@ staticAndDynamicStrategies = guidePathOf versionOrBranch "/docs/references/strat
 
 apiKeyUrl :: Text
 apiKeyUrl = guidePathOf versionOrBranch "/README.md#generating-an-api-key"
-
-vulnReachabilityProductDocsUrl :: Text
-vulnReachabilityProductDocsUrl = "https://docs.fossa.com/docs/reachability"
 
 rolesDocsUrl :: Text
 rolesDocsUrl = "https://docs.fossa.com/docs/role-based-access-control"
