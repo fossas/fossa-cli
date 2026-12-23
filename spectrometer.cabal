@@ -436,6 +436,9 @@ library
     Strategy.Buildroot.ShowInfo
     Strategy.Bundler
     Strategy.Cargo
+    Strategy.Cargo.Lock
+    Strategy.Cargo.MetadataCmd
+    Strategy.Cargo.Types
     Strategy.Carthage
     Strategy.Cocoapods
     Strategy.Cocoapods.Errors
@@ -648,7 +651,10 @@ test-suite unit-tests
     Buildroot.ShowInfoSpec
     Bun.BunLockSpec
     BundlerSpec
+    Cargo.AnalyzeSpec
+    Cargo.CargoLockSpec
     Cargo.CargoTomlSpec
+    Cargo.LockfileSpec
     Cargo.MetadataSpec
     Carthage.CarthageSpec
     Clojure.ClojureSpec

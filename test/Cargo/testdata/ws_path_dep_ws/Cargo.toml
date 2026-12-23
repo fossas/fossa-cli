@@ -1,0 +1,6 @@
+[workspace]
+members = ["crates/app"]
+
+[workspace.dependencies]
+wslib = { path = "libs/wslib" }
+myserde = { package = "serde", version = "1.0" }

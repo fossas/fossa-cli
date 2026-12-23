@@ -1,0 +1,3 @@
+referenced-dependency:
+- type: gem
+  name: iron
