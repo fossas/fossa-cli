@@ -2,6 +2,7 @@
 
 ## 3.25.0
 
+- Reachability: Reachability analysis has been removed from `fossa analyze`. The `reachability` section of `.fossa.yml` is accepted but ignored, and now emits a warning. ([#1919](https://github.com/fossas/fossa-cli/pull/1919))
 - Rust: `fossa analyze` keeps `cargo metadata` as the default dynamic analysis and falls back to static `Cargo.lock` analysis when metadata fails; static-only analysis reads `Cargo.lock` directly and requires an existing lockfile. ([#1855](https://github.com/fossas/fossa-cli/pull/1855))
 - Containers: images of BusyBox 1.37 and later no longer fail OS detection. ([#1913](https://github.com/fossas/fossa-cli/pull/1913))
 - fossa-deps: `fossa analyze` now warns about misspelled or unknown top-level keys. ([#1883](https://github.com/fossas/fossa-cli/pull/1883))

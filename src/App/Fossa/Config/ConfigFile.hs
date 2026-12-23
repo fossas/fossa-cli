@@ -19,7 +19,6 @@ module App.Fossa.Config.ConfigFile (
   VendoredDependencyConfigs (..),
   MavenScopeConfig (..),
   UvConfig (..),
-  ReachabilityConfigFile (..),
   ConfigReleaseGroup (..),
   ConfigReleaseGroupProject (..),
   mergeFileCmdMetadata,
@@ -40,9 +39,11 @@ import Control.Effect.Diagnostics (
   fromEitherShow,
  )
 import Control.Effect.Lift (Lift)
+import Control.Monad (when)
 import Data.Aeson (
   FromJSON (parseJSON),
   ToJSON,
+  Value,
   withObject,
   withText,
   (.!=),
@@ -52,8 +53,7 @@ import Data.Aeson (
 import Data.Error (createBody, renderErrataStack)
 import Data.Foldable (asum)
 import Data.Functor (($>))
-import Data.Map (Map)
-import Data.Map qualified as Map
+import Data.Maybe (isJust)
 import Data.Set (Set)
 import Data.Set qualified as Set
 import Data.String.Conversion (ToString (toString), ToText (toText))
@@ -65,6 +65,7 @@ import Effect.Logger (
   logDebug,
   logWarn,
   viaShow,
+  vsep,
  )
 import Effect.ReadFS (ReadFS, doesFileExist, getCurrentDir, readContentsYaml)
 import Errata (Errata (..))
@@ -134,7 +135,7 @@ resolveConfigFile base path = do
           configFile <- ($ actualConfigFilePath) <$> readContentsYaml actualConfigFilePath
           let version = configVersion configFile
           if version >= 3
-            then pure $ Just configFile
+            then warnReachabilityConfigIgnored configFile $> Just configFile
             else -- Invalid config found without --config flag: warn and ignore file.
               logWarn (renderErrataStack [renderDiagnostic $ OlderConfigError version]) $> Nothing
         Nothing -> pure Nothing
@@ -147,7 +148,7 @@ resolveConfigFile base path = do
           configFile <- ($ realpath) <$> readContentsYaml realpath
           let version = configVersion configFile
           if version >= 3
-            then pure $ Just configFile
+            then warnReachabilityConfigIgnored configFile $> Just configFile
             else -- Invalid config with --config specified: fail with message.
               fatal $ OlderConfigError version
 
@@ -158,6 +159,20 @@ instance ToDiagnostic OlderConfigError where
         ctx = "Expecting `version: 3`; found `version: " <> toText foundVersion <> "`"
         body = createBody Nothing (Just fossaYmlDocUrl) Nothing Nothing (Just ctx)
     Errata (Just header) [] (Just body)
+
+-- | Reachability analysis was removed; the key is still parsed so old config
+-- files keep working, but its contents are ignored and the user is warned.
+warnReachabilityConfigIgnored :: Has Logger sig m => ConfigFile -> m ()
+warnReachabilityConfigIgnored configFile =
+  when (isJust (configReachability configFile)) $
+    logWarn $
+      vsep
+        [ "DEPRECATION NOTICE"
+        , "========================"
+        , "Reachability analysis has been removed from the FOSSA CLI."
+        , ""
+        , "The 'reachability' configuration in .fossa.yml is ignored and can be removed."
+        ]
 
 resolveLocation :: (Has (Lift IO) sig m, Has Diagnostics sig m) => Path Abs Dir -> Maybe FilePath -> m ConfigLocation
 resolveLocation base Nothing = pure $ DefaultConfigLocation base
@@ -208,7 +223,8 @@ data ConfigFile = ConfigFile
   , configTelemetry :: Maybe ConfigTelemetry
   , configCustomLicenseSearch :: Maybe [ConfigGrepEntry]
   , configKeywordSearch :: Maybe [ConfigGrepEntry]
-  , configReachability :: Maybe ReachabilityConfigFile
+  , configReachability :: Maybe Value
+  -- ^ Removed feature: kept only to warn that it is ignored.
   , configOrgWideCustomLicenseConfigPolicy :: OrgWideCustomLicenseConfigPolicy
   , configConfigFilePath :: Path Abs File
   }
@@ -418,44 +434,6 @@ instance FromJSON VendoredDependencyConfigs where
       <$> (obj .:? "forceRescans" .!= False)
       <*> (obj .:? "scanMethod")
       <*> (obj .:? "licenseScanPathFilters")
-
--- | Configuration for reachability analysis.
-newtype ReachabilityConfigFile = ReachabilityConfigFile
-  { configFileReachabilityJvmOutputs :: Map String [String]
-  -- ^ Reachability on JVM projects relies on analyzing the binary JAR files
-  -- emitted by the build process. FOSSA CLI tries to identify these from project metadata,
-  -- but this may not work for all projects.
-  --
-  -- The intention of this config is to allow users to specify their own locations
-  -- in these situations.
-  --
-  -- The key is the project path (found via @fossa list-targets@)
-  -- and the value is the list of JAR files built by that project.
-  --
-  -- Example:
-  --
-  -- > ; fossa list-targets
-  -- > Found project: maven@./
-  -- > Found target: maven@./:com.example.app:example-artifact
-  --
-  -- The config map should look like this when associating JARs to the project at @./@:
-  --
-  -- > {
-  -- >   "./": [
-  -- >     "some/other/example-artifact.jar",
-  -- >     "yet/another/example-artifact.jar",
-  -- >   ]
-  -- > }
-  --
-  -- In particular, note that the @target@ entry is ignored.
-  -- This config is only concerned with targets.
-  }
-  deriving (Eq, Ord, Show, Monoid, Semigroup, ToJSON)
-
-instance FromJSON ReachabilityConfigFile where
-  parseJSON = withObject "ReachabilityConfig" $ \obj ->
-    ReachabilityConfigFile
-      <$> (obj .:? "jvmOutputs" .!= Map.empty)
 
 instance FromJSON ConfigReleaseGroup where
   parseJSON = withObject "ConfigReleaseGroup" $ \obj ->

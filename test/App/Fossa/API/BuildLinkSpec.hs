@@ -54,7 +54,6 @@ mkOrg oid =
     , orgSupportsPathDependencyScans = False
     , orgSupportsFirstPartyScans = False
     , orgCustomLicenseScanConfigs = []
-    , orgSupportsReachability = False
     , orgSupportsPreflightChecks = False
     , orgSupportsGitBackedCargoLocators = False
     , orgSubscription = API.Free
