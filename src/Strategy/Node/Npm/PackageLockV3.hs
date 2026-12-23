@@ -515,14 +515,22 @@ buildGraph selectedPaths pkgLockV3 = pruneIfScoped . run . evalGrapher $ do
     -- 'vendoredPathElseTopLevelPath' for a workspace or package entry's own
     -- dependencies, or 'toTopLevelPackage' for the root entry's own
     -- dependencies. When one key appears in several maps, only the spec
-    -- npm installs for it counts (see 'effectiveDepSpecs').
+    -- npm installs for it counts (see 'effectiveDepSpecs'). A path that any
+    -- entry also reaches through a non-"npm:" spec (such as the git spec
+    -- that installed a fork) is not an alias, whatever another entry says.
     aliasedPaths :: Set PackagePath
-    aliasedPaths = Set.fromList $ concatMap entryAliasTargets $ Map.toList (packages pkgLockV3)
+    aliasedPaths = specTargets isNpmAliasSpec `Set.difference` specTargets (not . isNpmAliasSpec)
 
-    entryAliasTargets :: (PackagePath, PackageLockV3Package) -> [PackagePath]
-    entryAliasTargets (entryPath, meta) =
+    isNpmAliasSpec :: Text -> Bool
+    isNpmAliasSpec = Text.isPrefixOf "npm:"
+
+    specTargets :: (Text -> Bool) -> Set PackagePath
+    specTargets matches = Set.fromList $ concatMap (entrySpecTargets matches) $ Map.toList (packages pkgLockV3)
+
+    entrySpecTargets :: (Text -> Bool) -> (PackagePath, PackageLockV3Package) -> [PackagePath]
+    entrySpecTargets matches (entryPath, meta) =
       map (resolveEdgeTarget entryPath) $
-        Map.keys (Map.filter ("npm:" `Text.isPrefixOf`) (effectiveDepSpecs entryPath meta))
+        Map.keys (Map.filter matches (effectiveDepSpecs entryPath meta))
 
     -- The spec npm installs for each dependency key of an entry. npm loads
     -- peer, then production, then optional, then (for a root or workspace)
