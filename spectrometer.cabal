@@ -648,6 +648,7 @@ test-suite unit-tests
     Buildroot.BuildrootSpec
     Buildroot.ShowInfoSpec
     Bun.BunLockSpec
+    Bun.WorkspacesDiscoverySpec
     Bun.WorkspacesSpec
     BundlerSpec
     Cargo.AnalyzeSpec

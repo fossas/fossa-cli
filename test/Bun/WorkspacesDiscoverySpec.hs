@@ -1,0 +1,127 @@
+module Bun.WorkspacesDiscoverySpec (
+  spec,
+) where
+
+import Control.Effect.Lift (sendIO)
+import Data.Bifunctor (bimap)
+import Data.Foldable (for_)
+import Data.List (sort)
+import Data.Text (Text)
+import Data.Text.IO qualified as TIO
+import Path (Abs, Dir, Path, stripProperPrefix, toFilePath)
+import Strategy.Node (discover)
+import System.Directory (createDirectoryIfMissing)
+import System.FilePath (normalise, takeDirectory, (</>))
+import System.Info qualified as SysInfo
+import Test.Effect (itWithTempDir', shouldBe')
+import Test.Hspec (Spec, describe)
+import Types (
+  DiscoveredProject (projectPath, projectType),
+  DiscoveredProjectType (BunProjectType, NpmProjectType),
+ )
+
+-- | A project whose root package.json uses Bun 1.5.0's backslash
+-- "workspaces" entries, with the bun.lock that @bun install --lockfile-only@
+-- (Bun 1.5.0) wrote for it, and the projects fossa should discover: one Bun
+-- project for the root and its workspaces, and its own project for each
+-- package.json that Bun does not make a workspace.
+data BunLayout = BunLayout
+  { description :: String
+  , files :: [(FilePath, Text)]
+  , expected :: [(DiscoveredProjectType, FilePath)]
+  }
+
+layouts :: [BunLayout]
+layouts =
+  [ BunLayout
+      "links members of a ? glob, \"packages\\\\a?\""
+      [ ("bun.lock", "{\n  \"lockfileVersion\": 2,\n  \"configVersion\": 1,\n  \"workspaces\": {\n    \"\": {\n      \"name\": \"root\",\n      \"dependencies\": {\n        \"ms\": \"2.1.3\",\n      },\n    },\n    \"packages/ab\": {\n      \"name\": \"ab\",\n      \"version\": \"1.0.0\",\n      \"dependencies\": {\n        \"is-odd\": \"3.0.1\",\n      },\n    },\n  },\n  \"packages\": {\n    \"ab\": [\"ab@workspace:packages/ab\"],\n\n    \"is-number\": [\"is-number@6.0.0\", \"\", {}, \"sha512-Wu1VHeILBK8KAWJUAiSZQX94GmOE45Rg6/538fKwiloUu21KncEkYGPqob2oSZ5mUT73vLGrHQjKw3KMPwfDzg==\"],\n\n    \"is-odd\": [\"is-odd@3.0.1\", \"\", { \"dependencies\": { \"is-number\": \"^6.0.0\" } }, \"sha512-CQpnWPrDwmP1+SMHXZhtLtJv90yiyVfluGsX5iNCVkrhQtU3TQHsUWPG9wkdk9Lgd5yNpAg9jQEo90CBaXgWMA==\"],\n\n    \"ms\": [\"ms@2.1.3\", \"\", {}, \"sha512-6FlzubTLZG3J2a/NVCAleEhjzq5oxgHyaCU9yYXvcLsvoVaHJq/s5xXI6/XXP6tz7R9xAOtHnSO/tXtF3WRTlA==\"],\n  }\n}\n")
+      , ("package.json", "{\"name\":\"root\",\"workspaces\":[\"packages\\\\a?\"],\"dependencies\":{\"ms\":\"2.1.3\"}}")
+      , ("packages/ab/package.json", "{\"name\":\"ab\",\"version\":\"1.0.0\",\"dependencies\":{\"is-odd\":\"3.0.1\"}}")
+      ]
+      [(BunProjectType, ".")]
+  , BunLayout
+      "links a path entry with a .. segment, \"packages\\\\..\\\\a\""
+      [ ("a/package.json", "{\"name\":\"a\",\"version\":\"1.0.0\",\"dependencies\":{\"is-odd\":\"3.0.1\"}}")
+      , ("bun.lock", "{\n  \"lockfileVersion\": 2,\n  \"configVersion\": 1,\n  \"workspaces\": {\n    \"\": {\n      \"name\": \"root\",\n      \"dependencies\": {\n        \"ms\": \"2.1.3\",\n      },\n    },\n    \"a\": {\n      \"name\": \"a\",\n      \"version\": \"1.0.0\",\n      \"dependencies\": {\n        \"is-odd\": \"3.0.1\",\n      },\n    },\n  },\n  \"packages\": {\n    \"a\": [\"a@workspace:a\"],\n\n    \"is-number\": [\"is-number@6.0.0\", \"\", {}, \"sha512-Wu1VHeILBK8KAWJUAiSZQX94GmOE45Rg6/538fKwiloUu21KncEkYGPqob2oSZ5mUT73vLGrHQjKw3KMPwfDzg==\"],\n\n    \"is-odd\": [\"is-odd@3.0.1\", \"\", { \"dependencies\": { \"is-number\": \"^6.0.0\" } }, \"sha512-CQpnWPrDwmP1+SMHXZhtLtJv90yiyVfluGsX5iNCVkrhQtU3TQHsUWPG9wkdk9Lgd5yNpAg9jQEo90CBaXgWMA==\"],\n\n    \"ms\": [\"ms@2.1.3\", \"\", {}, \"sha512-6FlzubTLZG3J2a/NVCAleEhjzq5oxgHyaCU9yYXvcLsvoVaHJq/s5xXI6/XXP6tz7R9xAOtHnSO/tXtF3WRTlA==\"],\n  }\n}\n")
+      , ("package.json", "{\"name\":\"root\",\"workspaces\":[\"packages\\\\..\\\\a\"],\"dependencies\":{\"ms\":\"2.1.3\"}}")
+      , ("packages/z/package.json", "{\"name\":\"z\",\"version\":\"1.0.0\"}")
+      ]
+      [(BunProjectType, "."), (NpmProjectType, "packages/z/")]
+  , BunLayout
+      "links members of a glob with a .. segment, \"tools\\\\..\\\\pkgs\\\\*\""
+      [ ("bun.lock", "{\n  \"lockfileVersion\": 2,\n  \"configVersion\": 1,\n  \"workspaces\": {\n    \"\": {\n      \"name\": \"root\",\n      \"dependencies\": {\n        \"ms\": \"2.1.3\",\n      },\n    },\n    \"pkgs/a\": {\n      \"name\": \"a\",\n      \"version\": \"1.0.0\",\n      \"dependencies\": {\n        \"is-odd\": \"3.0.1\",\n      },\n    },\n  },\n  \"packages\": {\n    \"a\": [\"a@workspace:pkgs/a\"],\n\n    \"is-number\": [\"is-number@6.0.0\", \"\", {}, \"sha512-Wu1VHeILBK8KAWJUAiSZQX94GmOE45Rg6/538fKwiloUu21KncEkYGPqob2oSZ5mUT73vLGrHQjKw3KMPwfDzg==\"],\n\n    \"is-odd\": [\"is-odd@3.0.1\", \"\", { \"dependencies\": { \"is-number\": \"^6.0.0\" } }, \"sha512-CQpnWPrDwmP1+SMHXZhtLtJv90yiyVfluGsX5iNCVkrhQtU3TQHsUWPG9wkdk9Lgd5yNpAg9jQEo90CBaXgWMA==\"],\n\n    \"ms\": [\"ms@2.1.3\", \"\", {}, \"sha512-6FlzubTLZG3J2a/NVCAleEhjzq5oxgHyaCU9yYXvcLsvoVaHJq/s5xXI6/XXP6tz7R9xAOtHnSO/tXtF3WRTlA==\"],\n  }\n}\n")
+      , ("package.json", "{\"name\":\"root\",\"workspaces\":[\"tools\\\\..\\\\pkgs\\\\*\"],\"dependencies\":{\"ms\":\"2.1.3\"}}")
+      , ("pkgs/a/package.json", "{\"name\":\"a\",\"version\":\"1.0.0\",\"dependencies\":{\"is-odd\":\"3.0.1\"}}")
+      ]
+      [(BunProjectType, ".")]
+  , BunLayout
+      "keeps a directory that \"!packages\\\\b\" excludes as its own project"
+      [ ("bun.lock", "{\n  \"lockfileVersion\": 2,\n  \"configVersion\": 1,\n  \"workspaces\": {\n    \"\": {\n      \"name\": \"root\",\n      \"dependencies\": {\n        \"ms\": \"2.1.3\",\n      },\n    },\n    \"packages/a\": {\n      \"name\": \"a\",\n      \"version\": \"1.0.0\",\n      \"dependencies\": {\n        \"is-odd\": \"3.0.1\",\n      },\n    },\n  },\n  \"packages\": {\n    \"a\": [\"a@workspace:packages/a\"],\n\n    \"is-number\": [\"is-number@6.0.0\", \"\", {}, \"sha512-Wu1VHeILBK8KAWJUAiSZQX94GmOE45Rg6/538fKwiloUu21KncEkYGPqob2oSZ5mUT73vLGrHQjKw3KMPwfDzg==\"],\n\n    \"is-odd\": [\"is-odd@3.0.1\", \"\", { \"dependencies\": { \"is-number\": \"^6.0.0\" } }, \"sha512-CQpnWPrDwmP1+SMHXZhtLtJv90yiyVfluGsX5iNCVkrhQtU3TQHsUWPG9wkdk9Lgd5yNpAg9jQEo90CBaXgWMA==\"],\n\n    \"ms\": [\"ms@2.1.3\", \"\", {}, \"sha512-6FlzubTLZG3J2a/NVCAleEhjzq5oxgHyaCU9yYXvcLsvoVaHJq/s5xXI6/XXP6tz7R9xAOtHnSO/tXtF3WRTlA==\"],\n  }\n}\n")
+      , ("package.json", "{\"name\":\"root\",\"workspaces\":[\"packages\\\\*\",\"!packages\\\\b\"],\"dependencies\":{\"ms\":\"2.1.3\"}}")
+      , ("packages/a/package.json", "{\"name\":\"a\",\"version\":\"1.0.0\",\"dependencies\":{\"is-odd\":\"3.0.1\"}}")
+      , ("packages/b/package.json", "{\"name\":\"b\",\"version\":\"1.0.0\",\"dependencies\":{\"is-number\":\"7.0.0\"}}")
+      ]
+      [(BunProjectType, "."), (NpmProjectType, "packages/b/")]
+  , BunLayout
+      "keeps a matched package.json without a name as its own project"
+      [ ("bun.lock", "{\n  \"lockfileVersion\": 2,\n  \"configVersion\": 1,\n  \"workspaces\": {\n    \"\": {\n      \"name\": \"root\",\n      \"dependencies\": {\n        \"ms\": \"2.1.3\",\n      },\n    },\n    \"packages/a\": {\n      \"name\": \"a\",\n      \"version\": \"1.0.0\",\n      \"dependencies\": {\n        \"is-odd\": \"3.0.1\",\n      },\n    },\n  },\n  \"packages\": {\n    \"a\": [\"a@workspace:packages/a\"],\n\n    \"is-number\": [\"is-number@6.0.0\", \"\", {}, \"sha512-Wu1VHeILBK8KAWJUAiSZQX94GmOE45Rg6/538fKwiloUu21KncEkYGPqob2oSZ5mUT73vLGrHQjKw3KMPwfDzg==\"],\n\n    \"is-odd\": [\"is-odd@3.0.1\", \"\", { \"dependencies\": { \"is-number\": \"^6.0.0\" } }, \"sha512-CQpnWPrDwmP1+SMHXZhtLtJv90yiyVfluGsX5iNCVkrhQtU3TQHsUWPG9wkdk9Lgd5yNpAg9jQEo90CBaXgWMA==\"],\n\n    \"ms\": [\"ms@2.1.3\", \"\", {}, \"sha512-6FlzubTLZG3J2a/NVCAleEhjzq5oxgHyaCU9yYXvcLsvoVaHJq/s5xXI6/XXP6tz7R9xAOtHnSO/tXtF3WRTlA==\"],\n  }\n}\n")
+      , ("package.json", "{\"name\":\"root\",\"workspaces\":[\"packages\\\\*\"],\"dependencies\":{\"ms\":\"2.1.3\"}}")
+      , ("packages/a/package.json", "{\"name\":\"a\",\"version\":\"1.0.0\",\"dependencies\":{\"is-odd\":\"3.0.1\"}}")
+      , ("packages/fixture/package.json", "{\"version\":\"1.0.0\",\"dependencies\":{\"is-number\":\"7.0.0\"}}")
+      ]
+      [(BunProjectType, "."), (NpmProjectType, "packages/fixture/")]
+  , BunLayout
+      "keeps a dot directory, which Bun's * does not match, as its own project"
+      [ ("bun.lock", "{\n  \"lockfileVersion\": 2,\n  \"configVersion\": 1,\n  \"workspaces\": {\n    \"\": {\n      \"name\": \"root\",\n      \"dependencies\": {\n        \"ms\": \"2.1.3\",\n      },\n    },\n    \"packages/a\": {\n      \"name\": \"a\",\n      \"version\": \"1.0.0\",\n      \"dependencies\": {\n        \"is-odd\": \"3.0.1\",\n      },\n    },\n  },\n  \"packages\": {\n    \"a\": [\"a@workspace:packages/a\"],\n\n    \"is-number\": [\"is-number@6.0.0\", \"\", {}, \"sha512-Wu1VHeILBK8KAWJUAiSZQX94GmOE45Rg6/538fKwiloUu21KncEkYGPqob2oSZ5mUT73vLGrHQjKw3KMPwfDzg==\"],\n\n    \"is-odd\": [\"is-odd@3.0.1\", \"\", { \"dependencies\": { \"is-number\": \"^6.0.0\" } }, \"sha512-CQpnWPrDwmP1+SMHXZhtLtJv90yiyVfluGsX5iNCVkrhQtU3TQHsUWPG9wkdk9Lgd5yNpAg9jQEo90CBaXgWMA==\"],\n\n    \"ms\": [\"ms@2.1.3\", \"\", {}, \"sha512-6FlzubTLZG3J2a/NVCAleEhjzq5oxgHyaCU9yYXvcLsvoVaHJq/s5xXI6/XXP6tz7R9xAOtHnSO/tXtF3WRTlA==\"],\n  }\n}\n")
+      , ("package.json", "{\"name\":\"root\",\"workspaces\":[\"packages\\\\*\"],\"dependencies\":{\"ms\":\"2.1.3\"}}")
+      , ("packages/.tmpl/package.json", "{\"name\":\"tmpl\",\"version\":\"1.0.0\",\"dependencies\":{\"is-number\":\"7.0.0\"}}")
+      , ("packages/a/package.json", "{\"name\":\"a\",\"version\":\"1.0.0\",\"dependencies\":{\"is-odd\":\"3.0.1\"}}")
+      ]
+      [(BunProjectType, "."), (NpmProjectType, "packages/.tmpl/")]
+  , BunLayout
+      "keeps a CMakeFiles directory, which Bun's walk skips, as its own project"
+      [ ("build/CMakeFiles/package.json", "{\"name\":\"cm\",\"version\":\"1.0.0\",\"dependencies\":{\"is-number\":\"7.0.0\"}}")
+      , ("build/a/package.json", "{\"name\":\"a\",\"version\":\"1.0.0\",\"dependencies\":{\"is-odd\":\"3.0.1\"}}")
+      , ("bun.lock", "{\n  \"lockfileVersion\": 2,\n  \"configVersion\": 1,\n  \"workspaces\": {\n    \"\": {\n      \"name\": \"root\",\n      \"dependencies\": {\n        \"ms\": \"2.1.3\",\n      },\n    },\n    \"build/a\": {\n      \"name\": \"a\",\n      \"version\": \"1.0.0\",\n      \"dependencies\": {\n        \"is-odd\": \"3.0.1\",\n      },\n    },\n  },\n  \"packages\": {\n    \"a\": [\"a@workspace:build/a\"],\n\n    \"is-number\": [\"is-number@6.0.0\", \"\", {}, \"sha512-Wu1VHeILBK8KAWJUAiSZQX94GmOE45Rg6/538fKwiloUu21KncEkYGPqob2oSZ5mUT73vLGrHQjKw3KMPwfDzg==\"],\n\n    \"is-odd\": [\"is-odd@3.0.1\", \"\", { \"dependencies\": { \"is-number\": \"^6.0.0\" } }, \"sha512-CQpnWPrDwmP1+SMHXZhtLtJv90yiyVfluGsX5iNCVkrhQtU3TQHsUWPG9wkdk9Lgd5yNpAg9jQEo90CBaXgWMA==\"],\n\n    \"ms\": [\"ms@2.1.3\", \"\", {}, \"sha512-6FlzubTLZG3J2a/NVCAleEhjzq5oxgHyaCU9yYXvcLsvoVaHJq/s5xXI6/XXP6tz7R9xAOtHnSO/tXtF3WRTlA==\"],\n  }\n}\n")
+      , ("package.json", "{\"name\":\"root\",\"workspaces\":[\"build\\\\*\"],\"dependencies\":{\"ms\":\"2.1.3\"}}")
+      ]
+      [(BunProjectType, "."), (NpmProjectType, "build/CMakeFiles/")]
+  ]
+
+-- | Layouts with a file name that Windows does not allow.
+posixLayouts :: [BunLayout]
+posixLayouts =
+  [ BunLayout
+      "links a member whose name has a literal * matched by \"apps/\\\\*x*\""
+      [ ("apps/*x1/package.json", "{\"name\":\"x1\",\"version\":\"1.0.0\",\"dependencies\":{\"is-odd\":\"3.0.1\"}}")
+      , ("bun.lock", "{\n  \"lockfileVersion\": 2,\n  \"configVersion\": 1,\n  \"workspaces\": {\n    \"\": {\n      \"name\": \"root\",\n      \"dependencies\": {\n        \"ms\": \"2.1.3\",\n      },\n    },\n    \"apps/*x1\": {\n      \"name\": \"x1\",\n      \"version\": \"1.0.0\",\n      \"dependencies\": {\n        \"is-odd\": \"3.0.1\",\n      },\n    },\n  },\n  \"packages\": {\n    \"is-number\": [\"is-number@6.0.0\", \"\", {}, \"sha512-Wu1VHeILBK8KAWJUAiSZQX94GmOE45Rg6/538fKwiloUu21KncEkYGPqob2oSZ5mUT73vLGrHQjKw3KMPwfDzg==\"],\n\n    \"is-odd\": [\"is-odd@3.0.1\", \"\", { \"dependencies\": { \"is-number\": \"^6.0.0\" } }, \"sha512-CQpnWPrDwmP1+SMHXZhtLtJv90yiyVfluGsX5iNCVkrhQtU3TQHsUWPG9wkdk9Lgd5yNpAg9jQEo90CBaXgWMA==\"],\n\n    \"ms\": [\"ms@2.1.3\", \"\", {}, \"sha512-6FlzubTLZG3J2a/NVCAleEhjzq5oxgHyaCU9yYXvcLsvoVaHJq/s5xXI6/XXP6tz7R9xAOtHnSO/tXtF3WRTlA==\"],\n\n    \"x1\": [\"x1@workspace:apps/*x1\"],\n  }\n}\n")
+      , ("package.json", "{\"name\":\"root\",\"workspaces\":[\"apps/\\\\*x*\"],\"dependencies\":{\"ms\":\"2.1.3\"}}")
+      ]
+      [(BunProjectType, ".")]
+  , BunLayout
+      "keeps apps/other as its own project for the path entry \"apps/\\\\*\", which is the directory apps/*"
+      [ ("apps/*/package.json", "{\"name\":\"star\",\"version\":\"1.0.0\",\"dependencies\":{\"is-odd\":\"3.0.1\"}}")
+      , ("apps/other/package.json", "{\"name\":\"other\",\"version\":\"1.0.0\",\"dependencies\":{\"is-number\":\"7.0.0\"}}")
+      , ("bun.lock", "{\n  \"lockfileVersion\": 2,\n  \"configVersion\": 1,\n  \"workspaces\": {\n    \"\": {\n      \"name\": \"root\",\n      \"dependencies\": {\n        \"ms\": \"2.1.3\",\n      },\n    },\n    \"apps/*\": {\n      \"name\": \"star\",\n      \"version\": \"1.0.0\",\n      \"dependencies\": {\n        \"is-odd\": \"3.0.1\",\n      },\n    },\n  },\n  \"packages\": {\n    \"is-number\": [\"is-number@6.0.0\", \"\", {}, \"sha512-Wu1VHeILBK8KAWJUAiSZQX94GmOE45Rg6/538fKwiloUu21KncEkYGPqob2oSZ5mUT73vLGrHQjKw3KMPwfDzg==\"],\n\n    \"is-odd\": [\"is-odd@3.0.1\", \"\", { \"dependencies\": { \"is-number\": \"^6.0.0\" } }, \"sha512-CQpnWPrDwmP1+SMHXZhtLtJv90yiyVfluGsX5iNCVkrhQtU3TQHsUWPG9wkdk9Lgd5yNpAg9jQEo90CBaXgWMA==\"],\n\n    \"ms\": [\"ms@2.1.3\", \"\", {}, \"sha512-6FlzubTLZG3J2a/NVCAleEhjzq5oxgHyaCU9yYXvcLsvoVaHJq/s5xXI6/XXP6tz7R9xAOtHnSO/tXtF3WRTlA==\"],\n\n    \"star\": [\"star@workspace:apps/*\"],\n  }\n}\n")
+      , ("package.json", "{\"name\":\"root\",\"workspaces\":[\"apps/\\\\*\"],\"dependencies\":{\"ms\":\"2.1.3\"}}")
+      ]
+      [(BunProjectType, "."), (NpmProjectType, "apps/other/")]
+  ]
+
+spec :: Spec
+spec = describe "Bun workspaces in discovery" $
+  for_ (layouts <> if SysInfo.os == "mingw32" then [] else posixLayouts) $ \BunLayout{description, files, expected} ->
+    itWithTempDir' description $ \dir -> do
+      sendIO . for_ files $ \(rel, contents) -> do
+        let path = toFilePath dir </> rel
+        createDirectoryIfMissing True (takeDirectory path)
+        TIO.writeFile path contents
+      projects <- discover dir
+      sort (map (describeProject dir) projects) `shouldBe'` sort (map (bimap show normalise) expected)
+
+describeProject :: Path Abs Dir -> DiscoveredProject a -> (String, FilePath)
+describeProject root project =
+  ( show (projectType project)
+  , maybe "." toFilePath (stripProperPrefix root (projectPath project))
+  )

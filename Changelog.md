@@ -2,7 +2,7 @@
 
 ## Unreleased
 
-- Bun: packages listed in the root `package.json` `"workspaces"` with backslashes, such as `"packages\\*"`, are now part of the Bun project as they are in Bun 1.5.0, instead of each being reported as a separate npm project.
+- Bun: the root `package.json` `"workspaces"` is read as Bun 1.5.0 reads it, so packages listed with backslashes, such as `"packages\\*"`, are part of the Bun project instead of separate npm projects, and packages that Bun does not make workspaces, such as ones without a `"name"`, ones excluded with `!` and ones in dot directories, are reported as their own projects instead of being dropped.
 
 ## 3.25.0
 

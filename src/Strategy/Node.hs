@@ -33,7 +33,7 @@ import Control.Effect.Diagnostics (
   warnOnErr,
  )
 import Control.Effect.Reader (Reader)
-import Control.Monad (void, when, (<=<))
+import Control.Monad (filterM, void, when, (<=<))
 import Data.Glob (Glob)
 import Data.Glob qualified as Glob
 import Data.List.Extra (singleton)
@@ -84,7 +84,7 @@ import Path (
   (</>),
  )
 import Strategy.Node.Bun.BunLock qualified as BunLock
-import Strategy.Node.Bun.Workspaces (bunWorkspaceGlob)
+import Strategy.Node.Bun.Workspaces (bunListsWorkspace, hostPathStyle)
 import Strategy.Node.Errors (CyclicPackageJson (CyclicPackageJson), MissingNodeLockFile (..), fossaNodeDocUrl, npmLockFileDocUrl, yarnLockfileDocUrl, yarnV2LockfileDocUrl)
 import Strategy.Node.Npm.PackageLock qualified as PackageLock
 import Strategy.Node.Npm.PackageLockV3 qualified as PackageLockV3
@@ -184,7 +184,8 @@ finishProjects collect =
       then -- If the map is empty, we found no JS projects, we return early.
         pure []
       else do
-        globalGraph <- context "Building global workspace graph" $ pure $ buildManifestGraph manifestMap
+        bunRoots <- Set.fromList <$> filterM usesBunLockfile (Map.keys $ Map.filter (not . null . unWorkspaces . packageWorkspaces) manifestMap)
+        globalGraph <- context "Building global workspace graph" $ pure $ buildManifestGraph bunRoots manifestMap
         -- TODO: refactor splitGraph to report which cycle we hit, not just report some unknown cycle
         graphs <- context "Splitting global graph into chunks" $ fromMaybe CyclicPackageJson $ splitGraph globalGraph
         context "Converting graphs to analysis targets" $ traverse (mkProject <=< identifyProjectType) graphs
@@ -472,20 +473,19 @@ loadPackage (Manifest file) = do
   -- Since there is still a package.json, inject the pnpm-workspace.yaml projects into the ones for that manifest.
   let possiblePnpmWorkspaceFile = Path.parent file </> $(mkRelFile "pnpm-workspace.yaml")
   pnpmResult <- recover $ readContentsYaml @PnpmWorkspace possiblePnpmWorkspaceFile
-  -- Bun reads a backslash in "workspaces" its own way (see
-  -- @WorkspaceMap::process_names_array@ in Bun 1.5.0). The graph is built
-  -- before 'identifyProjectType' runs, so ask the same question of this file.
-  lockfile <- findLockfile file
-  let readWorkspaces = case lockfile of
-        Just (BunLockfile, _) -> PkgJsonWorkspaces . map bunWorkspaceGlob . unWorkspaces
-        _ -> id
   pure $ do
     contents@PackageJson{packageWorkspaces} <- result
     let pnpmGlobs = maybe [] workspaceSpecs pnpmResult
-    Just (Manifest file, contents{packageWorkspaces = PkgJsonWorkspaces pnpmGlobs <> readWorkspaces packageWorkspaces})
+    Just (Manifest file, contents{packageWorkspaces = PkgJsonWorkspaces pnpmGlobs <> packageWorkspaces})
 
-buildManifestGraph :: Map Manifest PackageJson -> PkgJsonGraph
-buildManifestGraph manifestMap = PkgJsonGraph adjmap manifestMap
+-- | Whether the project type of a package.json is Bun's, as
+-- 'identifyProjectType' decides it.
+usesBunLockfile :: (Has ReadFS sig m) => Manifest -> m Bool
+usesBunLockfile (Manifest file) = (== Just BunLockfile) . fmap fst <$> findLockfile file
+
+-- | The roots in the set read their workspaces as Bun does.
+buildManifestGraph :: Set Manifest -> Map Manifest PackageJson -> PkgJsonGraph
+buildManifestGraph bunRoots manifestMap = PkgJsonGraph adjmap manifestMap
   where
     -- Run 'go' on each key/value pair: (file path, parsed contents of that file)
     adjmap :: AM.AdjacencyMap Manifest
@@ -503,9 +503,24 @@ buildManifestGraph manifestMap = PkgJsonGraph adjmap manifestMap
     -- For a single package.json, find all direct children (in terms of workspaces).
     go :: Manifest -> PackageJson -> AM.AdjacencyMap Manifest
     go path pkgJson =
-      foldr (\g m -> AM.overlay m $ findWorkspaceChildren path g) AM.empty
-        . unWorkspaces
-        $ packageWorkspaces pkgJson
+      if Set.member path bunRoots
+        then manifestEdges path . filter (isBunWorkspace path pkgJson) $ Map.keys manifestMap
+        else
+          foldr (\g m -> AM.overlay m $ findWorkspaceChildren path g) AM.empty
+            . unWorkspaces
+            $ packageWorkspaces pkgJson
+
+    -- Bun reads "workspaces" in @WorkspaceMap::process_names_array@ (Bun
+    -- 1.5.0), which skips a package.json without a "name".
+    isBunWorkspace :: Manifest -> PackageJson -> Manifest -> Bool
+    isBunWorkspace (Manifest root) pkgJson candidate@(Manifest file) =
+      let entries = map toText . unWorkspaces $ packageWorkspaces pkgJson
+          named = maybe False (not . Text.null) $ packageName =<< Map.lookup candidate manifestMap
+          rootComponents = drop 1 . directoryComponents $ parent root
+       in named && maybe False (bunListsWorkspace hostPathStyle entries rootComponents . directoryComponents) (stripProperPrefix (parent root) (parent file))
+
+    directoryComponents :: Path b Dir -> [Text]
+    directoryComponents = map toText . FP.splitDirectories . toFilePath
 
     -- Given a workspace pattern, find all matches in the list of known manifest files.
     -- When found, create edges between the root path and the matching children.
@@ -574,6 +589,7 @@ data NodeLockfile
   | NpmLockfile
   | PnpmLockfile
   | BunLockfile
+  deriving (Eq)
 
 -- | The lockfile beside a package.json that decides its project type, in
 -- order of precedence.
