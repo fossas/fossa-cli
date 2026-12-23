@@ -246,6 +246,9 @@ matchExpectation a@(CreateReleaseGroupRelease{}) (ApiExpectation _ requestExpect
 matchExpectation a@(GetReleaseGroups{}) (ApiExpectation _ requestExpectation b@(GetReleaseGroups{}) resp) = checkResult requestExpectation a b resp
 matchExpectation a@(GetReleaseGroupReleases{}) (ApiExpectation _ requestExpectation b@(GetReleaseGroupReleases{}) resp) = checkResult requestExpectation a b resp
 matchExpectation a@(ResolveReleaseGroupRelease{}) (ApiExpectation _ requestExpectation b@(ResolveReleaseGroupRelease{}) resp) = checkResult requestExpectation a b resp
+matchExpectation a@(QueueReleaseGroupReport{}) (ApiExpectation _ requestExpectation b@(QueueReleaseGroupReport{}) resp) = checkResult requestExpectation a b resp
+matchExpectation a@(GetJobStatus{}) (ApiExpectation _ requestExpectation b@(GetJobStatus{}) resp) = checkResult requestExpectation a b resp
+matchExpectation a@(GetReleaseGroupReport{}) (ApiExpectation _ requestExpectation b@(GetReleaseGroupReport{}) resp) = checkResult requestExpectation a b resp
 matchExpectation a@(GetPolicies{}) (ApiExpectation _ requestExpectation b@(GetPolicies{}) resp) = checkResult requestExpectation a b resp
 matchExpectation a@(GetTeams{}) (ApiExpectation _ requestExpectation b@(GetTeams{}) resp) = checkResult requestExpectation a b resp
 matchExpectation a@(GetProjectV2{}) (ApiExpectation _ requestExpectation b@(GetProjectV2{}) resp) = checkResult requestExpectation a b resp

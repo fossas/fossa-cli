@@ -230,6 +230,7 @@ library
     App.Fossa.Config.ReleaseGroup.CreateRelease
     App.Fossa.Config.ReleaseGroup.Delete
     App.Fossa.Config.ReleaseGroup.DeleteRelease
+    App.Fossa.Config.ReleaseGroup.Report
     App.Fossa.Config.Report
     App.Fossa.Config.SBOM
     App.Fossa.Config.SBOM.Analyze
@@ -282,6 +283,7 @@ library
     App.Fossa.ReleaseGroup.CreateRelease
     App.Fossa.ReleaseGroup.Delete
     App.Fossa.ReleaseGroup.DeleteRelease
+    App.Fossa.ReleaseGroup.Report
     App.Fossa.Report
     App.Fossa.Report.Attribution
     App.Fossa.RunThemis
@@ -625,6 +627,7 @@ test-suite unit-tests
     App.Fossa.ReleaseGroup.CreateSpec
     App.Fossa.ReleaseGroup.DeleteReleaseSpec
     App.Fossa.ReleaseGroup.DeleteSpec
+    App.Fossa.ReleaseGroup.ReportSpec
     App.Fossa.Report.AttributionSpec
     App.Fossa.ReportSpec
     App.Fossa.RunThemisSpec
@@ -670,6 +673,7 @@ test-suite unit-tests
     Container.TarballSpec
     Control.Carrier.DiagnosticsSpec
     Control.Carrier.FossaApiClient.Internal.FossaAPIV1Spec
+    Control.Carrier.FossaApiClient.ReleaseGroupReportSpec
     Control.Carrier.TelemetrySpec
     Control.TimeoutSpec
     Dart.PubDepsSpec

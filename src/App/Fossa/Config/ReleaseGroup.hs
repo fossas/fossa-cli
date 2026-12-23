@@ -12,6 +12,7 @@ import App.Fossa.Config.ReleaseGroup.Create as Create
 import App.Fossa.Config.ReleaseGroup.CreateRelease as CreateRelease
 import App.Fossa.Config.ReleaseGroup.Delete as Delete
 import App.Fossa.Config.ReleaseGroup.DeleteRelease as DeleteRelease
+import App.Fossa.Config.ReleaseGroup.Report as Report
 import App.Fossa.Subcommand (EffStack, GetCommonOpts, GetSeverity (..), SubCommand (..))
 import Control.Effect.Diagnostics (Diagnostics, Has)
 import Control.Effect.Lift (Lift)
@@ -34,6 +35,7 @@ data ReleaseGroupCommand
   | CreateRelease CreateReleaseOpts
   | Delete DeleteOpts
   | DeleteRelease DeleteReleaseOpts
+  | Report ReportOpts
 
 data ReleaseGroupConfig
   = AddProjectsCfg AddProjectsConfig
@@ -41,6 +43,7 @@ data ReleaseGroupConfig
   | CreateReleaseCfg CreateReleaseConfig
   | DeleteCfg DeleteConfig
   | DeleteReleaseCfg DeleteReleaseConfig
+  | ReportCfg ReportConfig
   deriving (Show, Generic)
 
 instance GetCommonOpts ReleaseGroupCommand
@@ -56,6 +59,7 @@ instance GetSeverity ReleaseGroupCommand where
     CreateRelease (CreateReleaseOpts{CreateRelease.releaseGroupCommon = ReleaseGroupCommonOpts{debug}}) -> if debug then SevDebug else SevInfo
     Delete (DeleteOpts{Delete.releaseGroupCommon = ReleaseGroupCommonOpts{debug}}) -> if debug then SevDebug else SevInfo
     DeleteRelease (DeleteReleaseOpts{DeleteRelease.releaseGroupCommon = ReleaseGroupCommonOpts{debug}}) -> if debug then SevDebug else SevInfo
+    Report (ReportOpts{Report.releaseGroupCommon = ReleaseGroupCommonOpts{debug}}) -> if debug then SevDebug else SevInfo
 
 releaseGroupMergeOpts ::
   (Has Diagnostics sig m) =>
@@ -70,6 +74,7 @@ releaseGroupMergeOpts maybeDebugDir cfgFile envVars = \case
   CreateRelease opts -> CreateReleaseCfg <$> CreateRelease.mergeOpts maybeDebugDir cfgFile envVars opts
   Delete opts -> DeleteCfg <$> Delete.mergeOpts maybeDebugDir cfgFile envVars opts
   DeleteRelease opts -> DeleteReleaseCfg <$> DeleteRelease.mergeOpts maybeDebugDir cfgFile envVars opts
+  Report opts -> ReportCfg <$> Report.mergeOpts maybeDebugDir cfgFile envVars opts
 
 loadConfig ::
   ( Has Diagnostics sig m
@@ -85,6 +90,7 @@ loadConfig = \case
   CreateRelease opts -> resolveLocalConfigFile $ CreateRelease.configOpts opts
   Delete _ -> pure Nothing
   DeleteRelease _ -> pure Nothing
+  Report opts -> resolveLocalConfigFile $ Report.configOpts opts
 
 releaseGroupCliParser :: Parser ReleaseGroupCommand
 releaseGroupCliParser =
@@ -94,3 +100,4 @@ releaseGroupCliParser =
       <> CreateRelease.subcommand CreateRelease
       <> Delete.subcommand Delete
       <> DeleteRelease.subcommand DeleteRelease
+      <> Report.subcommand Report

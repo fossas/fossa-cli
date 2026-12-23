@@ -11,6 +11,11 @@ module Fossa.API.CoreTypes (
   UpdateReleaseProjectRequest (..),
   UpdateReleaseRequest (..),
   ReleaseGroupReleaseLookup (..),
+  JobToken (..),
+  JobStatus (..),
+  JobStatuses (..),
+  ReportId (..),
+  QueuedReport (..),
   CreateReleaseGroupRequest (..),
   CreateReleaseGroupResponse (..),
   UpdateProjectRequest (..),
@@ -26,6 +31,7 @@ module Fossa.API.CoreTypes (
 import App.Types (ReleaseGroupReleaseRevision)
 import Data.Aeson (
   FromJSON (parseJSON),
+  FromJSONKey,
   KeyValue ((.=)),
   ToJSON (toJSON),
   Value (Null, Object),
@@ -33,8 +39,11 @@ import Data.Aeson (
   withObject,
   withText,
   (.:),
+  (.:?),
   (.?=),
  )
+import Data.Map (Map)
+import Data.String.Conversion (toString)
 import Data.Text (Text)
 
 --- | Data types of Core's main endpoints
@@ -194,6 +203,48 @@ instance FromJSON ReleaseGroupReleaseLookup where
     ReleaseGroupReleaseLookup
       <$> obj .: "releaseGroupId"
       <*> obj .: "releaseId"
+
+newtype JobToken = JobToken Text
+  deriving (Eq, Ord, Show, FromJSON, FromJSONKey)
+
+data JobStatus
+  = JobPending
+  | JobFinished
+  | JobFailed
+  deriving (Eq, Ord, Show)
+
+instance FromJSON JobStatus where
+  parseJSON = withObject "JobStatus" $ \obj -> obj .: "status" >>= withText "status" parseStatus
+    where
+      parseStatus = \case
+        "created" -> pure JobPending
+        -- This includes a job that failed and still has retries left.
+        "running" -> pure JobPending
+        "finished" -> pure JobFinished
+        "failed" -> pure JobFailed
+        other -> fail $ "Unknown job status: " <> toString other
+
+newtype JobStatuses = JobStatuses {jobStatuses :: Map JobToken JobStatus}
+  deriving (Eq, Ord, Show)
+
+instance FromJSON JobStatuses where
+  parseJSON = withObject "JobStatuses" $ \obj -> JobStatuses <$> obj .: "jobs"
+
+newtype ReportId = ReportId Text
+  deriving (Eq, Ord, Show, FromJSON)
+
+data QueuedReport = QueuedReport
+  { queuedReportJob :: JobToken
+  , queuedReportId :: Maybe ReportId
+  -- ^ Missing from FOSSA servers that can only email the report.
+  }
+  deriving (Eq, Ord, Show)
+
+instance FromJSON QueuedReport where
+  parseJSON = withObject "QueuedReport" $ \obj ->
+    QueuedReport
+      <$> obj .: "taskId"
+      <*> obj .:? "reportId"
 
 data CreateReleaseGroupRequest = CreateReleaseGroupRequest
   { title :: Text

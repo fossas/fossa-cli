@@ -111,6 +111,9 @@ runFossaApiClient apiOpts action = do
             GetReleaseGroups -> Core.getReleaseGroups
             GetReleaseGroupReleases releaseGroupId -> Core.getReleaseGroupReleases releaseGroupId
             ResolveReleaseGroupRelease releaseGroupTitle releaseTitle -> Core.resolveReleaseGroupRelease releaseGroupTitle releaseTitle
+            QueueReleaseGroupReport releaseGroupId releaseId format -> Core.queueReleaseGroupReport releaseGroupId releaseId format
+            GetJobStatus job -> Core.getJobStatus job
+            GetReleaseGroupReport reportId format -> Core.getReleaseGroupReport reportId format
             CreateReleaseGroup req -> Core.createReleaseGroup req
             -- Project
             GetProjectV2 locator -> Core.getProjectV2 locator
