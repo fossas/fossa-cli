@@ -115,7 +115,7 @@ import Data.Aeson (ToJSON (toEncoding), defaultOptions, genericToEncoding)
 import Data.Bifunctor (Bifunctor (first))
 import Data.Functor.Extra ((<$$>))
 import Data.IORef (IORef)
-import Data.Maybe (fromMaybe)
+import Data.Maybe (fromMaybe, isJust)
 import Data.String (IsString)
 import Data.String.Conversion (ToText (toText))
 import Data.Text (Text, null, strip, toLower)
@@ -453,7 +453,16 @@ collectRevisionData (BaseDir basedir) maybeConfig cacheStrategy cliOverride = do
   let override = collectRevisionOverride maybeConfig cliOverride
   case cacheStrategy of
     ReadOnly -> do
-      inferred <- inferVCSInfo $ inferProjectCached basedir <||> inferProjectDefault basedir
+      -- The cache `fossa analyze` writes only ever supplies the revision, so it
+      -- is left alone when one is given on the command line or in `.fossa.yml`.
+      -- Reading it anyway failed in a checkout with no VCS and no earlier
+      -- `fossa analyze` (a separate CI job, say), and that failure surfaced as
+      -- a "reading file: .fossa.revision" warning about a value never used.
+      let inferWithoutVCS =
+            if isJust (overrideRevision override)
+              then inferProjectDefault basedir
+              else inferProjectCached basedir <||> inferProjectDefault basedir
+      inferred <- inferVCSInfo inferWithoutVCS
       pure $ mergeOverride override inferred
     WriteOnly -> do
       inferred <- inferVCSInfo $ inferProjectDefault basedir
