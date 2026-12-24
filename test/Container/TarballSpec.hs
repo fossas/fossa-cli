@@ -10,6 +10,7 @@ import Container.Docker.Manifest (ManifestJson (..), ManifestJsonImageEntry (..)
 import Container.Tarball (
   TarEntries (TarEntries),
   mkEntries,
+  mkFsFromChangeset,
   mkImage,
   parse,
   removeWhiteOut,
@@ -17,12 +18,17 @@ import Container.Tarball (
 import Container.Types (
   ContainerFSChangeSet (InsertOrUpdate, Whiteout),
   ContainerImageRaw (ContainerImageRaw),
-  ContainerLayer (layerChangeSets, layerDigest),
+  ContainerLayer (..),
+  otherLayersSquashed,
  )
 import Data.Bifunctor (first)
 import Data.ByteString.Lazy qualified as ByteStringLazy
+import Data.FileTree.IndexFileTree (SomeFileTree, doesDirExist, doesFileExist, lookupDir, lookupFileRef)
 import Data.Foldable (toList)
 import Data.List.NonEmpty qualified as NLE
+import Data.Sequence qualified as Seq
+import Data.Set qualified as Set
+import Effect.Logger (ignoreLogger)
 import Test.Hspec (
   Spec,
   describe,
@@ -235,11 +241,69 @@ mkImageSpec = do
             Left errs -> expectationFailure (show errs)
             Right img -> toChangeSets img `shouldBe` expectedLayerChangeSets
 
+mkFsFromChangesetSpec :: Spec
+mkFsFromChangesetSpec = do
+  tarFileBs <- runIO $ ByteStringLazy.readFile exampleImg
+
+  describe "mkFsFromChangeset" $ do
+    it "should keep files no later layer touches and drop files a later layer whites out" $
+      case parse tarFileBs of
+        Left errs -> expectationFailure (show errs)
+        Right img -> do
+          tree <- squash (otherLayersSquashed img)
+          doesFileExist "health.txt" tree `shouldBe` True
+          doesFileExist "status.txt" tree `shouldBe` False
+          doesFileExist "logs-archive/jan/1.txt" tree `shouldBe` False
+          doesFileExist "last" tree `shouldBe` False
+          doesFileExist "logs-archive/feb/last_health" tree `shouldBe` False
+
+    it "should drop a directory and everything under it when a later layer whites out the directory" $
+      case parse tarFileBs of
+        Left errs -> expectationFailure (show errs)
+        Right img -> do
+          tree <- squash (otherLayersSquashed img)
+          doesDirExist "logs-archive/" tree `shouldBe` False
+          doesFileExist "logs-archive/feb/2.txt" tree `shouldBe` False
+          doesFileExist "logs-archive/last.txt" tree `shouldBe` False
+
+    it "should keep the offset of the latest layer that writes a file" $ do
+      tree <- squash (layerOf [InsertOrUpdate "etc/os-release" 3, InsertOrUpdate "etc/os-release" 11])
+      lookupFileRef "etc/os-release" tree `shouldBe` Just 11
+
+    it "should keep a file written again after it was whited out" $ do
+      tree <- squash (layerOf [InsertOrUpdate "app/a.txt" 1, Whiteout "app/a.txt", InsertOrUpdate "app/a.txt" 5])
+      lookupFileRef "app/a.txt" tree `shouldBe` Just 5
+
+    it "should keep a file written under a directory after that directory was whited out" $ do
+      tree <- squash (layerOf [InsertOrUpdate "app/a.txt" 1, Whiteout "app", InsertOrUpdate "app/b.txt" 2])
+      lookupFileRef "app/b.txt" tree `shouldBe` Just 2
+
+    it "should add the directories of files, but no directory entries of their own" $ do
+      tree <- squash (layerOf [InsertOrUpdate "empty/" 1, InsertOrUpdate "app/a.txt" 2])
+      doesDirExist "empty/" tree `shouldBe` False
+      doesDirExist "app/" tree `shouldBe` True
+      lookupDir "app/" tree `shouldBe` Just (Set.fromList ["app/a.txt"])
+
+-- | Builds the file tree of a layer, as container analysis does for an image's squashed layers.
+squash :: ContainerLayer -> IO (SomeFileTree TarEntryOffset)
+squash = ignoreLogger . mkFsFromChangeset
+
+-- | A layer made of the given change sets, applied in order.
+layerOf :: [ContainerFSChangeSet] -> ContainerLayer
+layerOf changeSets =
+  ContainerLayer
+    { layerChangeSets = Seq.fromList changeSets
+    , lastOffset = 0
+    , layerDigest = "sha256:0000000000000000000000000000000000000000000000000000000000000000"
+    , layerPath = Nothing
+    }
+
 spec :: Spec
 spec = do
   removeWhiteOutSpec
   mkEntriesSpec
   mkImageSpec
+  mkFsFromChangesetSpec
 
 tarEntriesToPathsOffset :: TarEntries -> [(FilePath, TarEntryOffset)]
 tarEntriesToPathsOffset (TarEntries entries _) = map (first $ fromTarPathToPosixPath . entryTarPath) $ toList entries
