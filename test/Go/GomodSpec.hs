@@ -259,6 +259,9 @@ spec_parse = do
     it "parses a local replace whose old path carries a version with build metadata" $ do
       runParser gomodParser "" goModWithIncompatibleQualifiedLocalReplace `shouldParse` gomodWithIncompatibleQualifiedLocalReplace
 
+    it "parses a replace whose old path carries a noncanonical suffix" $ do
+      runParser gomodParser "" goModWithNoncanonicalQualifiedReplace `shouldParse` gomodWithNoncanonicalQualifiedReplace
+
 gomodWithRetract :: Gomod
 gomodWithRetract =
   Gomod
@@ -540,4 +543,22 @@ gomodWithIncompatibleQualifiedLocalReplace =
   gomodWithVersionQualifiedReplace
     { modReplaces = mempty
     , modLocalReplaces = Map.fromList [("github.com/russellhaering/goxmldsig@v1.1.0+incompatible", "./goxmldsig")]
+    }
+
+goModWithNoncanonicalQualifiedReplace :: Text
+goModWithNoncanonicalQualifiedReplace =
+  [r|module example.com/repro
+
+go 1.19
+
+require github.com/russellhaering/goxmldsig v1.1.0
+
+replace github.com/russellhaering/goxmldsig@_release => ./goxmldsig
+|]
+
+gomodWithNoncanonicalQualifiedReplace :: Gomod
+gomodWithNoncanonicalQualifiedReplace =
+  gomodWithVersionQualifiedReplace
+    { modReplaces = mempty
+    , modLocalReplaces = Map.fromList [("github.com/russellhaering/goxmldsig@_release", "./goxmldsig")]
     }

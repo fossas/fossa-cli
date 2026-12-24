@@ -320,8 +320,14 @@ gomodParser = do
     -- `replace example.com/mod@v1.1.0 => ...`. Go reads the suffix as part of
     -- the path, not as a version, so the replace matches no require and is
     -- never applied. Keeping the suffix in the path gives the same result.
+    -- The suffix takes identifier characters and '+', so neither a
+    -- noncanonical suffix (`@_release`) nor build metadata
+    -- (`@v1.1.0+incompatible`) is dropped.
     replaceOldPath :: Parser PackageName
-    replaceOldPath = lexeme ((<>) <$> bareGoModIdentifier <*> option "" (chunk "@" <> goVersionChars)) <|> packageName
+    replaceOldPath = lexeme ((<>) <$> bareGoModIdentifier <*> option "" (chunk "@" <> replaceSuffix)) <|> packageName
+
+    replaceSuffix :: Parser Text
+    replaceSuffix = toText <$> some (alphaNumChar <|> oneOf ['.', '/', '-', '_', '=', '~', '+'])
 
     -- exclude statements
     -- e.g.:
@@ -392,10 +398,7 @@ gomodParser = do
     --   v0.0.0-20190101000000-abcdefabcdef
     --   v1.2.3
     goVersion :: Parser Text
-    goVersion = lexeme goVersionChars
-
-    goVersionChars :: Parser Text
-    goVersionChars = toText <$> some (alphaNumChar <|> oneOf ['.', '-', '+'])
+    goVersion = toText <$> lexeme (some (alphaNumChar <|> oneOf ['.', '-', '+']))
 
     -- singleton list. semantically more meaningful than 'pure'
     singleton :: a -> [a]
