@@ -242,6 +242,17 @@ spec_parse = do
     it "parses module paths containing a tilde" $ do
       runParser gomodParser "" goModWithTildePaths `shouldParse` gomodWithTildePaths
 
+    -- A replace whose old path is version-qualified used to fail with
+    -- `unexpected "@v"` and drop the whole project.
+    it "parses a replace whose old path is version-qualified" $ do
+      runParser gomodParser "" goModWithVersionQualifiedReplace `shouldParse` gomodWithVersionQualifiedReplace
+
+    -- Go keeps `@v1.1.0` in the replace's old path, so the replace matches no
+    -- require and v1.1.0 is what `go list -m all` resolves.
+    it "does not apply a replace whose old path is version-qualified" $ do
+      let result = buildGraph gomodWithVersionQualifiedReplace & graphingGolang & run
+      result `shouldBe` versionQualifiedReplaceGraph
+
 gomodWithRetract :: Gomod
 gomodWithRetract =
   Gomod
@@ -464,3 +475,28 @@ gomodWithTildePaths =
     , modLocalReplaces = mempty
     , modExcludes = []
     }
+
+goModWithVersionQualifiedReplace :: Text
+goModWithVersionQualifiedReplace =
+  [r|module example.com/repro
+
+go 1.19
+
+require github.com/russellhaering/goxmldsig v1.1.0
+
+replace github.com/russellhaering/goxmldsig@v1.1.0 => github.com/russellhaering/goxmldsig v1.1.1
+|]
+
+gomodWithVersionQualifiedReplace :: Gomod
+gomodWithVersionQualifiedReplace =
+  Gomod
+    { modName = "example.com/repro"
+    , modRequires = [Require "github.com/russellhaering/goxmldsig" (semver 1 1 0)]
+    , modReplaces = Map.fromList [("github.com/russellhaering/goxmldsig@v1.1.0", Require "github.com/russellhaering/goxmldsig" (semver 1 1 1))]
+    , modLocalReplaces = mempty
+    , modExcludes = []
+    }
+
+versionQualifiedReplaceGraph :: Graphing Dependency
+versionQualifiedReplaceGraph = run . evalGrapher $ do
+  direct $ dep "github.com/russellhaering/goxmldsig" "v1.1.0"
