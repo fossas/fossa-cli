@@ -321,7 +321,7 @@ gomodParser = do
     -- the path, not as a version, so the replace matches no require and is
     -- never applied. Keeping the suffix in the path gives the same result.
     replaceOldPath :: Parser PackageName
-    replaceOldPath = lexeme ((<>) <$> bareGoModIdentifier <*> option "" (chunk "@" <> bareGoModIdentifier)) <|> packageName
+    replaceOldPath = lexeme ((<>) <$> bareGoModIdentifier <*> option "" (chunk "@" <> goVersionChars)) <|> packageName
 
     -- exclude statements
     -- e.g.:
@@ -392,7 +392,10 @@ gomodParser = do
     --   v0.0.0-20190101000000-abcdefabcdef
     --   v1.2.3
     goVersion :: Parser Text
-    goVersion = toText <$> lexeme (some (alphaNumChar <|> oneOf ['.', '-', '+']))
+    goVersion = lexeme goVersionChars
+
+    goVersionChars :: Parser Text
+    goVersionChars = toText <$> some (alphaNumChar <|> oneOf ['.', '-', '+'])
 
     -- singleton list. semantically more meaningful than 'pure'
     singleton :: a -> [a]

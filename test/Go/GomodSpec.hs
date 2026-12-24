@@ -253,6 +253,9 @@ spec_parse = do
       let result = buildGraph gomodWithVersionQualifiedReplace & graphingGolang & run
       result `shouldBe` versionQualifiedReplaceGraph
 
+    it "parses a replace whose old path carries a version with build metadata" $ do
+      runParser gomodParser "" goModWithIncompatibleQualifiedReplace `shouldParse` gomodWithIncompatibleQualifiedReplace
+
 gomodWithRetract :: Gomod
 gomodWithRetract =
   Gomod
@@ -500,3 +503,20 @@ gomodWithVersionQualifiedReplace =
 versionQualifiedReplaceGraph :: Graphing Dependency
 versionQualifiedReplaceGraph = run . evalGrapher $ do
   direct $ dep "github.com/russellhaering/goxmldsig" "v1.1.0"
+
+goModWithIncompatibleQualifiedReplace :: Text
+goModWithIncompatibleQualifiedReplace =
+  [r|module example.com/repro
+
+go 1.19
+
+require github.com/russellhaering/goxmldsig v1.1.0
+
+replace github.com/russellhaering/goxmldsig@v1.1.0+incompatible => github.com/russellhaering/goxmldsig v1.1.1
+|]
+
+gomodWithIncompatibleQualifiedReplace :: Gomod
+gomodWithIncompatibleQualifiedReplace =
+  gomodWithVersionQualifiedReplace
+    { modReplaces = Map.fromList [("github.com/russellhaering/goxmldsig@v1.1.0+incompatible", Require "github.com/russellhaering/goxmldsig" (semver 1 1 1))]
+    }
