@@ -58,6 +58,7 @@ import Text.Megaparsec (
   count,
   many,
   oneOf,
+  option,
   optional,
   parse,
   sepBy,
@@ -308,12 +309,21 @@ gomodParser = do
 
     -- parse the body of a single replace (without the leading "replace" lexeme)
     singleReplace :: Parser Statement
-    singleReplace = ReplaceStatement <$> packageName <* optional version <* lexeme (chunk "=>") <*> packageName <*> version
+    singleReplace = ReplaceStatement <$> replaceOldPath <* optional version <* lexeme (chunk "=>") <*> packageName <*> version
 
     -- We parse "local" replaces differently from normal replaces because we
     -- don't want to upload local file paths as a version to the backend.
     singleLocalReplace :: Parser Statement
-    singleLocalReplace = LocalReplaceStatement <$> packageName <* optional version <* lexeme (chunk "=>") <*> anyToken
+    singleLocalReplace = LocalReplaceStatement <$> replaceOldPath <* optional version <* lexeme (chunk "=>") <*> anyToken
+
+    -- The old path of a replace, which may carry an @version suffix, as in
+    -- `replace example.com/mod@v1.1.0 => ...`. Go reads the suffix as part of
+    -- the path, not as a version, so the replace matches no require and is
+    -- never applied. Keeping the suffix in the path gives the same result.
+    -- Go's lexer reads any run of non-space characters as one token and keeps
+    -- that whole token in Old.Path, so the suffix runs to the next whitespace.
+    replaceOldPath :: Parser PackageName
+    replaceOldPath = lexeme ((<>) <$> bareGoModIdentifier <*> option "" (chunk "@" <> takeWhile1P (Just "version suffix") (not . isSpace))) <|> packageName
 
     -- exclude statements
     -- e.g.:

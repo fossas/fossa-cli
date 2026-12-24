@@ -242,6 +242,29 @@ spec_parse = do
     it "parses module paths containing a tilde" $ do
       runParser gomodParser "" goModWithTildePaths `shouldParse` gomodWithTildePaths
 
+    -- A replace whose old path is version-qualified used to fail with
+    -- `unexpected "@v"` and drop the whole project.
+    it "parses a replace whose old path is version-qualified" $ do
+      runParser gomodParser "" goModWithVersionQualifiedReplace `shouldParse` gomodWithVersionQualifiedReplace
+
+    -- Go keeps `@v1.1.0` in the replace's old path, so the replace matches no
+    -- require and v1.1.0 is what `go list -m all` resolves.
+    it "does not apply a replace whose old path is version-qualified" $ do
+      let result = buildGraph gomodWithVersionQualifiedReplace & graphingGolang & run
+      result `shouldBe` versionQualifiedReplaceGraph
+
+    it "parses a replace whose old path carries a version with build metadata" $ do
+      runParser gomodParser "" goModWithIncompatibleQualifiedReplace `shouldParse` gomodWithIncompatibleQualifiedReplace
+
+    it "parses a local replace whose old path carries a version with build metadata" $ do
+      runParser gomodParser "" goModWithIncompatibleQualifiedLocalReplace `shouldParse` gomodWithIncompatibleQualifiedLocalReplace
+
+    it "parses a replace whose old path carries a noncanonical suffix" $ do
+      runParser gomodParser "" goModWithNoncanonicalQualifiedReplace `shouldParse` gomodWithNoncanonicalQualifiedReplace
+
+    it "keeps the whole non-space suffix of a version-qualified replace's old path" $ do
+      runParser gomodParser "" goModWithPunctuatedQualifiedReplace `shouldParse` gomodWithPunctuatedQualifiedReplace
+
 gomodWithRetract :: Gomod
 gomodWithRetract =
   Gomod
@@ -463,4 +486,99 @@ gomodWithTildePaths =
     , modReplaces = Map.fromList [("git.sr.ht/~sbinet/gg", Require "git.sr.ht/~someone/gg" (Semantic (version 0 7 1 [] [])))]
     , modLocalReplaces = mempty
     , modExcludes = []
+    }
+
+goModWithVersionQualifiedReplace :: Text
+goModWithVersionQualifiedReplace =
+  [r|module example.com/repro
+
+go 1.19
+
+require github.com/russellhaering/goxmldsig v1.1.0
+
+replace github.com/russellhaering/goxmldsig@v1.1.0 => github.com/russellhaering/goxmldsig v1.1.1
+|]
+
+gomodWithVersionQualifiedReplace :: Gomod
+gomodWithVersionQualifiedReplace =
+  Gomod
+    { modName = "example.com/repro"
+    , modRequires = [Require "github.com/russellhaering/goxmldsig" (semver 1 1 0)]
+    , modReplaces = Map.fromList [("github.com/russellhaering/goxmldsig@v1.1.0", Require "github.com/russellhaering/goxmldsig" (semver 1 1 1))]
+    , modLocalReplaces = mempty
+    , modExcludes = []
+    }
+
+versionQualifiedReplaceGraph :: Graphing Dependency
+versionQualifiedReplaceGraph = run . evalGrapher $ do
+  direct $ dep "github.com/russellhaering/goxmldsig" "v1.1.0"
+
+goModWithIncompatibleQualifiedReplace :: Text
+goModWithIncompatibleQualifiedReplace =
+  [r|module example.com/repro
+
+go 1.19
+
+require github.com/russellhaering/goxmldsig v1.1.0
+
+replace github.com/russellhaering/goxmldsig@v1.1.0+incompatible => github.com/russellhaering/goxmldsig v1.1.1
+|]
+
+gomodWithIncompatibleQualifiedReplace :: Gomod
+gomodWithIncompatibleQualifiedReplace =
+  gomodWithVersionQualifiedReplace
+    { modReplaces = Map.fromList [("github.com/russellhaering/goxmldsig@v1.1.0+incompatible", Require "github.com/russellhaering/goxmldsig" (semver 1 1 1))]
+    }
+
+goModWithIncompatibleQualifiedLocalReplace :: Text
+goModWithIncompatibleQualifiedLocalReplace =
+  [r|module example.com/repro
+
+go 1.19
+
+require github.com/russellhaering/goxmldsig v1.1.0
+
+replace github.com/russellhaering/goxmldsig@v1.1.0+incompatible => ./goxmldsig
+|]
+
+gomodWithIncompatibleQualifiedLocalReplace :: Gomod
+gomodWithIncompatibleQualifiedLocalReplace =
+  gomodWithVersionQualifiedReplace
+    { modReplaces = mempty
+    , modLocalReplaces = Map.fromList [("github.com/russellhaering/goxmldsig@v1.1.0+incompatible", "./goxmldsig")]
+    }
+
+goModWithNoncanonicalQualifiedReplace :: Text
+goModWithNoncanonicalQualifiedReplace =
+  [r|module example.com/repro
+
+go 1.19
+
+require github.com/russellhaering/goxmldsig v1.1.0
+
+replace github.com/russellhaering/goxmldsig@_release => ./goxmldsig
+|]
+
+gomodWithNoncanonicalQualifiedReplace :: Gomod
+gomodWithNoncanonicalQualifiedReplace =
+  gomodWithVersionQualifiedReplace
+    { modReplaces = mempty
+    , modLocalReplaces = Map.fromList [("github.com/russellhaering/goxmldsig@_release", "./goxmldsig")]
+    }
+
+goModWithPunctuatedQualifiedReplace :: Text
+goModWithPunctuatedQualifiedReplace =
+  [r|module example.com/repro
+
+go 1.19
+
+require github.com/russellhaering/goxmldsig v1.1.0
+
+replace github.com/russellhaering/goxmldsig@v1.1.0!rc:1 => github.com/russellhaering/goxmldsig v1.1.1
+|]
+
+gomodWithPunctuatedQualifiedReplace :: Gomod
+gomodWithPunctuatedQualifiedReplace =
+  gomodWithVersionQualifiedReplace
+    { modReplaces = Map.fromList [("github.com/russellhaering/goxmldsig@v1.1.0!rc:1", Require "github.com/russellhaering/goxmldsig" (semver 1 1 1))]
     }

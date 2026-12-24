@@ -6,6 +6,7 @@
 - Containers: images of BusyBox 1.37 and later no longer fail OS detection. ([#1913](https://github.com/fossas/fossa-cli/pull/1913))
 - fossa-deps: `fossa analyze` now warns about misspelled or unknown top-level keys. ([#1883](https://github.com/fossas/fossa-cli/pull/1883))
 - Cocoapods: A `Podfile.lock` written for a Podfile with no pods no longer fails to parse. ([#1916](https://github.com/fossas/fossa-cli/pull/1916))
+- Go: a `go.mod` with a version-qualified `replace` such as `replace example.com/mod@v1.1.0 => example.com/mod v1.1.1` no longer fails to parse and drop the project. As in Go, such a replace is not applied. ([#1923](https://github.com/fossas/fossa-cli/pull/1923))
 
 ## 3.24.1
 
