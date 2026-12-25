@@ -6,6 +6,7 @@
 - Containers: images of BusyBox 1.37 and later no longer fail OS detection. ([#1913](https://github.com/fossas/fossa-cli/pull/1913))
 - fossa-deps: `fossa analyze` now warns about misspelled or unknown top-level keys. ([#1883](https://github.com/fossas/fossa-cli/pull/1883))
 - Cocoapods: A `Podfile.lock` written for a Podfile with no pods no longer fails to parse. ([#1916](https://github.com/fossas/fossa-cli/pull/1916))
+- Bump smallvec crate to 1.16.7 to fix CVE-2026-158950 ([#1925](https://github.com/fossas/fossa-cli/pull/1925))
 
 ## 3.24.1
 
