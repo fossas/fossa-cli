@@ -12,7 +12,11 @@ dist-newstyle/
 vendor/
 vendor-bins/
 .vscode/
+.idea/
 sandbox/
+/tmp/
+/tsrc/
+/.atl/
 
 # Executables
 /fossa
