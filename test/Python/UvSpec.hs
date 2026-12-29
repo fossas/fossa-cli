@@ -447,6 +447,14 @@ spec = do
         ]
         result
 
+    -- uv-no-packages.lock is what `uv lock` 0.11.32 writes at a workspace root that isn't a project,
+    -- with no members and no dependency groups: nothing is locked, so there is no `package` key.
+    it' "accepts a uv.lock that locks no packages" $ do
+      path <- makeAbsolute [relfile|test/Python/testdata/uv-no-packages.lock|]
+      uvlock <- readContentsToml path
+
+      expectDeps' [] (buildGraph Nothing uvlock)
+
     it' "resolves dependencies on packages with multiple locked versions" $ do
       path <- makeAbsolute [relfile|test/Python/testdata/uv-multiple-versions.lock|]
       uvlock <- readContentsToml path

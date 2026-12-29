@@ -376,7 +376,10 @@ data UvLock = UvLock
 instance Toml.Schema.FromValue UvLock where
   fromValue =
     Toml.Schema.parseTableFromValue $ do
-      packages <- Toml.Schema.reqKey "package"
+      -- uv leaves `package` out when nothing is locked, e.g. at a workspace root that isn't a
+      -- project and has no members or dependency groups (uv 0.11.32), and reads such a file back
+      -- as a lock with no packages.
+      packages <- fromMaybe [] <$> Toml.Schema.optKey "package"
       (groups, members) <- fold <$> Toml.Schema.optKeyOf "manifest" (Toml.Schema.parseTableFromValue ((,) <$> Toml.Schema.optKey "dependency-groups" <*> Toml.Schema.optKey "members"))
       pure UvLock{uvlockPackages = packages, uvlockManifestDependencyGroups = fold groups, uvlockManifestMembers = foldMap Set.fromList members}
 
