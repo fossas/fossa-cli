@@ -6,7 +6,7 @@
 - Containers: images of BusyBox 1.37 and later no longer fail OS detection. ([#1913](https://github.com/fossas/fossa-cli/pull/1913))
 - fossa-deps: `fossa analyze` now warns about misspelled or unknown top-level keys. ([#1883](https://github.com/fossas/fossa-cli/pull/1883))
 - Cocoapods: A `Podfile.lock` written for a Podfile with no pods no longer fails to parse. ([#1916](https://github.com/fossas/fossa-cli/pull/1916))
-- uv: A `uv.lock` that locks no packages no longer fails analysis.
+- uv: A `uv.lock` that locks no packages no longer fails analysis. ([#1927](https://github.com/fossas/fossa-cli/pull/1927))
 
 ## 3.24.1
 
